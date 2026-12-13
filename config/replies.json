@@ -36,6 +36,42 @@
   "keywords": [
     {
       "match": [
+        "愛旅行"
+      ],
+      "reply": "🎬 愛旅行\nhttps://www.youtube.com/playlist?list=PLxGf4axFm-rXxeSqOOGkMT9TyWN3_HPO0"
+    },
+    {
+      "match": [
+        "小教室"
+      ],
+      "reply": "🎬 小教室\nhttps://www.youtube.com/playlist?list=PLxGf4axFm-rWQ2USZIBtl5ImBn7cd0BFo"
+    },
+    {
+      "match": [
+        "居家改造"
+      ],
+      "reply": "🎬 居家改造\nhttps://www.youtube.com/playlist?list=PLxGf4axFm-rXAYQoBnFUep6VkwonKu9JN"
+    },
+    {
+      "match": [
+        "學料理"
+      ],
+      "reply": "🎬 學料理\nhttps://www.youtube.com/playlist?list=PLxGf4axFm-rXG18JvEoYA-VJpAMq4wTZ1"
+    },
+    {
+      "match": [
+        "露營趣"
+      ],
+      "reply": "🎬 露營趣\nhttps://www.youtube.com/playlist?list=PLxGf4axFm-rWPlkGv_tsAwPixgcG6g9hO"
+    },
+    {
+      "match": [
+        "熱門影片"
+      ],
+      "reply": "🎬 熱門影片\nhttps://www.youtube.com/@AndyLiang/videos?view=0&sort=p&shelf_id=12"
+    },
+    {
+      "match": [
         "今天"
       ],
       "reply": "「今天」查詢建置中，敬請期待。"
