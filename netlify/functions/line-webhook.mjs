@@ -19,7 +19,14 @@ function verifySignature(rawBody, signature) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-async function reply(replyToken, text) {
+function quickReplyItems() {
+  return (replies.quickReplies || []).map((q) => ({
+    type: "action",
+    action: { type: "message", label: q.label, text: q.text },
+  }));
+}
+
+async function reply(replyToken, text, withQuickReply = false) {
   const res = await fetch("https://api.line.me/v2/bot/message/reply", {
     method: "POST",
     headers: {
@@ -28,7 +35,15 @@ async function reply(replyToken, text) {
     },
     body: JSON.stringify({
       replyToken,
-      messages: [{ type: "text", text }],
+      messages: [
+        {
+          type: "text",
+          text,
+          ...(withQuickReply
+            ? { quickReply: { items: quickReplyItems() } }
+            : {}),
+        },
+      ],
     }),
   });
   if (!res.ok) {
@@ -38,10 +53,15 @@ async function reply(replyToken, text) {
 
 function pickReply(text) {
   const t = (text || "").trim();
-  for (const rule of replies.keywords) {
-    if (rule.match.some((k) => t.includes(k))) return rule.reply;
+  if ((replies.menuKeywords || []).some((k) => t === k || t.includes(k))) {
+    return { text: replies.menuText, quick: true };
   }
-  return replies.defaultReply;
+  for (const rule of replies.keywords) {
+    if (rule.match.some((k) => t.includes(k))) {
+      return { text: rule.reply, quick: true };
+    }
+  }
+  return { text: replies.defaultReply, quick: true };
 }
 
 export default async (req) => {
@@ -67,11 +87,13 @@ export default async (req) => {
     events.map(async (event) => {
       if (!event.replyToken) return;
       if (event.type === "follow") {
-        await reply(event.replyToken, replies.greeting);
+        await reply(event.replyToken, replies.greeting, true);
       } else if (event.type === "message" && event.message?.type === "text") {
-        await reply(event.replyToken, pickReply(event.message.text));
+        const r = pickReply(event.message.text);
+        await reply(event.replyToken, r.text, r.quick);
       } else if (event.type === "postback") {
-        await reply(event.replyToken, pickReply(event.postback?.data || ""));
+        const r = pickReply(event.postback?.data || "");
+        await reply(event.replyToken, r.text, r.quick);
       }
     })
   );
