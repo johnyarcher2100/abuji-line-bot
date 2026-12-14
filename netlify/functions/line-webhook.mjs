@@ -20,10 +20,18 @@ function verifySignature(rawBody, signature) {
 }
 
 function quickReplyItems() {
-  return (replies.quickReplies || []).map((q) => ({
-    type: "action",
-    action: { type: "message", label: q.label, text: q.text },
-  }));
+  return (replies.quickReplies || []).map((q) => {
+    // 支援兩種形狀：
+    //   {"label":"...","action":{"type":"uri","uri":"..."}}  → 點了直接開連結
+    //   {"label":"...","text":"..."}                        → 點了送出這句話
+    if (q.action) {
+      return { type: "action", action: { label: q.label, ...q.action } };
+    }
+    return {
+      type: "action",
+      action: { type: "message", label: q.label, text: q.text },
+    };
+  });
 }
 
 async function reply(replyToken, text, withQuickReply = false) {
@@ -51,16 +59,57 @@ async function reply(replyToken, text, withQuickReply = false) {
   }
 }
 
+// ─────────────────────────────────────────────
+// 關鍵字比對
+// ─────────────────────────────────────────────
+// 影片分類用「包含」比對（exact: false）：
+//   使用者會打「我想看愛旅行」，所以要能命中
+// 其他關鍵字用「完全比對」：
+//   避免「我今天很開心」誤中「今天」這類狀況
+const EXACT_RULES = replies.keywords.filter((r) => r.exact !== false);
+const CONTAINS_RULES = replies.keywords.filter((r) => r.exact === false);
+
+function normalize(text) {
+  return String(text || "")
+    .trim()
+    .replace(/\s+/g, "");
+}
+
+function matchExact(text) {
+  const t = normalize(text);
+  for (const rule of EXACT_RULES) {
+    if (rule.match.some((k) => normalize(k) === t)) return rule.reply;
+  }
+  return null;
+}
+
+function matchContains(text) {
+  const t = normalize(text);
+  for (const rule of CONTAINS_RULES) {
+    if (rule.match.some((k) => t.includes(normalize(k)))) return rule.reply;
+  }
+  return null;
+}
+
 function pickReply(text) {
-  const t = (text || "").trim();
-  if ((replies.menuKeywords || []).some((k) => t === k || t.includes(k))) {
-    return { text: replies.menuText, quick: true };
-  }
-  for (const rule of replies.keywords) {
-    if (rule.match.some((k) => t.includes(k))) {
-      return { text: rule.reply, quick: true };
-    }
-  }
+  const raw = String(text || "").trim();
+  if (!raw) return { text: replies.defaultReply, quick: true };
+
+  // 1. 功能選單
+  const menuHit = (replies.menuKeywords || []).some(
+    (k) => normalize(k) === normalize(raw)
+  );
+  if (menuHit) return { text: replies.menuText, quick: true };
+
+  // 2. 靜態關鍵字 — 完全比對
+  const exact = matchExact(raw);
+  if (exact) return { text: exact, quick: true };
+
+  // 3. 靜態關鍵字 — 包含比對（影片分類）
+  const contains = matchContains(raw);
+  if (contains) return { text: contains, quick: true };
+
+  // 4. 預設回覆
   return { text: replies.defaultReply, quick: true };
 }
 

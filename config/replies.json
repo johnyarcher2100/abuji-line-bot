@@ -1,6 +1,6 @@
 {
   "greeting": "你好，歡迎加入阿布吉！\n輸入「功能」可以叫出快速選單，也可以點下方圖文選單看影片分類。",
-  "menuText": "👇 點擊下方按鈕快速查詢\n・輸入「功能」隨時叫出這個選單（電腦版也適用）\n・個股分析：輸入代號，例如 2330、0050",
+  "menuText": "👇 點擊下方按鈕看影片分類\n・輸入「功能」隨時叫出這個選單（電腦版也適用）",
   "menuKeywords": [
     "功能",
     "選單",
@@ -12,24 +12,46 @@
   ],
   "quickReplies": [
     {
-      "label": "🎯 今天",
-      "text": "今天"
+      "label": "🎬 愛旅行",
+      "action": {
+        "type": "uri",
+        "uri": "https://www.youtube.com/playlist?list=PLxGf4axFm-rXxeSqOOGkMT9TyWN3_HPO0"
+      }
     },
     {
-      "label": "🚀 高成長",
-      "text": "高成長"
+      "label": "🎬 小教室",
+      "action": {
+        "type": "uri",
+        "uri": "https://www.youtube.com/playlist?list=PLxGf4axFm-rWQ2USZIBtl5ImBn7cd0BFo"
+      }
     },
     {
-      "label": "🔥 瘋狂",
-      "text": "瘋狂"
+      "label": "🎬 居家改造",
+      "action": {
+        "type": "uri",
+        "uri": "https://www.youtube.com/playlist?list=PLxGf4axFm-rXAYQoBnFUep6VkwonKu9JN"
+      }
     },
     {
-      "label": "📊 熱門",
-      "text": "熱門"
+      "label": "🎬 學料理",
+      "action": {
+        "type": "uri",
+        "uri": "https://www.youtube.com/playlist?list=PLxGf4axFm-rXG18JvEoYA-VJpAMq4wTZ1"
+      }
     },
     {
-      "label": "💰 代幣",
-      "text": "代幣"
+      "label": "🎬 露營趣",
+      "action": {
+        "type": "uri",
+        "uri": "https://www.youtube.com/playlist?list=PLxGf4axFm-rWPlkGv_tsAwPixgcG6g9hO"
+      }
+    },
+    {
+      "label": "🎬 熱門影片",
+      "action": {
+        "type": "uri",
+        "uri": "https://www.youtube.com/@AndyLiang/videos?view=0&sort=p&shelf_id=12"
+      }
     }
   ],
   "defaultReply": "謝謝你的訊息！輸入「功能」可以叫出快速選單。",
@@ -38,67 +60,43 @@
       "match": [
         "愛旅行"
       ],
+      "exact": false,
       "reply": "🎬 愛旅行\nhttps://www.youtube.com/playlist?list=PLxGf4axFm-rXxeSqOOGkMT9TyWN3_HPO0"
     },
     {
       "match": [
         "小教室"
       ],
+      "exact": false,
       "reply": "🎬 小教室\nhttps://www.youtube.com/playlist?list=PLxGf4axFm-rWQ2USZIBtl5ImBn7cd0BFo"
     },
     {
       "match": [
         "居家改造"
       ],
+      "exact": false,
       "reply": "🎬 居家改造\nhttps://www.youtube.com/playlist?list=PLxGf4axFm-rXAYQoBnFUep6VkwonKu9JN"
     },
     {
       "match": [
         "學料理"
       ],
+      "exact": false,
       "reply": "🎬 學料理\nhttps://www.youtube.com/playlist?list=PLxGf4axFm-rXG18JvEoYA-VJpAMq4wTZ1"
     },
     {
       "match": [
         "露營趣"
       ],
+      "exact": false,
       "reply": "🎬 露營趣\nhttps://www.youtube.com/playlist?list=PLxGf4axFm-rWPlkGv_tsAwPixgcG6g9hO"
     },
     {
       "match": [
         "熱門影片"
       ],
+      "exact": false,
       "reply": "🎬 熱門影片\nhttps://www.youtube.com/@AndyLiang/videos?view=0&sort=p&shelf_id=12"
-    },
-    {
-      "match": [
-        "今天"
-      ],
-      "reply": "「今天」查詢建置中，敬請期待。"
-    },
-    {
-      "match": [
-        "高成長"
-      ],
-      "reply": "「高成長」查詢建置中，敬請期待。"
-    },
-    {
-      "match": [
-        "瘋狂"
-      ],
-      "reply": "「瘋狂」查詢建置中，敬請期待。"
-    },
-    {
-      "match": [
-        "熱門"
-      ],
-      "reply": "「熱門」查詢建置中，敬請期待。"
-    },
-    {
-      "match": [
-        "代幣"
-      ],
-      "reply": "「代幣」查詢建置中，敬請期待。"
     }
   ]
 }
