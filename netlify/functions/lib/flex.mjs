@@ -106,6 +106,9 @@ function videoBubble(video) {
  * 組出熱門影片的 Flex Carousel
  * @param {Array} videos 影片陣列（順序即為顯示順序）
  * @param {string} altText 無障礙替代文字
+ *
+ * 注意：carousel 的 bubble 陣列欄位是 `contents`，不是 `bubbles`。
+ * 用 `bubbles` LINE 會回 400 unknown field "/bubbles"。
  */
 export function buildHotVideosCarousel(videos, altText = "熱門影片") {
   const bubbles = (videos || []).map(videoBubble).filter(Boolean);
@@ -114,7 +117,7 @@ export function buildHotVideosCarousel(videos, altText = "熱門影片") {
     altText,
     contents: {
       type: "carousel",
-      bubbles,
+      contents: bubbles,
     },
   };
 }
