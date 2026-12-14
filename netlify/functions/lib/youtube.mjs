@@ -116,14 +116,30 @@ function parseLockup(lv) {
 // 抓熱門影片清單
 // ─────────────────────────────────────────────
 /**
+ * 取得頻道首頁，同時取得 shelf 資料與 cookie
+ *
+ * 只打一次頻道頁：shelf 在 HTML 的 ytInitialData 裡，cookie 在 response header，
+ * 一起拿回來省一次網路請求（Netlify 上冷啟動時每 500ms 都很珍貴）。
+ */
+async function fetchChannelPage(channelUrl) {
+  const res = await fetchWithTimeout(channelUrl, { timeout: SHELF_TIMEOUT_MS });
+  const html = await res.text();
+  const raw = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
+  const cookie = raw.length ? raw.map((c) => c.split(";")[0]).join("; ") : null;
+  return { html, cookie };
+}
+
+// ─────────────────────────────────────────────
+// 抓熱門影片清單
+// ─────────────────────────────────────────────
+/**
  * 取得頻道首頁「熱門影片」shelf 的前 limit 部
  * @param {string} channelUrl 頻道首頁，例如 https://www.youtube.com/@AndyLiang
  * @param {string} shelfTitle shelf 標題，例如 熱門影片
  * @param {number} limit 取幾部
  */
 export async function fetchHotVideos(channelUrl, shelfTitle = "熱門影片", limit = 6) {
-  const res = await fetchWithTimeout(channelUrl, { timeout: SHELF_TIMEOUT_MS });
-  const html = await res.text();
+  const { html } = await fetchChannelPage(channelUrl);
   const initial = extractInitialData(html);
 
   const shelf = findShelf(initial, shelfTitle);
@@ -182,39 +198,37 @@ export async function fetchVideoDescription(videoId, cookieHeader = null) {
 }
 
 /**
- * 取得頻道頁的 cookie（給 player 請求用）
- */
-async function fetchChannelCookie(channelUrl) {
-  try {
-    const res = await fetchWithTimeout(channelUrl, { timeout: SHELF_TIMEOUT_MS });
-    const raw = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
-    if (!raw.length) return null;
-    return raw.map((c) => c.split(";")[0]).join("; ");
-  } catch {
-    return null;
-  }
-}
-
-/**
  * 取得熱門影片（含介紹）
  * 介紹用平行請求，拿不到就留空，不影響卡片其他欄位。
  *
- * 取得介紹的 cookie 也拿不到時，仍要能回傳影片清單，
- * 所以 cookie 只影響簡介有沒有，不影響整個功能。
+ * 頻道頁只打一次，cookie 同時拿回來（shelf 在 HTML、cookie 在 header），
+ * 省掉一次請求 —— Netlify 冷啟動時這很關鍵。
  */
 export async function fetchHotVideosWithDetails(channelUrl, shelfTitle = "熱門影片", limit = 6) {
-  const videos = await fetchHotVideos(channelUrl, shelfTitle, limit);
+  const { html, cookie } = await fetchChannelPage(channelUrl);
+  const initial = extractInitialData(html);
+
+  const shelf = findShelf(initial, shelfTitle);
+  if (!shelf) throw new Error(`找不到「${shelfTitle}」shelf`);
+
+  const items = shelf.content?.horizontalListRenderer?.items || [];
+  const videos = [];
+  const seen = new Set();
+  for (const it of items) {
+    const lv = it.lockupViewModel || it.richItemRenderer?.content?.lockupViewModel;
+    if (!lv) continue;
+    const v = parseLockup(lv);
+    if (v && !seen.has(v.id)) {
+      seen.add(v.id);
+      videos.push(v);
+    }
+  }
+  if (!videos.length) throw new Error("熱門影片清單是空的");
+  const top = videos.slice(0, limit);
 
   // 簡介是加分項，失敗不應該讓整個 carousel 掛掉
-  let cookie = null;
-  try {
-    cookie = await fetchChannelCookie(channelUrl);
-  } catch {
-    cookie = null;
-  }
-
   const details = await Promise.all(
-    videos.map(async (v) => {
+    top.map(async (v) => {
       try {
         return { id: v.id, description: await fetchVideoDescription(v.id, cookie) };
       } catch {
@@ -224,5 +238,5 @@ export async function fetchHotVideosWithDetails(channelUrl, shelfTitle = "熱門
   );
 
   const descMap = new Map(details.map((d) => [d.id, d.description]));
-  return videos.map((v) => ({ ...v, description: descMap.get(v.id) || null }));
+  return top.map((v) => ({ ...v, description: descMap.get(v.id) || null }));
 }
