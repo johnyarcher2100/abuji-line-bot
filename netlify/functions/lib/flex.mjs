@@ -1,0 +1,143 @@
+// 阿布吉 Flex Message 組裝
+// LINE Flex Message Carousel：一則訊息內含多張 bubble，可左右滑動
+
+// LINE 綠色
+const LINE_GREEN = "#06C755";
+const TEXT_MUTED = "#888888";
+const TEXT_PRIMARY = "#111111";
+
+// 卡片內文最大長度（Flex text 有限制，太長會被 LINE 拒絕）
+const MAX_TITLE_LEN = 60;
+const MAX_DESC_LEN = 80;
+
+function clamp(str, max) {
+  const s = String(str || "").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  return s.length > max ? s.slice(0, max - 1) + "…" : s;
+}
+
+/**
+ * 把單支影片做成一張 bubble
+ */
+function videoBubble(video) {
+  const title = clamp(video.title, MAX_TITLE_LEN);
+  const desc = clamp(video.description, MAX_DESC_LEN);
+
+  const body = {
+    type: "box",
+    layout: "vertical",
+    contents: [
+      {
+        type: "text",
+        text: title,
+        weight: "bold",
+        size: "md",
+        color: TEXT_PRIMARY,
+        wrap: true,
+        maxLines: 2,
+      },
+    ],
+  };
+
+  // 簡介：真的有資料才加，沒有就不編造
+  if (desc) {
+    body.contents.push({
+      type: "text",
+      text: desc,
+      size: "sm",
+      color: TEXT_MUTED,
+      wrap: true,
+      maxLines: 3,
+      margin: "sm",
+    });
+  }
+
+  // 觀看數 / 上架時間（有的話）
+  const meta = [video.views, video.published].filter(Boolean).join("・");
+  if (meta) {
+    body.contents.push({
+      type: "text",
+      text: meta,
+      size: "xs",
+      color: TEXT_MUTED,
+      wrap: true,
+      maxLines: 1,
+      margin: "sm",
+    });
+  }
+
+  const bubble = { type: "bubble", body };
+
+  // 封面圖
+  if (video.thumbnail) {
+    bubble.hero = {
+      type: "image",
+      url: video.thumbnail,
+      size: "full",
+      aspectRatio: "16:9",
+      aspectMode: "cover",
+    };
+  }
+
+  // 觀看影片按鈕：沒有網址就不產生（避免無效按鈕）
+  if (video.url) {
+    bubble.footer = {
+      type: "box",
+      layout: "vertical",
+      contents: [
+        {
+          type: "button",
+          style: "primary",
+          height: "sm",
+          action: {
+            type: "uri",
+            label: "▶ 觀看影片",
+            uri: video.url,
+          },
+        },
+      ],
+    };
+  }
+
+  return bubble;
+}
+
+/**
+ * 組出熱門影片的 Flex Carousel
+ * @param {Array} videos 影片陣列（順序即為顯示順序）
+ * @param {string} altText 無障礙替代文字
+ */
+export function buildHotVideosCarousel(videos, altText = "熱門影片") {
+  const bubbles = (videos || []).map(videoBubble).filter(Boolean);
+  return {
+    type: "flex",
+    altText,
+    contents: {
+      type: "carousel",
+      bubbles,
+    },
+  };
+}
+
+/**
+ * 沒有熱門影片時的提示訊息
+ */
+export function buildEmptyMessage() {
+  return {
+    type: "text",
+    text: "😢 目前還沒有熱門影片\n\n請稍後再試一次，或到頻道看看最新影片。",
+  };
+}
+
+/**
+ * 抓取失敗時的提示訊息（附上原本的頻道連結，讓使用者仍能瀏覽）
+ */
+export function buildErrorMessage(channelUrl) {
+  return {
+    type: "text",
+    text:
+      "😢 熱門影片暫時取得失敗\n\n" +
+      "你可以先到頻道看看最新影片 👇\n" +
+      (channelUrl || "https://www.youtube.com/@AndyLiang/videos"),
+  };
+}

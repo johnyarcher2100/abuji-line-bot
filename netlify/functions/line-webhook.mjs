@@ -4,6 +4,12 @@
 //   LINE_CHANNEL_ACCESS_TOKEN  呼叫 Messaging API 回覆
 import crypto from "node:crypto";
 import replies from "../../config/replies.json" with { type: "json" };
+import { fetchHotVideosWithDetails } from "./lib/youtube.mjs";
+import {
+  buildHotVideosCarousel,
+  buildEmptyMessage,
+  buildErrorMessage,
+} from "./lib/flex.mjs";
 
 const SECRET = process.env.LINE_CHANNEL_SECRET;
 const TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
@@ -59,6 +65,48 @@ async function reply(replyToken, text, withQuickReply = false) {
   }
 }
 
+// 回覆 Flex Message（Carousel）
+async function replyFlex(replyToken, flex) {
+  const res = await fetch("https://api.line.me/v2/bot/message/reply", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${TOKEN}`,
+    },
+    body: JSON.stringify({
+      replyToken,
+      messages: [flex],
+    }),
+  });
+  if (!res.ok) {
+    console.error("LINE flex reply failed", res.status, await res.text());
+  }
+}
+
+// 熱門影片 → Flex Message Carousel
+async function handleHotVideos(replyToken) {
+  const hot = replies.hotVideos || {};
+  try {
+    const videos = await fetchHotVideosWithDetails(
+      hot.channelUrl,
+      hot.shelfTitle || "熱門影片",
+      hot.limit || 6
+    );
+    if (!videos.length) {
+      await reply(replyToken, buildEmptyMessage().text);
+      return;
+    }
+    await replyFlex(
+      replyToken,
+      buildHotVideosCarousel(videos, hot.altText || "熱門影片")
+    );
+  } catch (err) {
+    // 抓取失敗不讓機器人壞掉，退回文字訊息並附上頻道連結
+    console.error("hot videos failed", err.message);
+    await reply(replyToken, buildErrorMessage(hot.channelUrl).text);
+  }
+}
+
 // ─────────────────────────────────────────────
 // 關鍵字比對
 // ─────────────────────────────────────────────
@@ -66,8 +114,15 @@ async function reply(replyToken, text, withQuickReply = false) {
 //   使用者會打「我想看愛旅行」，所以要能命中
 // 其他關鍵字用「完全比對」：
 //   避免「我今天很開心」誤中「今天」這類狀況
-const EXACT_RULES = replies.keywords.filter((r) => r.exact !== false);
-const CONTAINS_RULES = replies.keywords.filter((r) => r.exact === false);
+const EXACT_RULES = replies.keywords.filter(
+  (r) => r.exact !== false && !r.flex
+);
+const CONTAINS_RULES = replies.keywords.filter(
+  (r) => r.exact === false && !r.flex
+);
+
+// 需要回 Flex Message Carousel 的關鍵字
+const FLEX_RULES = replies.keywords.filter((r) => r.flex);
 
 function normalize(text) {
   return String(text || "")
@@ -91,6 +146,15 @@ function matchContains(text) {
   return null;
 }
 
+// 命中 Flex 關鍵字 → 回傳關鍵字名稱
+function matchFlex(text) {
+  const t = normalize(text);
+  for (const rule of FLEX_RULES) {
+    if (rule.match.some((k) => normalize(k) === t)) return rule;
+  }
+  return null;
+}
+
 function pickReply(text) {
   const raw = String(text || "").trim();
   if (!raw) return { text: replies.defaultReply, quick: true };
@@ -101,15 +165,19 @@ function pickReply(text) {
   );
   if (menuHit) return { text: replies.menuText, quick: true };
 
-  // 2. 靜態關鍵字 — 完全比對
+  // 2. Flex Message（熱門影片）→ 由呼叫端另外處理
+  const flex = matchFlex(raw);
+  if (flex) return { flex: flex.flex, quick: false };
+
+  // 3. 靜態關鍵字 — 完全比對
   const exact = matchExact(raw);
   if (exact) return { text: exact, quick: true };
 
-  // 3. 靜態關鍵字 — 包含比對（影片分類）
+  // 4. 靜態關鍵字 — 包含比對（影片分類）
   const contains = matchContains(raw);
   if (contains) return { text: contains, quick: true };
 
-  // 4. 預設回覆
+  // 5. 預設回覆
   return { text: replies.defaultReply, quick: true };
 }
 
@@ -139,10 +207,18 @@ export default async (req) => {
         await reply(event.replyToken, replies.greeting, true);
       } else if (event.type === "message" && event.message?.type === "text") {
         const r = pickReply(event.message.text);
-        await reply(event.replyToken, r.text, r.quick);
+        if (r.flex) {
+          await handleHotVideos(event.replyToken, r.flex);
+        } else {
+          await reply(event.replyToken, r.text, r.quick);
+        }
       } else if (event.type === "postback") {
         const r = pickReply(event.postback?.data || "");
-        await reply(event.replyToken, r.text, r.quick);
+        if (r.flex) {
+          await handleHotVideos(event.replyToken, r.flex);
+        } else {
+          await reply(event.replyToken, r.text, r.quick);
+        }
       }
     })
   );

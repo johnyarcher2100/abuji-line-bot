@@ -48,10 +48,7 @@
     },
     {
       "label": "🎬 熱門影片",
-      "action": {
-        "type": "uri",
-        "uri": "https://www.youtube.com/@AndyLiang/videos?view=0&sort=p&shelf_id=12"
-      }
+      "text": "熱門影片"
     }
   ],
   "defaultReply": "謝謝你的訊息！輸入「功能」可以叫出快速選單。",
@@ -96,7 +93,14 @@
         "熱門影片"
       ],
       "exact": false,
+      "flex": "hotVideos",
       "reply": "🎬 熱門影片\nhttps://www.youtube.com/@AndyLiang/videos?view=0&sort=p&shelf_id=12"
     }
-  ]
+  ],
+  "hotVideos": {
+    "channelUrl": "https://www.youtube.com/@AndyLiang",
+    "shelfTitle": "熱門影片",
+    "limit": 6,
+    "altText": "熱門影片排行榜"
+  }
 }

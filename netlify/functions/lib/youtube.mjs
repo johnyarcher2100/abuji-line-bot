@@ -1,0 +1,228 @@
+// 阿布吉 YouTube 資料層
+//
+// 資料來源：頻道路面首頁上的「熱門影片」shelf
+//   頻道首頁 https://www.youtube.com/@AndyLiang 會有一個標題為「熱門影片」的 shelf，
+//   它的 browseEndpoint.url 就是 /@AndyLiang/videos?view=0&sort=p&shelf_id=12。
+//   那個 shelf 的內容是依觀看次數遞減排列的（實測 50萬 → 38萬 → 28萬…），
+//   所以這裡直接抓首頁的 shelf，才跟頻道自己標示的「熱門影片」一致。
+//
+// 注意：直接抓 /videos?view=0&sort=p&shelf_id=12 頁面會拿到被重新導向後的「最新上傳」
+// 清單（觀看數只有兩三百），跟「熱門」不符，因此不採用。
+//
+// 不需要 YouTube API key，只用網頁自己用的 InnerTube API。
+
+const UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+const SHELF_TIMEOUT_MS = 8000;
+const DETAIL_TIMEOUT_MS = 6000;
+
+// ─────────────────────────────────────────────
+// 底層 fetch
+// ─────────────────────────────────────────────
+async function fetchWithTimeout(url, opts = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), opts.timeout ?? SHELF_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      ...opts,
+      signal: ctrl.signal,
+      headers: {
+        "User-Agent": UA,
+        "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
+        ...(opts.headers || {}),
+      },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ─────────────────────────────────────────────
+// 解析 ytInitialData
+// ─────────────────────────────────────────────
+function extractInitialData(html) {
+  const m =
+    html.match(/var ytInitialData = (\{.*?\});<\/script>/s) ||
+    html.match(/ytInitialData"\]\s*=\s*(\{.*?\});/s);
+  if (!m) throw new Error("找不到 ytInitialData（YouTube 可能改版）");
+  return JSON.parse(m[1]);
+}
+
+// 找首頁上標題為「熱門影片」的 shelf
+function findShelf(initialData, shelfTitle) {
+  let found = null;
+  (function walk(o) {
+    if (found || !o || typeof o !== "object") return;
+    if (Array.isArray(o)) return o.forEach(walk);
+    if (o.shelfRenderer) {
+      const t = (o.shelfRenderer.title?.runs || [])[0]?.text || "";
+      if (t === shelfTitle) found = o.shelfRenderer;
+      return;
+    }
+    for (const k of Object.keys(o)) walk(o[k]);
+  })(initialData);
+  return found;
+}
+
+// lockupViewModel → 影片物件
+// 2026 年新版 YouTube 用 lockupViewModel（舊版是 videoRenderer）
+function parseLockup(lv) {
+  const id = lv.contentId || "";
+  if (!id || id.length !== 11) return null;
+
+  const sources = lv.contentImage?.thumbnailViewModel?.image?.sources || [];
+  const best = sources.length ? sources[sources.length - 1] : null;
+
+  const badges =
+    lv.contentImage?.thumbnailViewModel?.overlays?.[0]?.thumbnailBottomOverlayViewModel
+      ?.badges || [];
+  let duration = null;
+  for (const b of badges) {
+    if (b.thumbnailBadgeViewModel?.text) {
+      duration = b.thumbnailBadgeViewModel.text;
+      break;
+    }
+  }
+
+  const md = lv.metadata?.lockupMetadataViewModel || {};
+  const title = md.title?.content || "";
+
+  const rows = md.metadata?.contentMetadataViewModel?.metadataRows || [];
+  const parts = [];
+  for (const r of rows) {
+    for (const p of r.metadataParts || []) {
+      const text = p.text?.content || "";
+      if (text) parts.push({ text, a11y: p.accessibilityLabel || "" });
+    }
+  }
+  const views = parts.find((p) => /觀看次數|views?/i.test(p.a11y || p.text));
+  const published = parts.find((p) => /前$|ago$/i.test(p.text));
+
+  return {
+    id,
+    title: String(title).trim(),
+    thumbnail: best?.url || null,
+    duration,
+    views: views?.text || null,
+    published: published?.text || null,
+    url: `https://www.youtube.com/watch?v=${id}`,
+  };
+}
+
+// ─────────────────────────────────────────────
+// 抓熱門影片清單
+// ─────────────────────────────────────────────
+/**
+ * 取得頻道首頁「熱門影片」shelf 的前 limit 部
+ * @param {string} channelUrl 頻道首頁，例如 https://www.youtube.com/@AndyLiang
+ * @param {string} shelfTitle shelf 標題，例如 熱門影片
+ * @param {number} limit 取幾部
+ */
+export async function fetchHotVideos(channelUrl, shelfTitle = "熱門影片", limit = 6) {
+  const res = await fetchWithTimeout(channelUrl, { timeout: SHELF_TIMEOUT_MS });
+  const html = await res.text();
+  const initial = extractInitialData(html);
+
+  const shelf = findShelf(initial, shelfTitle);
+  if (!shelf) throw new Error(`找不到「${shelfTitle}」shelf`);
+
+  const items = shelf.content?.horizontalListRenderer?.items || [];
+  const out = [];
+  const seen = new Set();
+  for (const it of items) {
+    const lv = it.lockupViewModel || it.richItemRenderer?.content?.lockupViewModel;
+    if (!lv) continue;
+    const v = parseLockup(lv);
+    if (v && !seen.has(v.id)) {
+      seen.add(v.id);
+      out.push(v);
+    }
+  }
+
+  if (!out.length) throw new Error("熱門影片清單是空的");
+  return out.slice(0, limit);
+}
+
+/**
+ * 取得單支影片的介紹（shortDescription）
+ * 用 InnerTube player 端點，不需要 API key。失敗回傳 null（不影響其他欄位）。
+ *
+ * 注意：YouTube 會對沒有 session cookie 的 player 請求回 UNPLAYABLE，
+ * 但 videoDetails 仍會帶回 shortDescription。實測帶 cookie 較穩定，
+ * 所以先對頻道頁取一次 cookie 帶著打。
+ */
+export async function fetchVideoDescription(videoId, cookieHeader = null) {
+  try {
+    const res = await fetchWithTimeout(
+      "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+      {
+        method: "POST",
+        timeout: DETAIL_TIMEOUT_MS,
+        headers: {
+          "Content-Type": "application/json",
+          ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+        },
+        body: JSON.stringify({
+          context: {
+            client: { clientName: "WEB", clientVersion: "2.20241210.01.00", hl: "zh-TW" },
+          },
+          videoId,
+        }),
+      }
+    );
+    const data = await res.json();
+    const desc = data?.videoDetails?.shortDescription;
+    return typeof desc === "string" && desc.trim() ? desc.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 取得頻道頁的 cookie（給 player 請求用）
+ */
+async function fetchChannelCookie(channelUrl) {
+  try {
+    const res = await fetchWithTimeout(channelUrl, { timeout: SHELF_TIMEOUT_MS });
+    const raw = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
+    if (!raw.length) return null;
+    return raw.map((c) => c.split(";")[0]).join("; ");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 取得熱門影片（含介紹）
+ * 介紹用平行請求，拿不到就留空，不影響卡片其他欄位。
+ *
+ * 取得介紹的 cookie 也拿不到時，仍要能回傳影片清單，
+ * 所以 cookie 只影響簡介有沒有，不影響整個功能。
+ */
+export async function fetchHotVideosWithDetails(channelUrl, shelfTitle = "熱門影片", limit = 6) {
+  const videos = await fetchHotVideos(channelUrl, shelfTitle, limit);
+
+  // 簡介是加分項，失敗不應該讓整個 carousel 掛掉
+  let cookie = null;
+  try {
+    cookie = await fetchChannelCookie(channelUrl);
+  } catch {
+    cookie = null;
+  }
+
+  const details = await Promise.all(
+    videos.map(async (v) => {
+      try {
+        return { id: v.id, description: await fetchVideoDescription(v.id, cookie) };
+      } catch {
+        return { id: v.id, description: null };
+      }
+    })
+  );
+
+  const descMap = new Map(details.map((d) => [d.id, d.description]));
+  return videos.map((v) => ({ ...v, description: descMap.get(v.id) || null }));
+}
