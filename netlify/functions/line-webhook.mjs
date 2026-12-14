@@ -84,26 +84,40 @@ async function replyFlex(replyToken, flex) {
 }
 
 // 熱門影片 → Flex Message Carousel
-async function handleHotVideos(replyToken) {
+//
+// 這段會打 YouTube（1～3 秒），但 LINE 要求 webhook 3 秒內回應。
+// 所以回覆流程分兩段：
+//   1. webhook 立刻回 200（LINE 的 reply token 有 1 分鐘效期，夠用）
+//   2. 背景繼續抓資料、抓完才呼叫 LINE reply API
+// 用 context.waitUntil 讓 Netlify 保證背景工作做完再凍結函式。
+async function handleHotVideos(replyToken, context) {
   const hot = replies.hotVideos || {};
-  try {
-    const videos = await fetchHotVideosWithDetails(
-      hot.channelUrl,
-      hot.shelfTitle || "熱門影片",
-      hot.limit || 6
-    );
-    if (!videos.length) {
-      await reply(replyToken, buildEmptyMessage().text);
-      return;
+
+  const work = (async () => {
+    try {
+      const videos = await fetchHotVideosWithDetails(
+        hot.channelUrl,
+        hot.shelfTitle || "熱門影片",
+        hot.limit || 6
+      );
+      if (!videos.length) {
+        await reply(replyToken, buildEmptyMessage().text);
+        return;
+      }
+      await replyFlex(
+        replyToken,
+        buildHotVideosCarousel(videos, hot.altText || "熱門影片")
+      );
+    } catch (err) {
+      // 抓取失敗不讓機器人壞掉，退回文字訊息並附上頻道連結
+      console.error("hot videos failed", err.message);
+      await reply(replyToken, buildErrorMessage(hot.channelUrl).text);
     }
-    await replyFlex(
-      replyToken,
-      buildHotVideosCarousel(videos, hot.altText || "熱門影片")
-    );
-  } catch (err) {
-    // 抓取失敗不讓機器人壞掉，退回文字訊息並附上頻道連結
-    console.error("hot videos failed", err.message);
-    await reply(replyToken, buildErrorMessage(hot.channelUrl).text);
+  })();
+
+  // 有 waitUntil 就交給 Netlify 保管，沒有就直接放著跑
+  if (context && typeof context.waitUntil === "function") {
+    context.waitUntil(work);
   }
 }
 
@@ -181,7 +195,7 @@ function pickReply(text) {
   return { text: replies.defaultReply, quick: true };
 }
 
-export default async (req) => {
+export default async (req, context) => {
   if (req.method !== "POST") {
     return new Response("ok", { status: 200 });
   }
@@ -208,14 +222,15 @@ export default async (req) => {
       } else if (event.type === "message" && event.message?.type === "text") {
         const r = pickReply(event.message.text);
         if (r.flex) {
-          await handleHotVideos(event.replyToken, r.flex);
+          // 熱門影片要抓 YouTube，放到背景跑，webhook 立刻回應
+          await handleHotVideos(event.replyToken, context);
         } else {
           await reply(event.replyToken, r.text, r.quick);
         }
       } else if (event.type === "postback") {
         const r = pickReply(event.postback?.data || "");
         if (r.flex) {
-          await handleHotVideos(event.replyToken, r.flex);
+          await handleHotVideos(event.replyToken, context);
         } else {
           await reply(event.replyToken, r.text, r.quick);
         }
