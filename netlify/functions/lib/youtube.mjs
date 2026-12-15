@@ -248,6 +248,13 @@ export async function fetchHotVideosWithDetails(channelUrl, shelfTitle = "熱門
 function parsePlaylistVideo(pv) {
   const id = pv.videoId || "";
   if (!id || id.length !== 11) return null;
+  // 不顯示不公開／私人／已刪除的影片
+  if (pv.isPlayable === false) return null;
+  const rawTitle =
+    pv.title?.runs?.map((r) => r.text).join("") || pv.title?.simpleText || "";
+  if (/private video|deleted video|私人影片|已刪除的影片|不公開/i.test(rawTitle)) {
+    return null;
+  }
   const title =
     pv.title?.runs?.map((r) => r.text).join("") || pv.title?.simpleText || "";
   const thumbs = pv.thumbnail?.thumbnails || [];
@@ -287,6 +294,12 @@ export async function fetchPlaylistVideosWithDetails(playlistId, limit = 6) {
     // 新版 lockupViewModel 也支援
     if (o.lockupViewModel) {
       const v = parseLockup(o.lockupViewModel);
+      if (
+        v &&
+        /private video|deleted video|私人影片|已刪除的影片|不公開/i.test(v.title)
+      ) {
+        return;
+      }
       if (v && !seen.has(v.id)) {
         seen.add(v.id);
         found.push(v);
