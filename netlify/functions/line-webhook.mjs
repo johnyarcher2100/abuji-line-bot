@@ -136,9 +136,13 @@ async function handleCategory(replyToken, context, name) {
   const cat = (replies.categories || {})[name] || {};
   const work = (async () => {
     try {
+      const vipIds = ((replies.vip || {}).videos || [])
+        .map(youtubeId)
+        .filter(Boolean);
       const videos = await fetchPlaylistVideosWithDetails(
         cat.playlistId,
-        cat.limit || 6
+        cat.limit || 6,
+        vipIds
       );
       if (!videos.length) {
         await reply(replyToken, `🎬 ${name}\n${cat.playlistUrl || ""}`, true);

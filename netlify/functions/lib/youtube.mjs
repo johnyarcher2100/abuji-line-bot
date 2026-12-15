@@ -270,7 +270,7 @@ function parsePlaylistVideo(pv) {
   };
 }
 
-export async function fetchPlaylistVideosWithDetails(playlistId, limit = 6) {
+export async function fetchPlaylistVideosWithDetails(playlistId, limit = 6, excludeIds = []) {
   const url = `https://www.youtube.com/playlist?list=${playlistId}`;
   const res = await fetchWithTimeout(url, { timeout: SHELF_TIMEOUT_MS });
   const html = await res.text();
@@ -309,8 +309,11 @@ export async function fetchPlaylistVideosWithDetails(playlistId, limit = 6) {
     for (const k of Object.keys(o)) walk(o[k]);
   })(initial);
 
-  if (!found.length) throw new Error("播放清單是空的或抓不到");
-  const top = found.slice(0, limit);
+  // 排除貴賓專區影片（上海杭州旅程），不要出現在一般分類
+  const exclude = new Set(excludeIds);
+  const visible = found.filter((v) => !exclude.has(v.id));
+  if (!visible.length) throw new Error("播放清單是空的或抓不到");
+  const top = visible.slice(0, limit);
   const details = await Promise.all(
     top.map(async (v) => {
       try {
