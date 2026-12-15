@@ -69,7 +69,7 @@ async function reply(replyToken, text, withQuickReply = false) {
 }
 
 // 回覆 Flex Message（Carousel）
-async function replyFlex(replyToken, flex) {
+async function replyFlex(replyToken, flex, introText = null) {
   const res = await fetch("https://api.line.me/v2/bot/message/reply", {
     method: "POST",
     headers: {
@@ -78,7 +78,11 @@ async function replyFlex(replyToken, flex) {
     },
     body: JSON.stringify({
       replyToken,
-      messages: [flex],
+      messages: [
+        ...(introText ? [{ type: "text", text: introText }] : []),
+        // 輪播卡下方也附 Quick Reply，讓沒興趣的人有其他選項
+        { ...flex, quickReply: { items: quickReplyItems() } },
+      ],
     }),
   });
   if (!res.ok) {
@@ -109,7 +113,8 @@ async function handleHotVideos(replyToken, context) {
       }
       await replyFlex(
         replyToken,
-        buildHotVideosCarousel(videos, hot.altText || "熱門影片", hot.moreCard || null)
+        buildHotVideosCarousel(videos, hot.altText || "熱門影片", hot.moreCard || null),
+        "🔥 熱門影片來了！左右滑動挑喜歡的，最後一格可以看更多。\n看完想換分類，點下方按鈕就好。"
       );
     } catch (err) {
       // 抓取失敗不讓機器人壞掉，退回文字訊息並附上頻道連結
@@ -141,7 +146,8 @@ async function handleCategory(replyToken, context, name) {
       }
       await replyFlex(
         replyToken,
-        buildHotVideosCarousel(videos, cat.altText || name, cat.moreCard || null)
+        buildHotVideosCarousel(videos, cat.altText || name, cat.moreCard || null),
+        `🎬 ${name}的影片來了！左右滑動挑喜歡的，最後一格「其他影片」有完整播放清單。\n想看別的分類，點下方按鈕切換。`
       );
     } catch (err) {
       console.error("category videos failed", name, err.message);
@@ -197,7 +203,8 @@ async function handleVip(replyToken, context) {
       );
       await replyFlex(
         replyToken,
-        buildHotVideosCarousel(videos, vip.altText || "貴賓專區影片")
+        buildHotVideosCarousel(videos, vip.altText || "貴賓專區影片"),
+        "🎉 答對了！歡迎來到貴賓專區，這是那趟旅程的影片，左右滑動慢慢看。"
       );
     } catch (err) {
       console.error("vip carousel failed", err.message);
