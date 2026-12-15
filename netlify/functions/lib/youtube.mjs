@@ -311,7 +311,11 @@ export async function fetchPlaylistVideosWithDetails(playlistId, limit = 6, excl
 
   // 排除貴賓專區影片（上海杭州旅程），不要出現在一般分類
   const exclude = new Set(excludeIds);
-  const visible = found.filter((v) => !exclude.has(v.id));
+  // 貴賓旅程（上海杭州）相關影片不出现在一般分類
+  const VIP_TRIP = /上海|杭州|西塘|烏鎮|宮宴|宋城|磁浮|四行倉庫|南翔小籠包/;
+  const visible = found.filter(
+    (v) => !exclude.has(v.id) && !VIP_TRIP.test(v.title || "")
+  );
   if (!visible.length) throw new Error("播放清單是空的或抓不到");
   const top = visible.slice(0, limit);
   const details = await Promise.all(
