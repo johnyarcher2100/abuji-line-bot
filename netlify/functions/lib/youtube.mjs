@@ -240,3 +240,73 @@ export async function fetchHotVideosWithDetails(channelUrl, shelfTitle = "熱門
   const descMap = new Map(details.map((d) => [d.id, d.description]));
   return top.map((v) => ({ ...v, description: descMap.get(v.id) || null }));
 }
+
+// ─────────────────────────────────────────────
+// 抓播放清單影片（愛旅行／小教室／居家改造／學料理／露營趣）
+// 做法與熱門影片相同：抓 YouTube 頁面的 ytInitialData，不需 API key
+// ─────────────────────────────────────────────
+function parsePlaylistVideo(pv) {
+  const id = pv.videoId || "";
+  if (!id || id.length !== 11) return null;
+  const title =
+    pv.title?.runs?.map((r) => r.text).join("") || pv.title?.simpleText || "";
+  const thumbs = pv.thumbnail?.thumbnails || [];
+  const best = thumbs.length ? thumbs[thumbs.length - 1] : null;
+  return {
+    id,
+    title: String(title).trim(),
+    thumbnail: best?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+    duration: pv.lengthText?.simpleText || null,
+    views: null,
+    published: null,
+    url: `https://www.youtube.com/watch?v=${id}`,
+  };
+}
+
+export async function fetchPlaylistVideosWithDetails(playlistId, limit = 6) {
+  const url = `https://www.youtube.com/playlist?list=${playlistId}`;
+  const res = await fetchWithTimeout(url, { timeout: SHELF_TIMEOUT_MS });
+  const html = await res.text();
+  const raw = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
+  const cookie = raw.length ? raw.map((c) => c.split(";")[0]).join("; ") : null;
+  const initial = extractInitialData(html);
+
+  const found = [];
+  const seen = new Set();
+  (function walk(o) {
+    if (!o || typeof o !== "object") return;
+    if (Array.isArray(o)) return o.forEach(walk);
+    if (o.playlistVideoRenderer) {
+      const v = parsePlaylistVideo(o.playlistVideoRenderer);
+      if (v && !seen.has(v.id)) {
+        seen.add(v.id);
+        found.push(v);
+      }
+      return;
+    }
+    // 新版 lockupViewModel 也支援
+    if (o.lockupViewModel) {
+      const v = parseLockup(o.lockupViewModel);
+      if (v && !seen.has(v.id)) {
+        seen.add(v.id);
+        found.push(v);
+      }
+      return;
+    }
+    for (const k of Object.keys(o)) walk(o[k]);
+  })(initial);
+
+  if (!found.length) throw new Error("播放清單是空的或抓不到");
+  const top = found.slice(0, limit);
+  const details = await Promise.all(
+    top.map(async (v) => {
+      try {
+        return { id: v.id, description: await fetchVideoDescription(v.id, cookie) };
+      } catch {
+        return { id: v.id, description: null };
+      }
+    })
+  );
+  const descMap = new Map(details.map((d) => [d.id, d.description]));
+  return top.map((v) => ({ ...v, description: descMap.get(v.id) || null }));
+}

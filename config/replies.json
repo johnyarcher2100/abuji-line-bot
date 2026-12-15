@@ -13,38 +13,23 @@
   "quickReplies": [
     {
       "label": "🎬 愛旅行",
-      "action": {
-        "type": "uri",
-        "uri": "https://www.youtube.com/playlist?list=PLxGf4axFm-rXxeSqOOGkMT9TyWN3_HPO0"
-      }
+      "text": "愛旅行"
     },
     {
       "label": "🎬 小教室",
-      "action": {
-        "type": "uri",
-        "uri": "https://www.youtube.com/playlist?list=PLxGf4axFm-rWQ2USZIBtl5ImBn7cd0BFo"
-      }
+      "text": "小教室"
     },
     {
       "label": "🎬 居家改造",
-      "action": {
-        "type": "uri",
-        "uri": "https://www.youtube.com/playlist?list=PLxGf4axFm-rXAYQoBnFUep6VkwonKu9JN"
-      }
+      "text": "居家改造"
     },
     {
       "label": "🎬 學料理",
-      "action": {
-        "type": "uri",
-        "uri": "https://www.youtube.com/playlist?list=PLxGf4axFm-rXG18JvEoYA-VJpAMq4wTZ1"
-      }
+      "text": "學料理"
     },
     {
       "label": "🎬 露營趣",
-      "action": {
-        "type": "uri",
-        "uri": "https://www.youtube.com/playlist?list=PLxGf4axFm-rWPlkGv_tsAwPixgcG6g9hO"
-      }
+      "text": "露營趣"
     },
     {
       "label": "🎬 熱門影片",
@@ -62,6 +47,7 @@
         "愛旅行"
       ],
       "exact": false,
+      "flex": "category:愛旅行",
       "reply": "🎬 愛旅行\nhttps://www.youtube.com/playlist?list=PLxGf4axFm-rXxeSqOOGkMT9TyWN3_HPO0"
     },
     {
@@ -69,6 +55,7 @@
         "小教室"
       ],
       "exact": false,
+      "flex": "category:小教室",
       "reply": "🎬 小教室\nhttps://www.youtube.com/playlist?list=PLxGf4axFm-rWQ2USZIBtl5ImBn7cd0BFo"
     },
     {
@@ -76,6 +63,7 @@
         "居家改造"
       ],
       "exact": false,
+      "flex": "category:居家改造",
       "reply": "🎬 居家改造\nhttps://www.youtube.com/playlist?list=PLxGf4axFm-rXAYQoBnFUep6VkwonKu9JN"
     },
     {
@@ -83,6 +71,7 @@
         "學料理"
       ],
       "exact": false,
+      "flex": "category:學料理",
       "reply": "🎬 學料理\nhttps://www.youtube.com/playlist?list=PLxGf4axFm-rXG18JvEoYA-VJpAMq4wTZ1"
     },
     {
@@ -90,6 +79,7 @@
         "露營趣"
       ],
       "exact": false,
+      "flex": "category:露營趣",
       "reply": "🎬 露營趣\nhttps://www.youtube.com/playlist?list=PLxGf4axFm-rWPlkGv_tsAwPixgcG6g9hO"
     },
     {
@@ -101,6 +91,63 @@
       "reply": "🎬 熱門影片\nhttps://www.youtube.com/@AndyLiang/videos?view=0&sort=p&shelf_id=12"
     }
   ],
+  "categories": {
+    "愛旅行": {
+      "playlistId": "PLxGf4axFm-rXxeSqOOGkMT9TyWN3_HPO0",
+      "playlistUrl": "https://www.youtube.com/playlist?list=PLxGf4axFm-rXxeSqOOGkMT9TyWN3_HPO0",
+      "limit": 6,
+      "altText": "愛旅行影片",
+      "moreCard": {
+        "title": "其他影片",
+        "description": "到愛旅行播放清單看更多",
+        "url": "https://www.youtube.com/playlist?list=PLxGf4axFm-rXxeSqOOGkMT9TyWN3_HPO0"
+      }
+    },
+    "小教室": {
+      "playlistId": "PLxGf4axFm-rWQ2USZIBtl5ImBn7cd0BFo",
+      "playlistUrl": "https://www.youtube.com/playlist?list=PLxGf4axFm-rWQ2USZIBtl5ImBn7cd0BFo",
+      "limit": 6,
+      "altText": "小教室影片",
+      "moreCard": {
+        "title": "其他影片",
+        "description": "到小教室播放清單看更多",
+        "url": "https://www.youtube.com/playlist?list=PLxGf4axFm-rWQ2USZIBtl5ImBn7cd0BFo"
+      }
+    },
+    "居家改造": {
+      "playlistId": "PLxGf4axFm-rXAYQoBnFUep6VkwonKu9JN",
+      "playlistUrl": "https://www.youtube.com/playlist?list=PLxGf4axFm-rXAYQoBnFUep6VkwonKu9JN",
+      "limit": 6,
+      "altText": "居家改造影片",
+      "moreCard": {
+        "title": "其他影片",
+        "description": "到居家改造播放清單看更多",
+        "url": "https://www.youtube.com/playlist?list=PLxGf4axFm-rXAYQoBnFUep6VkwonKu9JN"
+      }
+    },
+    "學料理": {
+      "playlistId": "PLxGf4axFm-rXG18JvEoYA-VJpAMq4wTZ1",
+      "playlistUrl": "https://www.youtube.com/playlist?list=PLxGf4axFm-rXG18JvEoYA-VJpAMq4wTZ1",
+      "limit": 6,
+      "altText": "學料理影片",
+      "moreCard": {
+        "title": "其他影片",
+        "description": "到學料理播放清單看更多",
+        "url": "https://www.youtube.com/playlist?list=PLxGf4axFm-rXG18JvEoYA-VJpAMq4wTZ1"
+      }
+    },
+    "露營趣": {
+      "playlistId": "PLxGf4axFm-rWPlkGv_tsAwPixgcG6g9hO",
+      "playlistUrl": "https://www.youtube.com/playlist?list=PLxGf4axFm-rWPlkGv_tsAwPixgcG6g9hO",
+      "limit": 6,
+      "altText": "露營趣影片",
+      "moreCard": {
+        "title": "其他影片",
+        "description": "到露營趣播放清單看更多",
+        "url": "https://www.youtube.com/playlist?list=PLxGf4axFm-rWPlkGv_tsAwPixgcG6g9hO"
+      }
+    }
+  },
   "hotVideos": {
     "channelUrl": "https://www.youtube.com/@AndyLiang",
     "shelfTitle": "熱門影片",

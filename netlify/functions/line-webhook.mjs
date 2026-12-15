@@ -4,7 +4,10 @@
 //   LINE_CHANNEL_ACCESS_TOKEN  呼叫 Messaging API 回覆
 import crypto from "node:crypto";
 import replies from "../../config/replies.json" with { type: "json" };
-import { fetchHotVideosWithDetails } from "./lib/youtube.mjs";
+import {
+  fetchHotVideosWithDetails,
+  fetchPlaylistVideosWithDetails,
+} from "./lib/youtube.mjs";
 import {
   buildHotVideosCarousel,
   buildEmptyMessage,
@@ -122,6 +125,34 @@ async function handleHotVideos(replyToken, context) {
 }
 
 
+
+// 分類播放清單（愛旅行等）→ Flex Carousel，格式與熱門影片相同
+async function handleCategory(replyToken, context, name) {
+  const cat = (replies.categories || {})[name] || {};
+  const work = (async () => {
+    try {
+      const videos = await fetchPlaylistVideosWithDetails(
+        cat.playlistId,
+        cat.limit || 6
+      );
+      if (!videos.length) {
+        await reply(replyToken, `🎬 ${name}\n${cat.playlistUrl || ""}`, true);
+        return;
+      }
+      await replyFlex(
+        replyToken,
+        buildHotVideosCarousel(videos, cat.altText || name, cat.moreCard || null)
+      );
+    } catch (err) {
+      console.error("category videos failed", name, err.message);
+      await reply(replyToken, `🎬 ${name}\n${cat.playlistUrl || ""}`, true);
+    }
+  })();
+  if (context && typeof context.waitUntil === "function") {
+    context.waitUntil(work);
+  }
+}
+
 // ─────────────────────────────────────────────
 // 貴賓專區：謎題（8 位日期數字）→ Flex Carousel
 // 卡片格式與熱門影片相同（buildHotVideosCarousel）
@@ -221,7 +252,11 @@ function matchContains(text) {
 function matchFlex(text) {
   const t = normalize(text);
   for (const rule of FLEX_RULES) {
-    if (rule.match.some((k) => normalize(k) === t)) return rule;
+    const hit =
+      rule.exact === false
+        ? rule.match.some((k) => t.includes(normalize(k)))
+        : rule.match.some((k) => normalize(k) === t);
+    if (hit) return rule;
   }
   return null;
 }
@@ -292,6 +327,8 @@ export default async (req, context) => {
         const r = pickReply(event.message.text);
         if (r.flex === "vip") {
           await handleVip(event.replyToken, context);
+        } else if (r.flex && r.flex.startsWith("category:")) {
+          await handleCategory(event.replyToken, context, r.flex.slice(9));
         } else if (r.flex) {
           // 熱門影片要抓 YouTube，放到背景跑，webhook 立刻回應
           await handleHotVideos(event.replyToken, context);
@@ -302,6 +339,8 @@ export default async (req, context) => {
         const r = pickReply(event.postback?.data || "");
         if (r.flex === "vip") {
           await handleVip(event.replyToken, context);
+        } else if (r.flex && r.flex.startsWith("category:")) {
+          await handleCategory(event.replyToken, context, r.flex.slice(9));
         } else if (r.flex) {
           await handleHotVideos(event.replyToken, context);
         } else {
