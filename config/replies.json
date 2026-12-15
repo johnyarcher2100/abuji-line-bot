@@ -49,6 +49,10 @@
     {
       "label": "🎬 熱門影片",
       "text": "熱門影片"
+    },
+    {
+      "label": "👑 貴賓",
+      "text": "貴賓"
     }
   ],
   "defaultReply": "謝謝你的訊息！輸入「功能」可以叫出快速選單。",
@@ -102,5 +106,21 @@
     "shelfTitle": "熱門影片",
     "limit": 6,
     "altText": "熱門影片排行榜"
+  },
+  "vip": {
+    "answer": "07170724",
+    "question": "👑 貴賓專區\n請輸入那趟旅程的出發及回程日期，共 8 個數字（例如 01020304）",
+    "wrong": "日期不正確，再想想看那趟旅程 🧳\n輸入「貴賓」可以再試一次",
+    "altText": "貴賓專區影片",
+    "videos": [
+      "https://youtu.be/VKQ9t5jygNw",
+      "https://youtu.be/JaTOQA_5KLc",
+      "https://youtu.be/R0C9g6tcbYU",
+      "https://youtu.be/5wag78iDEPk",
+      "https://youtu.be/5wag78iDEPk",
+      "https://youtu.be/Hmzb7pRhFXE",
+      "https://youtu.be/rct_HfrT14E",
+      "https://youtu.be/dDSMdN8lg-g"
+    ]
   }
 }

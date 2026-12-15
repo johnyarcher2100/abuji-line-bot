@@ -121,6 +121,63 @@ async function handleHotVideos(replyToken, context) {
   }
 }
 
+
+// ─────────────────────────────────────────────
+// 貴賓專區：謎題（8 位日期數字）→ Flex Carousel
+// 卡片格式與熱門影片相同（buildHotVideosCarousel）
+// ─────────────────────────────────────────────
+function youtubeId(url) {
+  const m = String(url || "").match(/(?:youtu\.be\/|v=)([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : null;
+}
+
+async function fetchOEmbedTitle(url) {
+  try {
+    const res = await fetch(
+      "https://www.youtube.com/oembed?format=json&url=" +
+        encodeURIComponent(url)
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.title || null;
+  } catch {
+    return null;
+  }
+}
+
+async function handleVip(replyToken, context) {
+  const vip = replies.vip || {};
+  const work = (async () => {
+    try {
+      const urls = vip.videos || [];
+      const videos = await Promise.all(
+        urls.map(async (url, i) => {
+          const id = youtubeId(url);
+          const title =
+            (await fetchOEmbedTitle(url)) || `貴賓影片 ${i + 1}`;
+          return {
+            title,
+            url,
+            thumbnail: id
+              ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg`
+              : null,
+          };
+        })
+      );
+      await replyFlex(
+        replyToken,
+        buildHotVideosCarousel(videos, vip.altText || "貴賓專區影片")
+      );
+    } catch (err) {
+      console.error("vip carousel failed", err.message);
+      await reply(replyToken, "👑 貴賓專區暫時無法開啟，請稍後再試。", true);
+    }
+  })();
+  if (context && typeof context.waitUntil === "function") {
+    context.waitUntil(work);
+  }
+}
+
 // ─────────────────────────────────────────────
 // 關鍵字比對
 // ─────────────────────────────────────────────
@@ -179,6 +236,18 @@ function pickReply(text) {
   );
   if (menuHit) return { text: replies.menuText, quick: true };
 
+  // 1.5 貴賓專區謎題
+  const vip = replies.vip || {};
+  if (normalize(raw) === "貴賓") {
+    return { text: vip.question || "請輸入 8 個數字", quick: false };
+  }
+  if (/^\d{8}$/.test(normalize(raw))) {
+    if (normalize(raw) === String(vip.answer || "")) {
+      return { flex: "vip", quick: false };
+    }
+    return { text: vip.wrong || "日期不正確", quick: true };
+  }
+
   // 2. Flex Message（熱門影片）→ 由呼叫端另外處理
   const flex = matchFlex(raw);
   if (flex) return { flex: flex.flex, quick: false };
@@ -221,7 +290,9 @@ export default async (req, context) => {
         await reply(event.replyToken, replies.greeting, true);
       } else if (event.type === "message" && event.message?.type === "text") {
         const r = pickReply(event.message.text);
-        if (r.flex) {
+        if (r.flex === "vip") {
+          await handleVip(event.replyToken, context);
+        } else if (r.flex) {
           // 熱門影片要抓 YouTube，放到背景跑，webhook 立刻回應
           await handleHotVideos(event.replyToken, context);
         } else {
@@ -229,7 +300,9 @@ export default async (req, context) => {
         }
       } else if (event.type === "postback") {
         const r = pickReply(event.postback?.data || "");
-        if (r.flex) {
+        if (r.flex === "vip") {
+          await handleVip(event.replyToken, context);
+        } else if (r.flex) {
           await handleHotVideos(event.replyToken, context);
         } else {
           await reply(event.replyToken, r.text, r.quick);
