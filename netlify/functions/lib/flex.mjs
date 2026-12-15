@@ -110,8 +110,19 @@ function videoBubble(video) {
  * 注意：carousel 的 bubble 陣列欄位是 `contents`，不是 `bubbles`。
  * 用 `bubbles` LINE 會回 400 unknown field "/bubbles"。
  */
-export function buildHotVideosCarousel(videos, altText = "熱門影片") {
+export function buildHotVideosCarousel(videos, altText = "熱門影片", moreCard = null) {
   const bubbles = (videos || []).map(videoBubble).filter(Boolean);
+  // 最後一格「其他影片」：連到播放清單，不是單支影片
+  if (moreCard && moreCard.url) {
+    bubbles.push(
+      videoBubble({
+        title: moreCard.title || "其他影片",
+        description: moreCard.description || "到播放清單看更多熱門影片",
+        url: moreCard.url,
+        thumbnail: moreCard.thumbnail || null,
+      })
+    );
+  }
   return {
     type: "flex",
     altText,

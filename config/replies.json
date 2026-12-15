@@ -105,7 +105,12 @@
     "channelUrl": "https://www.youtube.com/@AndyLiang",
     "shelfTitle": "熱門影片",
     "limit": 6,
-    "altText": "熱門影片排行榜"
+    "altText": "熱門影片排行榜",
+    "moreCard": {
+      "title": "其他影片",
+      "description": "到熱門影片播放清單看更多",
+      "url": "https://www.youtube.com/@AndyLiang/videos?view=0&sort=p&shelf_id=12"
+    }
   },
   "vip": {
     "answer": "07170724",

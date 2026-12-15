@@ -106,7 +106,7 @@ async function handleHotVideos(replyToken, context) {
       }
       await replyFlex(
         replyToken,
-        buildHotVideosCarousel(videos, hot.altText || "熱門影片")
+        buildHotVideosCarousel(videos, hot.altText || "熱門影片", hot.moreCard || null)
       );
     } catch (err) {
       // 抓取失敗不讓機器人壞掉，退回文字訊息並附上頻道連結
