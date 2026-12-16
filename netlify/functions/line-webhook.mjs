@@ -499,7 +499,8 @@ export default async (req, context) => {
           return;
         }
         if (userId) {
-          const u = await getUser(getClient(), userId).catch(() => null);
+          let u = null;
+          try { u = await getUser(getClient(), userId); } catch { u = null; }
           if (isAwaitingAdmin(u)) {
             const adminPw = process.env.ADMIN_PASSWORD || "";
             const ok = adminPw && event.message.text.trim() === adminPw;
