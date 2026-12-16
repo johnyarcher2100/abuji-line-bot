@@ -490,6 +490,12 @@ export default async (req, context) => {
       } else if (event.type === "message" && event.message?.type === "text") {
         const userId = event.source?.userId || "";
         const rawText = normalize(event.message.text);
+        // 分享好友：給加好友連結 + 一鍵分享
+        if (rawText === "分享好友") {
+          await reply(event.replyToken,
+            "📤 把阿布吉分享給好友吧！\n\n加好友連結：\nhttps://line.me/R/ti/p/@601utkfi\n\n一鍵分享給 LINE 好友：\nhttps://line.me/R/share?text=%E9%98%BF%E5%B8%83%E5%90%89%20LINE%20%E6%A9%9F%E5%99%A8%E4%BA%BA%EF%BC%9A%E7%9C%8B%E5%BD%B1%E7%89%87%E3%80%81%E9%A0%98%E5%84%AA%E6%83%A0%E5%88%B8%EF%BC%8C%E5%8A%A0%E5%A5%BD%E5%8F%8B%20%F0%9F%91%89%20https%3A//line.me/R/ti/p/%40601utkfi", true);
+          return;
+        }
         // 管理者入口：輸入管理密碼後給後台連結
         if (rawText === "管理者" && userId) {
           try {
