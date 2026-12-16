@@ -38,13 +38,21 @@ export function createClient({
   fetchImpl = fetch,
 } = {}) {
   if (!url || !key) throw new Error("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY 未設定");
-  const base = String(url).replace(/\/$/, "");
+  // 容忍 SUPABASE_URL 誤填尾端斜線或 /rest/v1
+  const base = String(url).trim().replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+  // 新版 sb_secret_ 金鑰不是 JWT，只能放 apikey header；
+  // 若同時放 Authorization: Bearer 會被 Supabase 當 JWT 解析而拒絕（Invalid JWT）。
+  // 舊版 service_role（eyJ 開頭的 JWT）則兩個 header 都帶，維持相容。
+  const isJwt = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(String(key).trim());
+  const authHeaders = {
+    apikey: key,
+    ...(isJwt ? { Authorization: `Bearer ${key}` } : {}),
+  };
   async function rest(path, { method = "GET", body, prefer } = {}) {
     const res = await fetchImpl(`${base}/rest/v1/${path}`, {
       method,
       headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
+        ...authHeaders,
         "Content-Type": "application/json",
         ...(prefer ? { Prefer: prefer } : {}),
       },
@@ -74,8 +82,7 @@ export function createClient({
       const res = await fetchImpl(`${base}/storage/v1/object/coupons/${path}`, {
         method: "POST",
         headers: {
-          apikey: key,
-          Authorization: `Bearer ${key}`,
+          ...authHeaders,
           "Content-Type": contentType,
           "x-upsert": "true",
         },
@@ -89,8 +96,7 @@ export function createClient({
       const res = await fetchImpl(`${base}/storage/v1/object/sign/coupons/${path}`, {
         method: "POST",
         headers: {
-          apikey: key,
-          Authorization: `Bearer ${key}`,
+          ...authHeaders,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ expiresIn }),
@@ -337,6 +343,8 @@ export function buildCouponCarousel(coupons) {
       bubble.hero = {
         type: "image", url: c.image_url, size: "full",
         aspectRatio: "1:1", aspectMode: "fit", backgroundColor: "#FFFFFF",
+        // 點圖片等同於「查看優惠券」
+        action: { type: "postback", data: `coupon:view:${c.id}`, displayText: "查看優惠券" },
       };
     }
     return bubble;

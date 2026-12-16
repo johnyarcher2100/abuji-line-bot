@@ -157,6 +157,7 @@ async function sendWallet(replyToken, db, userId, intro) {
 
 // 點 coupon / 打 coupon、優惠券
 async function handleCouponEntry(replyToken, userId) {
+  try {
   const db = getClient();
   const settings = await getSettings(db);
   const user = await getUser(db, userId);
@@ -166,6 +167,10 @@ async function handleCouponEntry(replyToken, userId) {
   }
   await setAwaiting(db, userId);
   await reply(replyToken, COUPON_WELCOME, false);
+  } catch (err) {
+    console.error("coupon entry failed", err.message);
+    await reply(replyToken, "🎟️ 優惠券中心暫時無法開啟，請稍後再試。", true);
+  }
 }
 
 // awaiting 狀態下輸入 8 位數字 → 先驗 coupon 密碼
