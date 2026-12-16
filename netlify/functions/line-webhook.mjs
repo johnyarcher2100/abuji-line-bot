@@ -13,6 +13,21 @@ import {
   buildEmptyMessage,
   buildErrorMessage,
 } from "./lib/flex.mjs";
+import {
+  getClient,
+  getSettings,
+  getUser,
+  setAwaiting,
+  attemptPassword,
+  isVerified,
+  isAwaiting,
+  listCoupons,
+  getCoupon,
+  getUsedSet,
+  visibleCoupons,
+  markUsed,
+  buildCouponCarousel,
+} from "./lib/coupon.mjs";
 
 const SECRET = process.env.LINE_CHANNEL_SECRET;
 const TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
@@ -87,6 +102,136 @@ async function replyFlex(replyToken, flex, introText = null) {
   });
   if (!res.ok) {
     console.error("LINE flex reply failed", res.status, await res.text());
+  }
+}
+
+// 回覆多則訊息（可附 Quick Reply 在最後一則）
+async function replyMessages(replyToken, messages, withQuickReply = true) {
+  const msgs = messages.map((m, i) =>
+    withQuickReply && i === messages.length - 1
+      ? { ...m, quickReply: { items: quickReplyItems() } }
+      : m
+  );
+  const res = await fetch("https://api.line.me/v2/bot/message/reply", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${TOKEN}`,
+    },
+    body: JSON.stringify({ replyToken, messages: msgs }),
+  });
+  if (!res.ok) {
+    console.error("LINE reply failed", res.status, await res.text());
+  }
+}
+
+// ─────────────────────────────────────────────
+// Coupon 優惠券中心
+// ─────────────────────────────────────────────
+const COUPON_WELCOME =
+  "🎟️ 歡迎進入專屬優惠券中心！\n\n這裡收藏了為你準備的購物優惠券。\n\n請輸入優惠券專屬密碼，開啟你的優惠券錢包。";
+const COUPON_SUCCESS =
+  "🎉 優惠券密碼驗證成功！\n\n歡迎進入你的專屬優惠券錢包。\n以下是目前可使用的優惠券：";
+
+async function sendWallet(replyToken, db, userId, intro) {
+  const used = await getUsedSet(db, userId);
+  const coupons = visibleCoupons(await listCoupons(db), userId, used);
+  if (!coupons.length) {
+    await replyMessages(replyToken, [
+      { type: "text", text: (intro ? intro + "\n\n" : "") + "🎟️ 目前沒有可使用的優惠券，有新券會再通知你喔！" },
+    ]);
+    return;
+  }
+  // QR 圖在 private bucket，逐張產生 signed URL（1 小時）給 LINE 顯示
+  const withImages = await Promise.all(
+    coupons.map(async (c) => ({
+      ...c,
+      image_url: c.qr_image_path ? await db.signedUrl(c.qr_image_path).catch(() => null) : null,
+    }))
+  );
+  await replyMessages(replyToken, [
+    ...(intro ? [{ type: "text", text: intro }] : []),
+    buildCouponCarousel(withImages),
+  ]);
+}
+
+// 點 coupon / 打 coupon、優惠券
+async function handleCouponEntry(replyToken, userId) {
+  const db = getClient();
+  const settings = await getSettings(db);
+  const user = await getUser(db, userId);
+  if (isVerified(user, settings)) {
+    await sendWallet(replyToken, db, userId, "🎟️ 你的優惠券錢包：");
+    return;
+  }
+  await setAwaiting(db, userId);
+  await reply(replyToken, COUPON_WELCOME, false);
+}
+
+// awaiting 狀態下輸入 8 位數字 → 先驗 coupon 密碼
+async function handleCouponPassword(replyToken, userId, text) {
+  const db = getClient();
+  const r = await attemptPassword(db, userId, text);
+  if (r.ok) {
+    await sendWallet(replyToken, db, userId, COUPON_SUCCESS);
+  } else if (r.locked) {
+    await reply(replyToken, "🔒 密碼錯誤次數太多，請 10 分鐘後再輸入「coupon」重新嘗試。", true);
+  } else {
+    await reply(replyToken, `❌ 密碼不正確，請再輸入一次（還剩 ${r.remaining} 次機會）。`, false);
+  }
+}
+
+// postback coupon:*（先檢查已驗證，防偽造）
+async function handleCouponPostback(replyToken, userId, data) {
+  const db = getClient();
+  const settings = await getSettings(db);
+  const user = await getUser(db, userId);
+  if (!isVerified(user, settings)) {
+    await setAwaiting(db, userId);
+    await reply(replyToken, COUPON_WELCOME, false);
+    return;
+  }
+  const [, action, id] = data.split(":");
+  if (action === "cancel") {
+    await sendWallet(replyToken, db, userId, "好的，優惠券保留著 🎟️");
+    return;
+  }
+  const coupon = id ? await getCoupon(db, id) : null;
+  const used = await getUsedSet(db, userId);
+  const visible = coupon ? visibleCoupons([coupon], userId, used).length > 0 : false;
+  if (action === "view") {
+    if (!visible || !coupon.qr_image_path) {
+      await reply(replyToken, "這張優惠券目前無法使用（可能已過期或已刪除）。", true);
+      return;
+    }
+    const url = await db.signedUrl(coupon.qr_image_path);
+    await replyMessages(replyToken, [
+      {
+        type: "text",
+        text: `🎟️ ${coupon.coupon_name}${coupon.expiry_date ? "\n有效期限：" + coupon.expiry_date : ""}\n結帳時出示下方 QR Code 掃描使用。`,
+      },
+      { type: "image", originalContentUrl: url, previewImageUrl: url },
+    ]);
+  } else if (action === "delete") {
+    if (!visible) {
+      await reply(replyToken, "這張優惠券已經不在錢包裡了。", true);
+      return;
+    }
+    await replyMessages(replyToken, [
+      {
+        type: "text",
+        text: `確定已經使用完「${coupon.coupon_name}」這張優惠券嗎？\n刪除後只會從你的錢包移除。`,
+        quickReply: {
+          items: [
+            { type: "action", action: { type: "postback", label: "✅ 確認刪除", data: `coupon:confirm:${id}`, displayText: "確認刪除" } },
+            { type: "action", action: { type: "postback", label: "取消", data: "coupon:cancel", displayText: "取消" } },
+          ],
+        },
+      },
+    ], false);
+  } else if (action === "confirm") {
+    await markUsed(db, userId, id);
+    await sendWallet(replyToken, db, userId, "🗑️ 已從你的錢包移除，謝謝使用！");
   }
 }
 
@@ -335,6 +480,21 @@ export default async (req, context) => {
       if (event.type === "follow") {
         await reply(event.replyToken, replies.greeting, true);
       } else if (event.type === "message" && event.message?.type === "text") {
+        const userId = event.source?.userId || "";
+        const rawText = normalize(event.message.text);
+        // Coupon 入口
+        if (["coupon", "Coupon", "COUPON", "優惠券"].includes(rawText)) {
+          await handleCouponEntry(event.replyToken, userId);
+          return;
+        }
+        // Coupon awaiting 狀態：8 位數字先驗 coupon 密碼（不影響貴賓謎題）
+        if (/^\d{8}$/.test(rawText) && userId) {
+          const user = await getUser(getClient(), userId);
+          if (isAwaiting(user)) {
+            await handleCouponPassword(event.replyToken, userId, rawText);
+            return;
+          }
+        }
         const r = pickReply(event.message.text);
         if (r.flex === "vip") {
           await handleVip(event.replyToken, context);
@@ -347,7 +507,16 @@ export default async (req, context) => {
           await reply(event.replyToken, r.text, r.quick);
         }
       } else if (event.type === "postback") {
-        const r = pickReply(event.postback?.data || "");
+        const data = event.postback?.data || "";
+        if (data.startsWith("coupon:")) {
+          await handleCouponPostback(
+            event.replyToken,
+            event.source?.userId || "",
+            data
+          );
+          return;
+        }
+        const r = pickReply(data);
         if (r.flex === "vip") {
           await handleVip(event.replyToken, context);
         } else if (r.flex && r.flex.startsWith("category:")) {

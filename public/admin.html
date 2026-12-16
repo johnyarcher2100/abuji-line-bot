@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>阿布吉 Coupon 優惠券管理中心</title>
+<style>
+  body{font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;margin:0;background:#f6f7f6;color:#111}
+  header{background:#06C755;color:#fff;padding:14px 20px;font-size:18px;font-weight:700}
+  main{max-width:960px;margin:0 auto;padding:16px}
+  .card{background:#fff;border-radius:12px;padding:16px;margin-bottom:16px;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+  label{display:block;font-size:13px;color:#555;margin:10px 0 4px}
+  input,select,textarea{width:100%;padding:9px;border:1px solid #ccc;border-radius:8px;box-sizing:border-box;font-size:15px}
+  button{background:#06C755;color:#fff;border:0;border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer;margin:6px 6px 0 0}
+  button.gray{background:#eee;color:#333} button.red{background:#e5484d}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{border-bottom:1px solid #eee;padding:8px;text-align:left;vertical-align:top}
+  .stats{display:flex;gap:12px;flex-wrap:wrap}
+  .stat{background:#eefaf2;border-radius:10px;padding:10px 16px;min-width:90px;text-align:center}
+  .stat b{font-size:22px;display:block}
+  #preview{max-width:220px;border:1px solid #ddd;border-radius:8px;margin-top:8px;display:none}
+  .hint{font-size:13px;color:#777;line-height:1.6}
+  #msg{color:#c0392b;min-height:20px}
+</style>
+</head>
+<body>
+<header>🎟️ 阿布吉 Coupon 優惠券管理中心</header>
+<main>
+  <div class="card" id="loginCard">
+    <h3>管理者登入</h3>
+    <label>管理密碼（Netlify 環境變數 ADMIN_PASSWORD）</label>
+    <input type="password" id="adminPw" autocomplete="current-password">
+    <button onclick="login()">登入</button>
+    <p id="msg"></p>
+  </div>
+
+  <div id="app" style="display:none">
+    <div class="card"><h3>統計</h3><div class="stats" id="stats"></div></div>
+
+    <div class="card">
+      <h3 id="formTitle">新增優惠券</h3>
+      <input type="hidden" id="f_id">
+      <label>優惠券名稱 *</label><input id="f_name" placeholder="例如 momo 滿千折百">
+      <label>說明</label><textarea id="f_desc" rows="2"></textarea>
+      <label>QR Code 圖片（JPG / PNG / WebP，5MB 內）*</label>
+      <input type="file" id="f_img" accept="image/jpeg,image/png,image/webp" onchange="previewImg()">
+      <img id="preview" alt="預覽">
+      <label>類型</label>
+      <select id="f_type" onchange="toggleUnique()">
+        <option value="shared">shared 共用券（所有通過密碼的使用者可用）</option>
+        <option value="unique">unique 獨立券（只給指定使用者）</option>
+      </select>
+      <div id="uniqueBox" style="display:none">
+        <label>分配給 LINE user ID（U 開頭）</label><input id="f_assigned" placeholder="Uxxxxxxxx">
+        <p class="hint">momo 一次性 QR Code 請用獨立券，一張券只分配給一位使用者，避免重複核銷。</p>
+      </div>
+      <label>開始日期</label><input type="date" id="f_start">
+      <label>有效期限</label><input type="date" id="f_expiry">
+      <label>使用規則</label><textarea id="f_rules" rows="2" placeholder="例如 結帳時出示掃描，每人限用一次"></textarea>
+      <label>顯示順序（數字小排前面）</label><input type="number" id="f_sort" value="999">
+      <label>狀態</label>
+      <select id="f_status"><option value="active">啟用</option><option value="disabled">停用</option></select>
+      <button onclick="saveCoupon()">儲存</button>
+      <button class="gray" onclick="resetForm()">清空 / 取消編輯</button>
+      <p id="msg2"></p>
+    </div>
+
+    <div class="card">
+      <h3>優惠券列表</h3>
+      <table><thead><tr><th>名稱</th><th>類型</th><th>有效期限</th><th>狀態</th><th>操作</th></tr></thead>
+      <tbody id="couponRows"></tbody></table>
+    </div>
+
+    <div class="card">
+      <h3>使用者</h3>
+      <table><thead><tr><th>LINE user ID</th><th>已驗證</th><th>已用完刪除</th><th>最後活動</th></tr></thead>
+      <tbody id="userRows"></tbody></table>
+    </div>
+
+    <div class="card">
+      <h3>修改優惠券入口密碼</h3>
+      <p class="hint">改完後所有使用者需要重新輸入新密碼驗證。請設 8 位數字。</p>
+      <label>新密碼</label><input id="newPw" inputmode="numeric" maxlength="8" placeholder="8 位數字">
+      <button onclick="changePw()">修改密碼</button>
+      <p id="msg3"></p>
+    </div>
+  </div>
+</main>
+<script>
+let PW = sessionStorage.getItem('adminPw') || '';
+let coupons = [];
+const $ = id => document.getElementById(id);
+async function api(body){
+  const r = await fetch('/.netlify/functions/coupon-admin',{
+    method:'POST',
+    headers:{'Content-Type':'application/json','x-admin-password':PW},
+    body:JSON.stringify(body)});
+  const d = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
+  return d;
+}
+async function login(){
+  PW = $('adminPw').value;
+  try{ await api({action:'list'}); sessionStorage.setItem('adminPw',PW);
+    $('loginCard').style.display='none'; $('app').style.display='block'; refresh();
+  }catch(e){ $('msg').textContent='登入失敗：'+e.message; }
+}
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+async function refresh(){
+  const d = await api({action:'list'}); coupons = d.coupons;
+  const s = d.stats;
+  $('stats').innerHTML = [['優惠券總數',s.total],['啟用中',s.active],['共用券',s.shared],
+    ['獨立券',s.unique],['已用完標記',s.usedMarks],['已驗證使用者',s.verifiedUsers],
+    ['7天內到期',s.expiringSoon],['已過期',s.expired]]
+    .map(([k,v])=>`<div class="stat"><b>${v}</b>${k}</div>`).join('');
+  $('couponRows').innerHTML = coupons.map(c=>`<tr>
+    <td>${esc(c.coupon_name)}<br><small>${esc(c.description)}</small></td>
+    <td>${c.coupon_type==='unique'?'獨立<br><small>'+esc(c.assigned_user_id)+'</small>':'共用'}</td>
+    <td>${esc(c.expiry_date||'—')}</td>
+    <td>${c.status==='active'?'✅ 啟用':'⛔ 停用'}</td>
+    <td><button class="gray" onclick="editCoupon('${c.id}')">編輯</button>
+    <button class="gray" onclick="toggleCoupon('${c.id}')">${c.status==='active'?'停用':'啟用'}</button>
+    <button class="red" onclick="delCoupon('${c.id}')">刪除</button></td></tr>`).join('')
+    || '<tr><td colspan="5">還沒有優惠券，先在上方新增。</td></tr>';
+  $('userRows').innerHTML = d.users.map(u=>`<tr><td><small>${esc(u.line_user_id)}</small></td>
+    <td>${u.verified_at?'✅ '+esc(u.verified_at.slice(0,10)):'—'}</td>
+    <td>${u.used_count||0} 張</td>
+    <td>${esc((u.last_seen_at||'').slice(0,16).replace('T',' '))}</td></tr>`).join('')
+    || '<tr><td colspan="4">還沒有使用者進入過優惠券中心。</td></tr>';
+}
+function toggleUnique(){ $('uniqueBox').style.display = $('f_type').value==='unique'?'block':'none'; }
+function previewImg(){
+  const f = $('f_img').files[0]; if(!f) return;
+  $('preview').src = URL.createObjectURL(f); $('preview').style.display='block';
+}
+function fileToBase64(f){ return new Promise((res,rej)=>{ const r=new FileReader();
+  r.onload=()=>res(r.result.split(',')[1]); r.onerror=rej; r.readAsDataURL(f); }); }
+async function saveCoupon(){
+  $('msg2').textContent='';
+  try{
+    const body = { coupon_name:$('f_name').value, description:$('f_desc').value,
+      coupon_type:$('f_type').value, assigned_user_id:$('f_assigned').value,
+      start_date:$('f_start').value||null, expiry_date:$('f_expiry').value||null,
+      usage_instructions:$('f_rules').value, sort_order:Number($('f_sort').value||999),
+      status:$('f_status').value };
+    const f = $('f_img').files[0];
+    if(f){ body.imageBase64 = await fileToBase64(f); body.contentType = f.type; }
+    if($('f_id').value){ body.action='update'; body.coupon_id=$('f_id').value; }
+    else body.action='create';
+    await api(body); resetForm(); refresh();
+    $('msg2').style.color='#06C755'; $('msg2').textContent='✅ 已儲存';
+  }catch(e){ $('msg2').style.color='#c0392b'; $('msg2').textContent=e.message; }
+}
+function editCoupon(id){
+  const c = coupons.find(x=>x.id===id); if(!c) return;
+  $('formTitle').textContent='編輯優惠券'; $('f_id').value=c.id;
+  $('f_name').value=c.coupon_name||''; $('f_desc').value=c.description||'';
+  $('f_type').value=c.coupon_type||'shared'; $('f_assigned').value=c.assigned_user_id||'';
+  $('f_start').value=c.start_date||''; $('f_expiry').value=c.expiry_date||'';
+  $('f_rules').value=c.usage_instructions||''; $('f_sort').value=c.sort_order??999;
+  $('f_status').value=c.status||'active'; toggleUnique();
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+function resetForm(){
+  $('formTitle').textContent='新增優惠券';
+  ['f_id','f_name','f_desc','f_assigned','f_start','f_expiry','f_rules','f_img'].forEach(i=>$(i).value='');
+  $('f_sort').value=999; $('f_type').value='shared'; $('f_status').value='active';
+  $('preview').style.display='none'; toggleUnique();
+}
+async function toggleCoupon(id){ await api({action:'toggle',coupon_id:id}); refresh(); }
+async function delCoupon(id){
+  if(!confirm('確定刪除這張優惠券？（軟刪除，使用紀錄保留）')) return;
+  await api({action:'delete',coupon_id:id}); refresh();
+}
+async function changePw(){
+  try{ const d = await api({action:'changePassword',newPassword:$('newPw').value});
+    $('msg3').style.color='#06C755'; $('msg3').textContent='✅ '+d.note; $('newPw').value='';
+  }catch(e){ $('msg3').style.color='#c0392b'; $('msg3').textContent=e.message; }
+}
+if(PW){ $('adminPw').value=PW; login(); }
+</script>
+</body>
+</html>
