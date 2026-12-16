@@ -169,7 +169,7 @@ async function handleCouponEntry(replyToken, userId) {
     return;
   }
   await setAwaiting(db, userId);
-  await reply(replyToken, COUPON_WELCOME, false);
+  await reply(replyToken, COUPON_WELCOME, true);
   } catch (err) {
     console.error("coupon entry failed", err.message);
     await reply(replyToken, "🎟️ 優惠券中心暫時無法開啟，請稍後再試。", true);
@@ -185,7 +185,7 @@ async function handleCouponPassword(replyToken, userId, text) {
   } else if (r.locked) {
     await reply(replyToken, "🔒 密碼錯誤次數太多，請 10 分鐘後再輸入「coupon」重新嘗試。", true);
   } else {
-    await reply(replyToken, `❌ 密碼不正確，請再輸入一次（還剩 ${r.remaining} 次機會）。`, false);
+    await reply(replyToken, `❌ 密碼不正確，請再輸入一次（還剩 ${r.remaining} 次機會）。`, true);
   }
 }
 
@@ -196,7 +196,7 @@ async function handleCouponPostback(replyToken, userId, data) {
   const user = await getUser(db, userId);
   if (!isVerified(user, settings)) {
     await setAwaiting(db, userId);
-    await reply(replyToken, COUPON_WELCOME, false);
+    await reply(replyToken, COUPON_WELCOME, true);
     return;
   }
   const [, action, id] = data.split(":");
@@ -438,7 +438,7 @@ function pickReply(text) {
   // 1.5 貴賓專區謎題
   const vip = replies.vip || {};
   if (normalize(raw) === "貴賓") {
-    return { text: vip.question || "請輸入 8 個數字", quick: false };
+    return { text: vip.question || "請輸入 8 個數字", quick: true };
   }
   if (/^\d{8}$/.test(normalize(raw))) {
     if (normalize(raw) === String(vip.answer || "")) {
@@ -494,7 +494,7 @@ export default async (req, context) => {
         if (rawText === "管理者" && userId) {
           try {
             await setAwaitingAdmin(getClient(), userId);
-            await reply(event.replyToken, "🔐 請輸入管理者密碼：", false);
+            await reply(event.replyToken, "🔐 請輸入管理者密碼：", true);
           } catch (err) {
             console.error("admin entry failed", err.message);
             await reply(event.replyToken, "🔐 管理者入口暫時無法開啟，請稍後再試。", true);
