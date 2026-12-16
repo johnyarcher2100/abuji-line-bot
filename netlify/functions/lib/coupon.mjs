@@ -351,3 +351,14 @@ export function buildCouponCarousel(coupons) {
   });
   return { type: "flex", altText: "優惠券錢包", contents: { type: "carousel", contents: bubbles } };
 }
+
+// ── 管理者入口 ──
+export function isAwaitingAdmin(user, now = Date.now()) {
+  return Boolean(user && user.awaiting_admin_until && new Date(user.awaiting_admin_until).getTime() > now);
+}
+export async function setAwaitingAdmin(db, lineUserId, now = Date.now()) {
+  return upsertUser(db, lineUserId, { awaiting_admin_until: new Date(now + AWAITING_MS).toISOString() });
+}
+export async function clearAwaitingAdmin(db, lineUserId) {
+  return upsertUser(db, lineUserId, { awaiting_admin_until: null });
+}

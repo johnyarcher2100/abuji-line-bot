@@ -487,6 +487,29 @@ export default async (req, context) => {
       } else if (event.type === "message" && event.message?.type === "text") {
         const userId = event.source?.userId || "";
         const rawText = normalize(event.message.text);
+        // 管理者入口：輸入管理密碼後給後台連結
+        if (rawText === "管理者" && userId) {
+          try {
+            await setAwaitingAdmin(getClient(), userId);
+            await reply(event.replyToken, "🔐 請輸入管理者密碼：", false);
+          } catch (err) {
+            console.error("admin entry failed", err.message);
+            await reply(event.replyToken, "🔐 管理者入口暫時無法開啟，請稍後再試。", true);
+          }
+          return;
+        }
+        if (userId) {
+          const u = await getUser(getClient(), userId).catch(() => null);
+          if (isAwaitingAdmin(u)) {
+            const adminPw = process.env.ADMIN_PASSWORD || "";
+            const ok = adminPw && event.message.text.trim() === adminPw;
+            await clearAwaitingAdmin(getClient(), userId).catch(() => {});
+            await reply(event.replyToken, ok
+              ? "✅ 驗證成功！點連結進入優惠券管理後台，登入時再輸入一次管理密碼：\nhttps://abuji-line-bot.netlify.app/admin.html"
+              : "❌ 管理者密碼不正確。", true);
+            return;
+          }
+        }
         // Coupon 入口
         if (["coupon", "Coupon", "COUPON", "優惠券"].includes(rawText)) {
           await handleCouponEntry(event.replyToken, userId);
