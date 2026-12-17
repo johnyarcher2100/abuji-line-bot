@@ -34,6 +34,7 @@ import {
 import {
   STYLES, ensureStickerUser, getState, setState, clearState,
   checkQuota, consumeQuota, generateStickers, storeStickerImage, styleQuickReply,
+  GUIDED_STEPS, guidedQuickReply, buildSubject,
 } from "./lib/sticker.mjs";
 
 const SECRET = process.env.LINE_CHANNEL_SECRET;
@@ -270,11 +271,36 @@ async function handleStickerStyle(replyToken, userId, style) {
   try {
     const db = getClient();
     await ensureStickerUser(db, userId);
-    await setState(db, userId, "awaiting_subject", { style });
-    await reply(replyToken,
-      `${STYLES[style]?.label || ""} 好選擇！\n\n請輸入貼圖主角描述，例如：\n「一隻戴墨鏡的橘貓」\n「穿西裝的上班族大叔」`, true);
+    await setState(db, userId, "guided", { style, step: 0 });
+    await replyMessages(replyToken, [{
+      type: "text",
+      text: `${STYLES[style]?.label || ""} 好選擇！\n\n${GUIDED_STEPS[0].question}`,
+      quickReply: guidedQuickReply(0),
+    }], false);
   } catch (err) {
     console.error("sticker style failed", err.message);
+    await reply(replyToken, "🎨 貼圖大亨暫時無法開啟，請稍後再試。", true);
+  }
+}
+
+async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
+  try {
+    const db = getClient();
+    const st = await getState(db, userId);
+    const data = { ...(st?.data || {}) };
+    data[GUIDED_STEPS[stepIdx].key] = value;
+    const next = stepIdx + 1;
+    if (next < GUIDED_STEPS.length) {
+      await setState(db, userId, "guided", { ...data, step: next });
+      await replyMessages(replyToken, [{
+        type: "text", text: GUIDED_STEPS[next].question,
+        quickReply: guidedQuickReply(next),
+      }], false);
+    } else {
+      await handleStickerSubject(replyToken, userId, buildSubject(data), data.style || "cute", context);
+    }
+  } catch (err) {
+    console.error("sticker pick failed", err.message);
     await reply(replyToken, "🎨 貼圖大亨暫時無法開啟，請稍後再試。", true);
   }
 }
@@ -614,6 +640,10 @@ export default async (req, context) => {
         if (userId) {
           try {
             const st = await getState(getClient(), userId);
+            if (st?.step === "awaiting_custom") {
+              await handleStickerPick(event.replyToken, userId, st.data?.step || 0, event.message.text.trim(), context);
+              return;
+            }
             if (st?.step === "awaiting_subject") {
               await handleStickerSubject(event.replyToken, userId, event.message.text.trim(), st.data?.style || "cute", context);
               return;
@@ -639,6 +669,21 @@ export default async (req, context) => {
             event.source?.userId || "",
             data
           );
+          return;
+        }
+        if (data.startsWith("sticker:pick:")) {
+          const [, , idx, val] = data.split(":");
+          await handleStickerPick(event.replyToken, event.source?.userId || "", Number(idx), decodeURIComponent(val || ""), context);
+          return;
+        }
+        if (data.startsWith("sticker:custom:")) {
+          const idx = Number(data.slice(15));
+          try {
+            const db = getClient();
+            const st = await getState(db, event.source?.userId || "");
+            await setState(db, event.source?.userId || "", "awaiting_custom", { ...(st?.data || {}), step: idx });
+          } catch {}
+          await reply(event.replyToken, "✏️ 請打字輸入你的想法：", true);
           return;
         }
         if (data.startsWith("sticker:style:")) {

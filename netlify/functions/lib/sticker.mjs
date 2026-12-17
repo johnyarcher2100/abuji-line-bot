@@ -122,3 +122,28 @@ export function styleQuickReply() {
     })),
   };
 }
+
+// ── 引導式選擇（少打字）：主角 → 裝扮 → 場景 ──
+export const GUIDED_STEPS = [
+  { key: "subject", question: "選一個主角（也可以自己打字輸入）：",
+    options: ["一隻橘貓", "一隻柴犬", "上班族大叔", "可愛女孩", "小機器人", "一隻熊貓"] },
+  { key: "outfit", question: "加什麼裝扮？",
+    options: ["戴墨鏡", "穿西裝打領帶", "戴聖誕帽", "圍著圍巾", "穿運動服", "不加裝扮"] },
+  { key: "scene", question: "最後選場景氛圍：",
+    options: ["辦公室", "海邊度假", "咖啡廳", "星空下", "櫻花樹下", "純白背景"] },
+];
+export function guidedQuickReply(stepIdx) {
+  const step = GUIDED_STEPS[stepIdx];
+  return { items: [
+    ...step.options.map((o) => ({ type: "action", action: {
+      type: "postback", label: o.slice(0, 20),
+      data: `sticker:pick:${stepIdx}:${encodeURIComponent(o)}`, displayText: o } })),
+    { type: "action", action: { type: "postback", label: "✏️ 自己輸入",
+      data: `sticker:custom:${stepIdx}`, displayText: "自己輸入" } },
+  ]};
+}
+export function buildSubject(data) {
+  return [data.subject, data.outfit && data.outfit !== "不加裝扮" ? data.outfit : "",
+          data.scene && data.scene !== "純白背景" ? `在${data.scene}` : ""]
+    .filter(Boolean).join("，");
+}
