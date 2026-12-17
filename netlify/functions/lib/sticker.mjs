@@ -54,19 +54,21 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   const s = STYLES[style] || STYLES.cute;
   // 8 張並行生成，避免超過 LINE reply token 1 分鐘效期
   const settled = await Promise.allSettled(EXPRESSIONS.map(async (expr) => {
-    const res = await fetchImpl(`${base}/v1/chat/completions`, {
+    const res = await fetchImpl(`${base}/v1/responses`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
-        model,
-        messages: [{ role: "user", content:
-          `Generate a single LINE sticker image: ${subject}, ${expr} expression, ${s.prompt}` }],
+        model: process.env.AI_CHAT_MODEL || "gpt-5.4-mini",
+        input: `Generate a single LINE sticker image: ${subject}, ${expr} expression, ${s.prompt}`,
+        tools: [{ type: "image_generation", model }],
       }),
     });
     if (!res.ok) throw new Error(`Relay ${res.status}: ${await res.text()}`);
     const data = await res.json();
     const item = data?.data?.[0];
-    const url = item?.url || (item?.b64_json ? `data:image/png;base64,${item.b64_json}` : null)
+    const imgOut = (data?.output || []).find((o) => o.type === "image_generation_call");
+    const url = (imgOut?.result ? `data:image/png;base64,${imgOut.result}` : null)
+      || item?.url || (item?.b64_json ? `data:image/png;base64,${item.b64_json}` : null)
       || extractImage(data?.choices?.[0]?.message?.content);
     if (!url) throw new Error(`Relay 無圖片回傳: ${JSON.stringify(data).slice(0, 300)}`);
     return url;
