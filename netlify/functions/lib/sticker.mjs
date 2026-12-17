@@ -54,14 +54,13 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   const s = STYLES[style] || STYLES.cute;
   // 8 張並行生成，避免超過 LINE reply token 1 分鐘效期
   const settled = await Promise.allSettled(EXPRESSIONS.map(async (expr) => {
-    const res = await fetchImpl(`${base}/v1/images/generations`, {
+    const res = await fetchImpl(`${base}/v1/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
         model,
-        prompt: `A single LINE sticker image: ${subject}, ${expr} expression, ${s.prompt}`,
-        size: "1024x1024",
-        n: 1,
+        messages: [{ role: "user", content:
+          `Generate a single LINE sticker image: ${subject}, ${expr} expression, ${s.prompt}` }],
       }),
     });
     if (!res.ok) throw new Error(`Relay ${res.status}: ${await res.text()}`);
