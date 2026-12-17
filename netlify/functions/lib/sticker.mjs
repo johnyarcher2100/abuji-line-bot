@@ -58,33 +58,36 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   // 中轉站各端點支援不一：先用第一張探測可用接法，再並行生成其餘 7 張，
   // 避免每一輪都要重新部署測試。
   const attempts = [
-    { name: "images gpt-6.1-sol", run: async (expr) => {
+    { name: "images gpt-image-2", run: async (expr) => {
         const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
-          body: JSON.stringify({ model: "gpt-6.1-sol", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
+          body: JSON.stringify({ model: "gpt-image-2", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
         return parseImageResponse(res);
       } },
-    { name: "chat gpt-6.1-sol", run: async (expr) => {
-        const res = await fetchImpl(`${base}/v1/chat/completions`, { method: "POST", headers,
-          body: JSON.stringify({ model: "gpt-6.1-sol",
-            messages: [{ role: "user", content: promptFor(expr) }] }) });
-        return parseImageResponse(res);
-      } },
-    { name: "images gpt-image-1", run: async (expr) => {
+    { name: "images gpt-image-2.5-flare", run: async (expr) => {
         const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
-          body: JSON.stringify({ model: "gpt-image-1", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
+          body: JSON.stringify({ model: "gpt-image-2.5-flare", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
         return parseImageResponse(res);
       } },
-    { name: "images gpt-image-1.5", run: async (expr) => {
+    { name: "images gpt-image-2.5", run: async (expr) => {
         const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
-          body: JSON.stringify({ model: "gpt-image-1.5", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
+          body: JSON.stringify({ model: "gpt-image-2.5", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
         return parseImageResponse(res);
       } },
-    { name: "chat gpt-image-1", run: async (expr) => {
-        const res = await fetchImpl(`${base}/v1/chat/completions`, { method: "POST", headers,
-          body: JSON.stringify({ model: "gpt-image-1",
-            messages: [{ role: "user", content: promptFor(expr) }] }) });
+    { name: "images gpt-image-2.6-flare", run: async (expr) => {
+        const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
+          body: JSON.stringify({ model: "gpt-image-2.6-flare", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
         return parseImageResponse(res);
       } },
+    { name: "images gpt-image-2.5-sunburst", run: async (expr) => {
+        const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
+          body: JSON.stringify({ model: "gpt-image-2.5-sunburst", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
+        return parseImageResponse(res);
+      } },
+    { name: "images grok-imagine-image", run: async (expr) => {
+        const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
+          body: JSON.stringify({ model: "grok-imagine-image", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
+        return parseImageResponse(res);
+      } }
   ];
 
   let winner = null, firstUrl = null, errors = [];
