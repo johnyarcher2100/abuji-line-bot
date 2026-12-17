@@ -33,7 +33,7 @@ import {
 } from "./lib/coupon.mjs";
 import {
   STYLES, ensureStickerUser, getState, setState, clearState,
-  checkQuota, consumeQuota, generateStickers, storeStickerImage, styleQuickReply,
+  checkQuota, consumeQuota, generateStickers, storeStickerImage, signStickerImage, styleQuickReply,
   GUIDED_STEPS, guidedQuickReply, buildSubject,
 } from "./lib/sticker.mjs";
 
@@ -318,11 +318,44 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
   }
 }
 
+async function handleMyStickers(replyToken, userId) {
+  try {
+    const db = getClient();
+    const sets = await db.select("sticker_sets",
+      `line_user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=1`);
+    if (!sets?.length) {
+      await reply(replyToken, "🖼️ 你還沒有生成過貼圖，點「🎨 做貼圖」做第一組吧！", true);
+      return;
+    }
+    if (sets[0].status === "failed") {
+      await reply(replyToken, "🎨 上次貼圖生成失敗，請點「🎨 做貼圖」再試一次。", true);
+      return;
+    }
+    const imgs = await db.select("sticker_images",
+      `set_id=eq.${sets[0].id}&order=idx.asc`);
+    const urls = [];
+    for (const im of imgs || []) {
+      try { urls.push(await signStickerImage(im.storage_path)); } catch {}
+    }
+    if (!urls.length) {
+      await reply(replyToken, "🖼️ 貼圖讀取失敗，請稍後再試。", true);
+      return;
+    }
+    await replyMessages(replyToken, [
+      { type: "text", text: `🖼️ 這是你最近生成的「${sets[0].prompt || "貼圖"}」，長按圖片可儲存。` },
+      ...urls.slice(0, 4).map((u) => ({ type: "image", originalContentUrl: u, previewImageUrl: u })),
+    ]);
+  } catch (err) {
+    console.error("my stickers failed", err.message);
+    await reply(replyToken, "🖼️ 貼圖讀取失敗，請稍後再試。", true).catch(() => {});
+  }
+}
+
 async function handleStickerSubject(replyToken, userId, subject, style, context) {
   // 先立即回覆「生成中」，避免 reply token 逾時；結果一律用推播送出
   await replyMessages(replyToken, [{
     type: "text",
-    text: `🎨 收到！正在幫你生成「${subject}」貼圖（2 張），完成後會直接傳給你，請稍等一下～`,
+    text: `🎨 收到！正在幫你生成「${subject}」貼圖（2 張），約 1 分鐘後點「🖼️ 我的貼圖」就能取得。`,
   }]).catch(() => {});
   const work = (async () => {
     try {
@@ -339,22 +372,34 @@ async function handleStickerSubject(replyToken, userId, subject, style, context)
         try { return await storeStickerImage(u, `${userId}/${stamp}-${i}.png`); }
         catch { return u; } // 存檔失敗就先給原始連結（24 小時有效）
       }));
+      // 存進資料庫，讓「🖼️ 我的貼圖」隨時取回
+      try {
+        const setRows = await db.insert("sticker_sets",
+          { line_user_id: userId, style, prompt: subject, image_count: stored.length, status: "done" });
+        const setId = setRows[0].id;
+        for (let i = 0; i < stored.length; i++) {
+          await db.insert("sticker_images",
+            { set_id: setId, idx: i, storage_path: `${userId}/${stamp}-${i}.png` });
+        }
+      } catch (e) { console.error("sticker save failed", e.message); }
       // LINE 一次最多回 5 則：1 文字 + 4 圖，其餘用推播補送
       const firstBatch = [
         { type: "text", text: `🎉 「${subject}」貼圖做好了！長按圖片可儲存。\n想再做一組，點「🎨 做貼圖」。` },
         ...stored.slice(0, 4).map((u) => ({ type: "image", originalContentUrl: u, previewImageUrl: u })),
       ];
-      await pushMessages(userId, firstBatch);
-      if (stored.length > 4) {
-        await pushMessages(userId,
-          stored.slice(4).map((u) => ({ type: "image", originalContentUrl: u, previewImageUrl: u })));
-      }
+      // 不用推播（省 LINE 推播額度）：結果存資料庫，用戶點「🖼️ 我的貼圖」取得
+      console.log("sticker done, saved for 我的貼圖:", subject);
     } catch (err) {
       console.error("sticker generate failed", err.message);
       const msg = /insufficient balance|402/.test(err.message)
         ? "🎨 貼圖生成失敗：API 餘額不足，請管理者儲值後再試。"
         : "🎨 貼圖生成失敗，請稍後再試一次。";
-      await pushMessages(userId, [{ type: "text", text: msg }]).catch(() => {});
+      // 失敗也記錄，讓「🖼️ 我的貼圖」能顯示狀態（不用推播）
+      try {
+        const db = getClient();
+        await db.insert("sticker_sets",
+          { line_user_id: userId, style, prompt: subject, image_count: 0, status: "failed", error: err.message.slice(0, 500) });
+      } catch {}
     }
   })();
   if (context && typeof context.waitUntil === "function") context.waitUntil(work);
@@ -649,6 +694,10 @@ export default async (req, context) => {
             await handleCouponPassword(event.replyToken, userId, rawText);
             return;
           }
+        }
+        if (["我的貼圖"].includes(rawText) && userId) {
+          await handleMyStickers(event.replyToken, userId);
+          return;
         }
         if (["做貼圖", "貼圖", "貼圖大亨"].includes(rawText) && userId) {
           await handleStickerEntry(event.replyToken, userId);

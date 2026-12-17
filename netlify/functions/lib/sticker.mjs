@@ -198,3 +198,19 @@ export function buildSubject(data) {
           data.scene && data.scene !== "純白背景" ? `在${data.scene}` : ""]
     .filter(Boolean).join("，");
 }
+
+// 取得已存圖片的 signed URL（7 天）
+export async function signStickerImage(path, fetchImpl = fetch) {
+  const base = String(process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const isJwt = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(key.trim());
+  const headers = { apikey: key, "Content-Type": "application/json",
+    ...(isJwt ? { Authorization: `Bearer ${key}` } : {}) };
+  const sign = await fetchImpl(`${base}/storage/v1/object/sign/sticker-images/${path}`, {
+    method: "POST", headers, body: JSON.stringify({ expiresIn: 7 * 24 * 3600 }),
+  });
+  if (!sign.ok) throw new Error(`storage sign ${sign.status}`);
+  const data = await sign.json();
+  const signed = data.signedURL || data.signedUrl;
+  return signed.startsWith("http") ? signed : `${base}/storage/v1${signed}`;
+}
