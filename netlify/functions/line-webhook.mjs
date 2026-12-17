@@ -31,6 +31,10 @@ import {
   markUsed,
   buildCouponCarousel,
 } from "./lib/coupon.mjs";
+import {
+  STYLES, ensureStickerUser, getState, setState, clearState,
+  checkQuota, consumeQuota, generateStickers, storeStickerImage, styleQuickReply,
+} from "./lib/sticker.mjs";
 
 const SECRET = process.env.LINE_CHANNEL_SECRET;
 const TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
@@ -241,6 +245,76 @@ async function handleCouponPostback(replyToken, userId, data) {
     await markUsed(db, userId, id);
     await sendWallet(replyToken, db, userId, "🗑️ 已從你的錢包移除，謝謝使用！");
   }
+}
+
+
+// ─────────────────────────────────────────────
+// 貼圖大亨：🎨 做貼圖（階段 1 核心流程）
+// ─────────────────────────────────────────────
+async function handleStickerEntry(replyToken, userId) {
+  try {
+    const db = getClient();
+    const user = await ensureStickerUser(db, userId);
+    await replyMessages(replyToken, [{
+      type: "text",
+      text: `🎨 歡迎來到貼圖大亨！\n你還有 ${user.credits} 張額度，每組 8 張。\n\n先選一個風格：`,
+      quickReply: styleQuickReply(),
+    }], false);
+  } catch (err) {
+    console.error("sticker entry failed", err.message);
+    await reply(replyToken, "🎨 貼圖大亨暫時無法開啟，請稍後再試。", true);
+  }
+}
+
+async function handleStickerStyle(replyToken, userId, style) {
+  try {
+    const db = getClient();
+    await ensureStickerUser(db, userId);
+    await setState(db, userId, "awaiting_subject", { style });
+    await reply(replyToken,
+      `${STYLES[style]?.label || ""} 好選擇！\n\n請輸入貼圖主角描述，例如：\n「一隻戴墨鏡的橘貓」\n「穿西裝的上班族大叔」`, true);
+  } catch (err) {
+    console.error("sticker style failed", err.message);
+    await reply(replyToken, "🎨 貼圖大亨暫時無法開啟，請稍後再試。", true);
+  }
+}
+
+async function handleStickerSubject(replyToken, userId, subject, style, context) {
+  const work = (async () => {
+    try {
+      const db = getClient();
+      const user = await ensureStickerUser(db, userId);
+      const q = checkQuota(user);
+      if (q.error) { await reply(replyToken, `🎨 ${q.error}`, true); return; }
+      await clearState(db, userId);
+      const urls = await generateStickers({ style, subject });
+      await consumeQuota(db, user, q.daily, q.today);
+      const stamp = Date.now();
+      const stored = [];
+      for (let i = 0; i < urls.length; i++) {
+        try { stored.push(await storeStickerImage(urls[i], `${userId}/${stamp}-${i}.png`)); }
+        catch { stored.push(urls[i]); } // 存檔失敗就先給原始連結（24 小時有效）
+      }
+      // LINE 一次最多回 5 則：1 文字 + 4 圖，其餘用連結列出
+      await replyMessages(replyToken, [
+        { type: "text", text: `🎉 「${subject}」貼圖做好了！長按圖片可儲存。\n剩餘額度 ${user.credits - 8} 張。` },
+        ...stored.slice(0, 4).map((u) => ({ type: "image", originalContentUrl: u, previewImageUrl: u })),
+      ]);
+      if (stored.length > 4) {
+        // 其餘圖片用推播補送（額度內）
+        await fetch("https://api.line.me/v2/bot/message/push", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+          body: JSON.stringify({ to: userId, messages:
+            stored.slice(4).map((u) => ({ type: "image", originalContentUrl: u, previewImageUrl: u })) }),
+        }).catch(() => {});
+      }
+    } catch (err) {
+      console.error("sticker generate failed", err.message);
+      await reply(replyToken, "🎨 貼圖生成失敗，額度沒有扣除，請稍後再試一次。", true).catch(() => {});
+    }
+  })();
+  if (context && typeof context.waitUntil === "function") context.waitUntil(work);
 }
 
 // 熱門影片 → Flex Message Carousel
@@ -533,6 +607,19 @@ export default async (req, context) => {
             return;
           }
         }
+        if (["做貼圖", "貼圖", "貼圖大亨"].includes(rawText) && userId) {
+          await handleStickerEntry(event.replyToken, userId);
+          return;
+        }
+        if (userId) {
+          try {
+            const st = await getState(getClient(), userId);
+            if (st?.step === "awaiting_subject") {
+              await handleStickerSubject(event.replyToken, userId, event.message.text.trim(), st.data?.style || "cute", context);
+              return;
+            }
+          } catch (err) { console.error("sticker state check failed", err.message); }
+        }
         const r = pickReply(event.message.text);
         if (r.flex === "vip") {
           await handleVip(event.replyToken, context);
@@ -552,6 +639,10 @@ export default async (req, context) => {
             event.source?.userId || "",
             data
           );
+          return;
+        }
+        if (data.startsWith("sticker:style:")) {
+          await handleStickerStyle(event.replyToken, event.source?.userId || "", data.slice(14));
           return;
         }
         const r = pickReply(data);
