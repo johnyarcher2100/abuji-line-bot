@@ -120,6 +120,7 @@ export async function storeStickerImage(url, path, fetchImpl = fetch) {
     if (!img.ok) throw new Error(`download sticker ${img.status}`);
     buf = Buffer.from(await img.arrayBuffer());
   }
+  buf = await toLineStickerSpec(buf);
   const up = await fetchImpl(`${base}/storage/v1/object/sticker-images/${path}`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "image/png", "x-upsert": "true" },
@@ -202,4 +203,30 @@ export async function scanStickerStorage(userId, fetchImpl = fetch) {
   if (!res.ok) throw new Error(`storage list ${res.status}`);
   const files = (await res.json()).filter((f) => f.name?.endsWith(".png"));
   return files.slice(0, 2).map((f) => `${userId}/${f.name}`);
+}
+
+// LINE 貼圖規格處理：最大 370×320、PNG、透明背景（白底轉透明）、<1MB
+export async function toLineStickerSpec(buf) {
+  try {
+    const sharp = (await import("sharp")).default;
+    // 白底轉透明：取 raw pixels，接近白色設 alpha=0
+    const { data, info } = await sharp(buf).ensureAlpha().raw()
+      .toBuffer({ resolveWithObject: true });
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] > 245 && data[i + 1] > 245 && data[i + 2] > 245) data[i + 3] = 0;
+    }
+    let out = await sharp(data, { raw: info })
+      .trim()
+      .resize(370, 320, { fit: "inside", withoutEnlargement: false })
+      .png({ compressionLevel: 9 })
+      .toBuffer();
+    if (out.length > 1024 * 1024) {
+      out = await sharp(out).resize(300, 260, { fit: "inside" })
+        .png({ compressionLevel: 9, palette: true }).toBuffer();
+    }
+    return out;
+  } catch (e) {
+    console.error("sticker spec process failed, keep original", e.message);
+    return buf;
+  }
 }
