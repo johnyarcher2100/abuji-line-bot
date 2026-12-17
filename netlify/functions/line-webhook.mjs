@@ -319,6 +319,11 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
 }
 
 async function handleStickerSubject(replyToken, userId, subject, style, context) {
+  // 先立即回覆「生成中」，避免 reply token 逾時；結果一律用推播送出
+  await replyMessages(replyToken, [{
+    type: "text",
+    text: `🎨 收到！正在幫你生成「${subject}」貼圖（2 張），完成後會直接傳給你，請稍等一下～`,
+  }]).catch(() => {});
   const work = (async () => {
     try {
       const db = getClient();
@@ -339,11 +344,7 @@ async function handleStickerSubject(replyToken, userId, subject, style, context)
         { type: "text", text: `🎉 「${subject}」貼圖做好了！長按圖片可儲存。\n想再做一組，點「🎨 做貼圖」。` },
         ...stored.slice(0, 4).map((u) => ({ type: "image", originalContentUrl: u, previewImageUrl: u })),
       ];
-      const replied = await replyMessages(replyToken, firstBatch);
-      if (!replied) {
-        // reply token 已過期：改用推播送出，避免圖生成了卻送不到
-        await pushMessages(userId, firstBatch);
-      }
+      await pushMessages(userId, firstBatch);
       if (stored.length > 4) {
         await pushMessages(userId,
           stored.slice(4).map((u) => ({ type: "image", originalContentUrl: u, previewImageUrl: u })));
@@ -353,8 +354,7 @@ async function handleStickerSubject(replyToken, userId, subject, style, context)
       const msg = /insufficient balance|402/.test(err.message)
         ? "🎨 貼圖生成失敗：API 餘額不足，請管理者儲值後再試。"
         : "🎨 貼圖生成失敗，請稍後再試一次。";
-      const replied = await replyMessages(replyToken, [{ type: "text", text: msg }]).catch(() => false);
-      if (!replied) await pushMessages(userId, [{ type: "text", text: msg }]).catch(() => {});
+      await pushMessages(userId, [{ type: "text", text: msg }]).catch(() => {});
     }
   })();
   if (context && typeof context.waitUntil === "function") context.waitUntil(work);

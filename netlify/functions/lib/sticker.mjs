@@ -10,7 +10,7 @@ export const STYLES = {
   simple: { label: "✨ 簡約風", prompt: "minimalist flat illustration sticker style, simple shapes, soft colors, white outline, plain white background, LINE sticker" },
   cool: { label: "😎 酷炫風", prompt: "cool street style sticker, sunglasses, bold neon accents, white outline, plain white background, LINE sticker" },
 };
-export const STICKERS_PER_SET = 8;
+export const STICKERS_PER_SET = 2;
 export const DAILY_LIMIT = 3; // 每人每天最多 3 組，控制 AI 費用
 
 const EXPRESSIONS = ["happy smiling", "laughing", "thumbs up OK", "thank you bowing", "surprised wow", "sleepy tired", "cheering excited", "love heart eyes"];
@@ -96,7 +96,7 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   console.log("sticker method:", winner.name);
 
   const settled = await Promise.allSettled(
-    EXPRESSIONS.slice(1).map((expr) => winner.run(expr)));
+    EXPRESSIONS.slice(1, STICKERS_PER_SET).map((expr) => winner.run(expr)));
   const urls = [firstUrl, ...settled.filter((r) => r.status === "fulfilled").map((r) => r.value)];
   return urls;
 }
