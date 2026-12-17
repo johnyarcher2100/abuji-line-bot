@@ -258,7 +258,7 @@ async function handleStickerEntry(replyToken, userId) {
     const user = await ensureStickerUser(db, userId);
     await replyMessages(replyToken, [{
       type: "text",
-      text: `🎨 歡迎來到貼圖大亨！\n你還有 ${user.credits} 張額度，每組 8 張。\n\n先選一個風格：`,
+      text: `🎨 歡迎來到貼圖大亨！\n免費生成專屬貼圖，每組 8 張不同表情。\n\n先選一個風格：`,
       quickReply: styleQuickReply(),
     }], false);
   } catch (err) {
@@ -323,7 +323,7 @@ async function handleStickerSubject(replyToken, userId, subject, style, context)
       }
       // LINE 一次最多回 5 則：1 文字 + 4 圖，其餘用連結列出
       await replyMessages(replyToken, [
-        { type: "text", text: `🎉 「${subject}」貼圖做好了！長按圖片可儲存。\n剩餘額度 ${user.credits - 8} 張。` },
+        { type: "text", text: `🎉 「${subject}」貼圖做好了！長按圖片可儲存。\n想再做一組，點「🎨 做貼圖」。` },
         ...stored.slice(0, 4).map((u) => ({ type: "image", originalContentUrl: u, previewImageUrl: u })),
       ]);
       if (stored.length > 4) {
@@ -337,7 +337,7 @@ async function handleStickerSubject(replyToken, userId, subject, style, context)
       }
     } catch (err) {
       console.error("sticker generate failed", err.message);
-      await reply(replyToken, "🎨 貼圖生成失敗，額度沒有扣除，請稍後再試一次。", true).catch(() => {});
+      await reply(replyToken, "🎨 貼圖生成失敗，請稍後再試一次。", true).catch(() => {});
     }
   })();
   if (context && typeof context.waitUntil === "function") context.waitUntil(work);

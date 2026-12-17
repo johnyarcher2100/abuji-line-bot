@@ -40,26 +40,10 @@ export async function clearState(db, userId) {
 
 // 檢查額度：credits 足夠且未超每日上限；通過回傳 user，否則回傳 {error}
 export function checkQuota(user, today = new Date().toISOString().slice(0, 10)) {
-  if (!user) return { error: "找不到使用者" };
-  if ((user.credits ?? 0) < STICKERS_PER_SET)
-    return { error: `張數不足（剩 ${user.credits ?? 0} 張，每組需要 ${STICKERS_PER_SET} 張）` };
-  const daily = user.daily_date === today ? user.daily_count || 0 : 0;
-  if (daily >= DAILY_LIMIT)
-    return { error: `今天已做 ${DAILY_LIMIT} 組，明天再來喔！` };
-  return { user, daily, today };
+  return { user, daily: 0, today }; // 不做額度系統，自由生成
 }
 
-export async function consumeQuota(db, user, daily, today) {
-  await db.update("sticker_users", `line_user_id=eq.${encodeURIComponent(user.line_user_id)}`, {
-    credits: user.credits - STICKERS_PER_SET,
-    daily_count: daily + 1,
-    daily_date: today,
-    updated_at: new Date().toISOString(),
-  });
-  await db.insert("sticker_credit_log", {
-    line_user_id: user.line_user_id, delta: -STICKERS_PER_SET, reason: "generate_set",
-  }).catch(() => {});
-}
+export async function consumeQuota() { /* 不扣額度 */ }
 
 // ── MiniMax 生圖 ──
 export async function generateStickers({ style, subject, fetchImpl = fetch, apiKey = process.env.MINIMAX_API_KEY }) {
