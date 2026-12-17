@@ -49,7 +49,7 @@ export async function consumeQuota() { /* 不扣額度 */ }
 export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
-  const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "");
+  const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
   const model = process.env.AI_MODEL || "gpt-image-1";
   const s = STYLES[style] || STYLES.cute;
   // 8 張並行生成，避免超過 LINE reply token 1 分鐘效期
