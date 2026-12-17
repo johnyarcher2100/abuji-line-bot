@@ -1,4 +1,4 @@
-// 貼圖大亨整合階段 1：核心做貼圖（MiniMax image-01，零依賴 fetch）
+// 貼圖大亨整合階段 1：核心做貼圖（MiniMax-H3-Image，零依賴 fetch）
 // 環境變數：MINIMAX_API_KEY（Netlify 後台）、SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY
 // 原則：本模組任何錯誤都只影響貼圖功能，不影響分類/coupon/貴賓等既有路徑。
 
@@ -50,23 +50,23 @@ export async function generateStickers({ style, subject, fetchImpl = fetch, apiK
   if (!apiKey) throw new Error("MINIMAX_API_KEY 未設定");
   const s = STYLES[style] || STYLES.cute;
   const urls = [];
-  // 一次 n=8 同 prompt 會太像；分 8 次帶不同表情（每張 US$0.0035）
+  // MiniMax-H3-Image：POST /v1/images/generations，OpenAI 相容格式
   for (const expr of EXPRESSIONS) {
-    const res = await fetchImpl("https://api.minimax.io/v1/image_generation", {
+    const res = await fetchImpl("https://api.minimax.io/v1/images/generations", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
-        model: "image-01",
-        prompt: `${subject}, ${expr} expression, ${s.prompt}`.slice(0, 1500),
-        aspect_ratio: "1:1",
+        model: "MiniMax-H3-Image",
+        prompt: `${subject}, ${expr} expression, ${s.prompt}`,
+        size: "1024x1024",
         n: 1,
         response_format: "url",
       }),
     });
-    if (!res.ok) throw new Error(`MiniMax ${res.status}: ${await res.text()}`);
+    if (!res.ok) throw new Error(`MiniMax-H3 ${res.status}: ${await res.text()}`);
     const data = await res.json();
-    const url = data?.data?.image_urls?.[0];
-    if (!url) throw new Error(`MiniMax 無圖片回傳: ${JSON.stringify(data?.base_resp || {})}`);
+    const url = data?.data?.[0]?.url || data?.data?.image_urls?.[0];
+    if (!url) throw new Error(`MiniMax-H3 無圖片回傳: ${JSON.stringify(data).slice(0, 300)}`);
     urls.push(url);
   }
   return urls;
