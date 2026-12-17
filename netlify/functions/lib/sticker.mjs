@@ -46,30 +46,54 @@ export function checkQuota(user, today = new Date().toISOString().slice(0, 10)) 
 export async function consumeQuota() { /* 不扣額度 */ }
 
 // ── MiniMax 生圖 ──
-export async function generateStickers({ style, subject, fetchImpl = fetch, apiKey = process.env.MINIMAX_API_KEY }) {
-  if (!apiKey) throw new Error("MINIMAX_API_KEY 未設定");
+export async function generateStickers({ style, subject, fetchImpl = fetch }) {
+  const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
+  if (!apiKey) throw new Error("NEW_API_KEY 未設定");
+  const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "");
+  const model = process.env.AI_MODEL || "gemini-2.5-flash-image";
   const s = STYLES[style] || STYLES.cute;
-  const urls = [];
-  // MiniMax-H3-Image：POST /v1/images/generations，OpenAI 相容格式
-  for (const expr of EXPRESSIONS) {
-    const res = await fetchImpl("https://api.minimax.io/v1/images/generations", {
+  // 8 張並行生成，避免超過 LINE reply token 1 分鐘效期
+  const settled = await Promise.allSettled(EXPRESSIONS.map(async (expr) => {
+    const res = await fetchImpl(`${base}/v1/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
-        model: "MiniMax-H3-Image",
-        prompt: `${subject}, ${expr} expression, ${s.prompt}`,
-        size: "1024x1024",
-        n: 1,
-        response_format: "url",
+        model,
+        messages: [{ role: "user", content:
+          `Generate a single LINE sticker image: ${subject}, ${expr} expression, ${s.prompt}` }],
       }),
     });
-    if (!res.ok) throw new Error(`MiniMax-H3 ${res.status}: ${await res.text()}`);
+    if (!res.ok) throw new Error(`Relay ${res.status}: ${await res.text()}`);
     const data = await res.json();
-    const url = data?.data?.[0]?.url || data?.data?.image_urls?.[0];
-    if (!url) throw new Error(`MiniMax-H3 無圖片回傳: ${JSON.stringify(data).slice(0, 300)}`);
-    urls.push(url);
-  }
+    const content = data?.choices?.[0]?.message?.content;
+    const url = extractImage(content);
+    if (!url) throw new Error(`Relay 無圖片回傳: ${JSON.stringify(data).slice(0, 300)}`);
+    return url;
+  }));
+  const urls = settled.filter((r) => r.status === "fulfilled").map((r) => r.value);
+  if (!urls.length) throw settled[0].reason;
   return urls;
+}
+
+export function extractImage(content) {
+  if (Array.isArray(content)) {
+    for (const item of content) {
+      if (item.type === "image_url" && item.image_url) return item.image_url.url || item.image_url;
+      if (item.type === "image" && item.image?.url) return item.image.url;
+      const inline = item.inline_data || item.inlineData;
+      if (inline?.data) return `data:${inline.mime_type || inline.mimeType || "image/png"};base64,${inline.data}`;
+    }
+  }
+  if (typeof content === "string") {
+    if (content.startsWith("data:image")) return content;
+    const md = content.match(/!\[.*?\]\((https?:\/\/[^\s)]+)\)/);
+    if (md) return md[1];
+    const url = content.match(/(https?:\/\/[^\s]+\.(?:png|jpe?g|webp))/i);
+    if (url) return url[1];
+    const b64 = content.match(/data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+/);
+    if (b64) return b64[0];
+  }
+  return null;
 }
 
 // 下載生成圖並存進 Supabase private bucket sticker-images，回傳 signed URL（7 天）
@@ -78,9 +102,14 @@ export async function storeStickerImage(url, path, fetchImpl = fetch) {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
   const isJwt = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(key.trim());
   const headers = { apikey: key, ...(isJwt ? { Authorization: `Bearer ${key}` } : {}) };
-  const img = await fetchImpl(url);
-  if (!img.ok) throw new Error(`download sticker ${img.status}`);
-  const buf = Buffer.from(await img.arrayBuffer());
+  let buf;
+  if (url.startsWith("data:image")) {
+    buf = Buffer.from(url.split(",")[1], "base64");
+  } else {
+    const img = await fetchImpl(url);
+    if (!img.ok) throw new Error(`download sticker ${img.status}`);
+    buf = Buffer.from(await img.arrayBuffer());
+  }
   const up = await fetchImpl(`${base}/storage/v1/object/sticker-images/${path}`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "image/png", "x-upsert": "true" },

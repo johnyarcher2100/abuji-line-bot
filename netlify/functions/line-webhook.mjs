@@ -130,7 +130,20 @@ async function replyMessages(replyToken, messages, withQuickReply = true) {
   });
   if (!res.ok) {
     console.error("LINE reply failed", res.status, await res.text());
+    return false;
   }
+  return true;
+}
+
+// 推播（reply token 過期時的備援；會計入每月推播額度，只在必要時用）
+async function pushMessages(userId, messages) {
+  const res = await fetch("https://api.line.me/v2/bot/message/push", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ to: userId, messages }),
+  });
+  if (!res.ok) console.error("LINE push failed", res.status, await res.text());
+  return res.ok;
 }
 
 // ─────────────────────────────────────────────
@@ -316,28 +329,32 @@ async function handleStickerSubject(replyToken, userId, subject, style, context)
       const urls = await generateStickers({ style, subject });
       await consumeQuota(db, user, q.daily, q.today);
       const stamp = Date.now();
-      const stored = [];
-      for (let i = 0; i < urls.length; i++) {
-        try { stored.push(await storeStickerImage(urls[i], `${userId}/${stamp}-${i}.png`)); }
-        catch { stored.push(urls[i]); } // 存檔失敗就先給原始連結（24 小時有效）
-      }
-      // LINE 一次最多回 5 則：1 文字 + 4 圖，其餘用連結列出
-      await replyMessages(replyToken, [
+      // 存檔也並行，縮短總時間、趕在 reply token 效期內回覆
+      const stored = await Promise.all(urls.map(async (u, i) => {
+        try { return await storeStickerImage(u, `${userId}/${stamp}-${i}.png`); }
+        catch { return u; } // 存檔失敗就先給原始連結（24 小時有效）
+      }));
+      // LINE 一次最多回 5 則：1 文字 + 4 圖，其餘用推播補送
+      const firstBatch = [
         { type: "text", text: `🎉 「${subject}」貼圖做好了！長按圖片可儲存。\n想再做一組，點「🎨 做貼圖」。` },
         ...stored.slice(0, 4).map((u) => ({ type: "image", originalContentUrl: u, previewImageUrl: u })),
-      ]);
+      ];
+      const replied = await replyMessages(replyToken, firstBatch);
+      if (!replied) {
+        // reply token 已過期：改用推播送出，避免圖生成了卻送不到
+        await pushMessages(userId, firstBatch);
+      }
       if (stored.length > 4) {
-        // 其餘圖片用推播補送（額度內）
-        await fetch("https://api.line.me/v2/bot/message/push", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
-          body: JSON.stringify({ to: userId, messages:
-            stored.slice(4).map((u) => ({ type: "image", originalContentUrl: u, previewImageUrl: u })) }),
-        }).catch(() => {});
+        await pushMessages(userId,
+          stored.slice(4).map((u) => ({ type: "image", originalContentUrl: u, previewImageUrl: u })));
       }
     } catch (err) {
       console.error("sticker generate failed", err.message);
-      await reply(replyToken, "🎨 貼圖生成失敗，請稍後再試一次。", true).catch(() => {});
+      const msg = /insufficient balance|402/.test(err.message)
+        ? "🎨 貼圖生成失敗：API 餘額不足，請管理者儲值後再試。"
+        : "🎨 貼圖生成失敗，請稍後再試一次。";
+      const replied = await replyMessages(replyToken, [{ type: "text", text: msg }]).catch(() => false);
+      if (!replied) await pushMessages(userId, [{ type: "text", text: msg }]).catch(() => {});
     }
   })();
   if (context && typeof context.waitUntil === "function") context.waitUntil(work);
