@@ -63,44 +63,13 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
           body: JSON.stringify({ model: "gpt-image-2", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
         return parseImageResponse(res);
       } },
-    { name: "images gpt-image-2.5-flare", run: async (expr) => {
-        const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
-          body: JSON.stringify({ model: "gpt-image-2.5-flare", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
-        return parseImageResponse(res);
-      } },
-    { name: "images gpt-image-2.5", run: async (expr) => {
-        const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
-          body: JSON.stringify({ model: "gpt-image-2.5", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
-        return parseImageResponse(res);
-      } },
-    { name: "images gpt-image-2.6-flare", run: async (expr) => {
-        const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
-          body: JSON.stringify({ model: "gpt-image-2.6-flare", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
-        return parseImageResponse(res);
-      } },
-    { name: "images gpt-image-2.5-sunburst", run: async (expr) => {
-        const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
-          body: JSON.stringify({ model: "gpt-image-2.5-sunburst", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
-        return parseImageResponse(res);
-      } },
-    { name: "images grok-imagine-image", run: async (expr) => {
-        const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
-          body: JSON.stringify({ model: "grok-imagine-image", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
-        return parseImageResponse(res);
-      } }
   ];
 
-  let winner = null, firstUrl = null, errors = [];
-  for (const a of attempts) {
-    try { firstUrl = await a.run(EXPRESSIONS[0]); winner = a; break; }
-    catch (e) { errors.push(`${a.name}: ${e.message}`); }
-  }
-  if (!winner) throw new Error(`所有生圖接法都失敗 | ${errors.join(" | ")}`);
-  console.log("sticker method:", winner.name);
-
+  // 2 張直接並行生成（不探測），趕在 Netlify 30 秒時限內存進 Supabase
   const settled = await Promise.allSettled(
-    EXPRESSIONS.slice(1, STICKERS_PER_SET).map((expr) => winner.run(expr)));
-  const urls = [firstUrl, ...settled.filter((r) => r.status === "fulfilled").map((r) => r.value)];
+    EXPRESSIONS.slice(0, STICKERS_PER_SET).map((expr) => attempts[0].run(expr)));
+  const urls = settled.filter((r) => r.status === "fulfilled").map((r) => r.value);
+  if (!urls.length) throw settled[0].reason;
   return urls;
 }
 
