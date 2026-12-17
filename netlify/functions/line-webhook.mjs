@@ -327,6 +327,15 @@ async function handleMyStickers(replyToken, userId) {
       await reply(replyToken, "🖼️ 你還沒有生成過貼圖，點「🎨 做貼圖」做第一組吧！", true);
       return;
     }
+    if (sets[0].status === "pending" || sets[0].status === "generating") {
+      const ageMs = Date.now() - new Date(sets[0].created_at).getTime();
+      if (ageMs > 10 * 60 * 1000) {
+        await reply(replyToken, "🎨 上次貼圖生成逾時了，請點「🎨 做貼圖」再試一次。", true);
+      } else {
+        await reply(replyToken, "🎨 貼圖還在生成中，約 1 分鐘後再點「🖼️ 我的貼圖」取得。", true);
+      }
+      return;
+    }
     if (sets[0].status === "failed") {
       await reply(replyToken, "🎨 上次貼圖生成失敗，請點「🎨 做貼圖」再試一次。", true);
       return;
@@ -352,57 +361,42 @@ async function handleMyStickers(replyToken, userId) {
 }
 
 async function handleStickerSubject(replyToken, userId, subject, style, context) {
-  // 先立即回覆「生成中」，避免 reply token 逾時；結果一律用推播送出
+  // 流程：先在 Supabase 建一筆 generating 紀錄 → 立即回覆「生成中」（避開 reply token 逾時）
+  // → 觸發 Netlify Background Function 生圖並存檔（最長 15 分鐘，不會被同步函式 30 秒切斷）
+  // → 用戶自己點「🖼️ 我的貼圖」取回，完全不用推播、不浪費推播額度。
+  let setId = null;
+  try {
+    const db = getClient();
+    await ensureStickerUser(db, userId);
+    await clearState(db, userId);
+    const rows = await db.insert("sticker_sets",
+      { line_user_id: userId, style, prompt: subject, image_count: 0, status: "generating" });
+    setId = rows[0].id;
+  } catch (err) {
+    console.error("sticker set create failed", err.message);
+  }
   await replyMessages(replyToken, [{
     type: "text",
     text: `🎨 收到！正在幫你生成「${subject}」貼圖（2 張），約 1 分鐘後點「🖼️ 我的貼圖」就能取得。`,
   }]).catch(() => {});
-  const work = (async () => {
+  if (!setId) return;
+  try {
+    const site = (process.env.URL || "https://abuji-line-bot.netlify.app").replace(/\/+$/, "");
+    const res = await fetch(`${site}/.netlify/functions/sticker-generate-background`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json",
+                 "x-internal-key": process.env.ADMIN_PASSWORD || "" },
+      body: JSON.stringify({ setId, userId, style, subject }),
+    });
+    if (res.status !== 202 && !res.ok) throw new Error(`background trigger ${res.status}`);
+  } catch (err) {
+    console.error("sticker background trigger failed", err.message);
     try {
-      const db = getClient();
-      const user = await ensureStickerUser(db, userId);
-      const q = checkQuota(user);
-      if (q.error) { await reply(replyToken, `🎨 ${q.error}`, true); return; }
-      await clearState(db, userId);
-      const urls = await generateStickers({ style, subject });
-      await consumeQuota(db, user, q.daily, q.today);
-      const stamp = Date.now();
-      // 存檔也並行，縮短總時間、趕在 reply token 效期內回覆
-      const stored = await Promise.all(urls.map(async (u, i) => {
-        try { return await storeStickerImage(u, `${userId}/${stamp}-${i}.png`); }
-        catch { return u; } // 存檔失敗就先給原始連結（24 小時有效）
-      }));
-      // 存進資料庫，讓「🖼️ 我的貼圖」隨時取回
-      try {
-        const setRows = await db.insert("sticker_sets",
-          { line_user_id: userId, style, prompt: subject, image_count: stored.length, status: "done" });
-        const setId = setRows[0].id;
-        for (let i = 0; i < stored.length; i++) {
-          await db.insert("sticker_images",
-            { set_id: setId, idx: i, storage_path: `${userId}/${stamp}-${i}.png` });
-        }
-      } catch (e) { console.error("sticker save failed", e.message); }
-      // LINE 一次最多回 5 則：1 文字 + 4 圖，其餘用推播補送
-      const firstBatch = [
-        { type: "text", text: `🎉 「${subject}」貼圖做好了！長按圖片可儲存。\n想再做一組，點「🎨 做貼圖」。` },
-        ...stored.slice(0, 4).map((u) => ({ type: "image", originalContentUrl: u, previewImageUrl: u })),
-      ];
-      // 不用推播（省 LINE 推播額度）：結果存資料庫，用戶點「🖼️ 我的貼圖」取得
-      console.log("sticker done, saved for 我的貼圖:", subject);
-    } catch (err) {
-      console.error("sticker generate failed", err.message);
-      const msg = /insufficient balance|402/.test(err.message)
-        ? "🎨 貼圖生成失敗：API 餘額不足，請管理者儲值後再試。"
-        : "🎨 貼圖生成失敗，請稍後再試一次。";
-      // 失敗也記錄，讓「🖼️ 我的貼圖」能顯示狀態（不用推播）
-      try {
-        const db = getClient();
-        await db.insert("sticker_sets",
-          { line_user_id: userId, style, prompt: subject, image_count: 0, status: "failed", error: err.message.slice(0, 500) });
-      } catch {}
-    }
-  })();
-  if (context && typeof context.waitUntil === "function") context.waitUntil(work);
+      await getClient().update("sticker_sets", `id=eq.${encodeURIComponent(setId)}`,
+        { status: "failed", error: String(err.message).slice(0, 500),
+          updated_at: new Date().toISOString() });
+    } catch {}
+  }
 }
 
 // 熱門影片 → Flex Message Carousel

@@ -1,0 +1,74 @@
+// 阿布吉貼圖生成（Netlify Background Function，檔名 -background 後綴）
+// 為什麼需要它：一般同步函式會在約 30 秒被切斷（2026-12-18 05:44 日誌 Duration: 30000 ms），
+// 生圖常常超過這個時間，圖還沒存進 Supabase 就被砍掉。
+// Background Function 可跑最長 15 分鐘，結果存 Supabase，用戶點「🖼️ 我的貼圖」取回，不用推播。
+// 只接受 webhook 帶正確內部金鑰的呼叫；任何錯誤都只把該組標記 failed，
+// 絕不 throw——Netlify 對失敗的 background function 會自動重試，throw 會造成重複生圖、重複扣費。
+import crypto from "node:crypto";
+import { getClient } from "./lib/coupon.mjs";
+import { generateStickers, storeStickerImage } from "./lib/sticker.mjs";
+
+function keyOk(given) {
+  const expected = process.env.ADMIN_PASSWORD || "";
+  if (!expected || !given) return false;
+  const a = Buffer.from(String(given));
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+export default async (req) => {
+  let setId = null;
+  try {
+    if (!keyOk(req.headers.get("x-internal-key"))) {
+      console.error("sticker background: unauthorized");
+      return new Response("unauthorized", { status: 401 });
+    }
+    const body = await req.json().catch(() => ({}));
+    setId = body.setId;
+    const { userId, style, subject } = body;
+    if (!setId || !userId || !subject) return new Response("bad request", { status: 400 });
+
+    const db = getClient();
+    const sets = await db.select("sticker_sets", `id=eq.${encodeURIComponent(setId)}`);
+    const set = sets?.[0];
+    if (!set) return new Response("set not found", { status: 404 });
+    // 已完成/已失敗就跳過，避免 Netlify 重試造成重複生圖扣費
+    if (set.status === "done" || set.status === "failed") {
+      return new Response("already finished", { status: 200 });
+    }
+
+    const urls = await generateStickers({ style: style || set.style || "cute", subject });
+    const stamp = Date.now();
+    // 逐張存進 Supabase；只有真的存成功的才寫進 sticker_images，
+    // 不然「我的貼圖」會指向不存在的檔案、簽不出連結。
+    const storedPaths = [];
+    await Promise.all(urls.map(async (u, i) => {
+      const path = `${userId}/${stamp}-${i}.png`;
+      try {
+        await storeStickerImage(u, path);
+        storedPaths.push({ idx: i, storage_path: path });
+      } catch (e) {
+        console.error("sticker store failed", i, e.message);
+      }
+    }));
+    if (!storedPaths.length) throw new Error("生成成功但存進 Supabase 失敗");
+
+    for (const p of storedPaths.sort((a, b) => a.idx - b.idx)) {
+      await db.insert("sticker_images", { set_id: setId, idx: p.idx, storage_path: p.storage_path });
+    }
+    await db.update("sticker_sets", `id=eq.${encodeURIComponent(setId)}`,
+      { status: "done", image_count: storedPaths.length, updated_at: new Date().toISOString() });
+    console.log("sticker background done:", subject, storedPaths.length, "images");
+  } catch (err) {
+    console.error("sticker generate failed", err.message);
+    if (setId) {
+      try {
+        await getClient().update("sticker_sets", `id=eq.${encodeURIComponent(setId)}`,
+          { status: "failed", image_count: 0, error: String(err.message).slice(0, 500),
+            updated_at: new Date().toISOString() });
+      } catch {}
+    }
+    // 不 throw，避免 Netlify 自動重試重複生圖
+  }
+  return new Response("ok", { status: 200 });
+};
