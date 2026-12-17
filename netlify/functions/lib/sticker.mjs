@@ -50,32 +50,67 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
-  const model = process.env.AI_MODEL || "gpt-image-1";
   const s = STYLES[style] || STYLES.cute;
-  // 8 張並行生成，避免超過 LINE reply token 1 分鐘效期
-  const settled = await Promise.allSettled(EXPRESSIONS.map(async (expr) => {
-    const res = await fetchImpl(`${base}/v1/responses`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model: process.env.AI_CHAT_MODEL || "gpt-5.4",
-        input: `Generate a single LINE sticker image: ${subject}, ${expr} expression, ${s.prompt}`,
-        tools: [{ type: "image_generation", model }],
-      }),
-    });
-    if (!res.ok) throw new Error(`Relay ${res.status}: ${await res.text()}`);
-    const data = await res.json();
-    const item = data?.data?.[0];
-    const imgOut = (data?.output || []).find((o) => o.type === "image_generation_call");
-    const url = (imgOut?.result ? `data:image/png;base64,${imgOut.result}` : null)
-      || item?.url || (item?.b64_json ? `data:image/png;base64,${item.b64_json}` : null)
-      || extractImage(data?.choices?.[0]?.message?.content);
-    if (!url) throw new Error(`Relay 無圖片回傳: ${JSON.stringify(data).slice(0, 300)}`);
-    return url;
-  }));
-  const urls = settled.filter((r) => r.status === "fulfilled").map((r) => r.value);
-  if (!urls.length) throw settled[0].reason;
+  const promptFor = (expr) =>
+    `A single LINE sticker image: ${subject}, ${expr} expression, ${s.prompt}`;
+  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
+
+  // 中轉站各端點支援不一：先用第一張探測可用接法，再並行生成其餘 7 張，
+  // 避免每一輪都要重新部署測試。
+  const attempts = [
+    { name: "images gpt-image-2.5-flare", run: async (expr) => {
+        const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
+          body: JSON.stringify({ model: "gpt-image-2.5-flare", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
+        return parseImageResponse(res);
+      } },
+    { name: "chat gpt-image-2.5-flare", run: async (expr) => {
+        const res = await fetchImpl(`${base}/v1/chat/completions`, { method: "POST", headers,
+          body: JSON.stringify({ model: "gpt-image-2.5-flare",
+            messages: [{ role: "user", content: promptFor(expr) }] }) });
+        return parseImageResponse(res);
+      } },
+    { name: "images gpt-image-1", run: async (expr) => {
+        const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
+          body: JSON.stringify({ model: "gpt-image-1", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
+        return parseImageResponse(res);
+      } },
+    { name: "images gpt-image-1.5", run: async (expr) => {
+        const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
+          body: JSON.stringify({ model: "gpt-image-1.5", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
+        return parseImageResponse(res);
+      } },
+    { name: "chat gpt-image-1", run: async (expr) => {
+        const res = await fetchImpl(`${base}/v1/chat/completions`, { method: "POST", headers,
+          body: JSON.stringify({ model: "gpt-image-1",
+            messages: [{ role: "user", content: promptFor(expr) }] }) });
+        return parseImageResponse(res);
+      } },
+  ];
+
+  let winner = null, firstUrl = null, errors = [];
+  for (const a of attempts) {
+    try { firstUrl = await a.run(EXPRESSIONS[0]); winner = a; break; }
+    catch (e) { errors.push(`${a.name}: ${e.message}`); }
+  }
+  if (!winner) throw new Error(`所有生圖接法都失敗 | ${errors.join(" | ")}`);
+  console.log("sticker method:", winner.name);
+
+  const settled = await Promise.allSettled(
+    EXPRESSIONS.slice(1).map((expr) => winner.run(expr)));
+  const urls = [firstUrl, ...settled.filter((r) => r.status === "fulfilled").map((r) => r.value)];
   return urls;
+}
+
+async function parseImageResponse(res) {
+  if (!res.ok) throw new Error(`Relay ${res.status}: ${await res.text()}`);
+  const data = await res.json();
+  const item = data?.data?.[0];
+  const imgOut = (data?.output || []).find((o) => o.type === "image_generation_call");
+  const url = (imgOut?.result ? `data:image/png;base64,${imgOut.result}` : null)
+    || item?.url || (item?.b64_json ? `data:image/png;base64,${item.b64_json}` : null)
+    || extractImage(data?.choices?.[0]?.message?.content);
+  if (!url) throw new Error(`無圖片回傳: ${JSON.stringify(data).slice(0, 300)}`);
+  return url;
 }
 
 export function extractImage(content) {
