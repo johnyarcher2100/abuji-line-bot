@@ -58,7 +58,7 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
-        model: process.env.AI_CHAT_MODEL || "gpt-5.4-mini",
+        model: process.env.AI_CHAT_MODEL || "gpt-5.4",
         input: `Generate a single LINE sticker image: ${subject}, ${expr} expression, ${s.prompt}`,
         tools: [{ type: "image_generation", model }],
       }),
