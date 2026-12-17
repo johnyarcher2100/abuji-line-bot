@@ -33,7 +33,7 @@ import {
 } from "./lib/coupon.mjs";
 import {
   STYLES, ensureStickerUser, getState, setState, clearState,
-  checkQuota, consumeQuota, generateStickers, storeStickerImage, signStickerImage, styleQuickReply,
+  checkQuota, consumeQuota, generateStickers, storeStickerImage, signStickerImage, scanStickerStorage, styleQuickReply,
   GUIDED_STEPS, guidedQuickReply, buildSubject,
 } from "./lib/sticker.mjs";
 
@@ -345,6 +345,14 @@ async function handleMyStickers(replyToken, userId) {
     const urls = [];
     for (const im of imgs || []) {
       try { urls.push(await signStickerImage(im.storage_path)); } catch {}
+    }
+    if (!urls.length) {
+      // 資料表沒紀錄就掃 Storage（原貼圖大亨的作法）
+      try {
+        for (const p of await scanStickerStorage(userId)) {
+          try { urls.push(await signStickerImage(p)); } catch {}
+        }
+      } catch {}
     }
     if (!urls.length) {
       await reply(replyToken, "🖼️ 貼圖讀取失敗，請稍後再試。", true);

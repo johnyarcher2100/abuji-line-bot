@@ -186,3 +186,20 @@ export async function signStickerImage(path, fetchImpl = fetch) {
   const signed = data.signedURL || data.signedUrl;
   return signed.startsWith("http") ? signed : `${base}/storage/v1${signed}`;
 }
+
+// 原貼圖大亨的作法：資料表沒紀錄時，直接掃 Storage 資料夾找圖
+export async function scanStickerStorage(userId, fetchImpl = fetch) {
+  const base = String(process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const isJwt = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(key.trim());
+  const headers = { apikey: key, "Content-Type": "application/json",
+    ...(isJwt ? { Authorization: `Bearer ${key}` } : {}) };
+  const res = await fetchImpl(`${base}/storage/v1/object/list/sticker-images`, {
+    method: "POST", headers,
+    body: JSON.stringify({ prefix: `${userId}/`, limit: 50,
+      sortBy: { column: "created_at", order: "desc" } }),
+  });
+  if (!res.ok) throw new Error(`storage list ${res.status}`);
+  const files = (await res.json()).filter((f) => f.name?.endsWith(".png"));
+  return files.slice(0, 2).map((f) => `${userId}/${f.name}`);
+}
