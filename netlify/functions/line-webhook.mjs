@@ -322,12 +322,12 @@ async function handleMyStickers(replyToken, userId) {
   try {
     const db = getClient();
     const sets = await db.select("sticker_sets",
-      `line_user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=1`);
+      `line_user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=20`);
     if (!sets?.length) {
       await reply(replyToken, "🖼️ 你還沒有生成過貼圖，點「🎨 做貼圖」做第一組吧！", true);
       return;
     }
-    if (sets[0].status === "pending" || sets[0].status === "generating") {
+    if ((sets[0].status === "pending" || sets[0].status === "generating") && !sets.some((x) => x.status === "done")) {
       const ageMs = Date.now() - new Date(sets[0].created_at).getTime();
       if (ageMs > 10 * 60 * 1000) {
         await reply(replyToken, "🎨 上次貼圖生成逾時了，請點「🎨 做貼圖」再試一次。", true);
@@ -336,21 +336,26 @@ async function handleMyStickers(replyToken, userId) {
       }
       return;
     }
-    if (sets[0].status === "failed") {
+    if (sets[0].status === "failed" && !sets.some((x) => x.status === "done")) {
       await reply(replyToken, "🎨 上次貼圖生成失敗，請點「🎨 做貼圖」再試一次。", true);
       return;
     }
-    const imgs = await db.select("sticker_images",
-      `set_id=eq.${sets[0].id}&order=idx.asc`);
+    // 呈現所有做過的貼圖（最新在前），不只最近一組
+    const doneSets = sets.filter((x) => x.status === "done");
     const urls = [];
-    for (const im of imgs || []) {
-      try { urls.push(await signStickerImage(im.storage_path)); } catch {}
+    for (const set of doneSets) {
+      const imgs = await db.select("sticker_images",
+        `set_id=eq.${set.id}&order=idx.asc`);
+      for (const im of imgs || []) {
+        try { urls.push({ url: await signStickerImage(im.storage_path), prompt: set.prompt || "" }); } catch {}
+      }
+      if (urls.length >= 12) break;
     }
     if (!urls.length) {
       // 資料表沒紀錄就掃 Storage（原貼圖大亨的作法）
       try {
         for (const p of await scanStickerStorage(userId)) {
-          try { urls.push(await signStickerImage(p)); } catch {}
+          try { urls.push({ url: await signStickerImage(p), prompt: "" }); } catch {}
         }
       } catch {}
     }
@@ -358,13 +363,13 @@ async function handleMyStickers(replyToken, userId) {
       await reply(replyToken, "🖼️ 貼圖讀取失敗，請稍後再試。", true);
       return;
     }
-    const bubbles = urls.slice(0, 10).map((u, i) => ({
+    const bubbles = urls.slice(0, 12).map(({ url: u, prompt }, i) => ({
       type: "bubble", size: "kilo",
       hero: { type: "image", url: u, size: "full", aspectRatio: "1:1", aspectMode: "fit",
         backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: u } },
       body: { type: "box", layout: "vertical", contents: [
         { type: "text", text: `貼圖 ${i + 1}`, weight: "bold", size: "md" },
-        { type: "text", text: sets[0].prompt || "", size: "xs", color: "#888888", wrap: true },
+        { type: "text", text: prompt, size: "xs", color: "#888888", wrap: true },
       ]},
       footer: { type: "box", layout: "vertical", contents: [
         { type: "button", style: "primary", color: "#06C755", height: "sm",
@@ -372,7 +377,7 @@ async function handleMyStickers(replyToken, userId) {
       ]},
     }));
     await replyMessages(replyToken, [
-      { type: "text", text: `🖼️ 這是你最近生成的「${sets[0].prompt || "貼圖"}」，左右滑看每一張，點下載可儲存。` },
+      { type: "text", text: `🖼️ 你做過的貼圖都在這裡（共 ${urls.length} 張），左右滑看，點下載可儲存。` },
       { type: "flex", altText: "我的貼圖",
         contents: { type: "carousel", contents: bubbles },
         quickReply: { items: quickReplyItems() } },
