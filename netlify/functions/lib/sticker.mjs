@@ -46,6 +46,23 @@ export function checkQuota(user, today = new Date().toISOString().slice(0, 10)) 
 export async function consumeQuota() { /* 不扣額度 */ }
 
 // ── MiniMax 生圖 ──
+
+// MiniMax-H3-Image 生圖（Token Plan 含此模型，用 MINIMAX_API_KEY）
+async function minimaxImage(prompt, aspectRatio = "1:1") {
+  const apiKey = process.env.MINIMAX_API_KEY;
+  if (!apiKey) throw new Error("MINIMAX_API_KEY 未設定");
+  const res = await fetch("https://api.minimax.io/v1/image_generation", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({ model: "MiniMax-H3-Image", prompt,
+      aspect_ratio: aspectRatio, response_format: "url", n: 1, prompt_optimizer: true }),
+  });
+  const data = await res.json();
+  const url = data?.data?.image_urls?.[0] || data?.data?.[0]?.url;
+  if (!url) throw new Error(`MiniMax-H3-Image failed: ${JSON.stringify(data).slice(0, 300)}`);
+  return url;
+}
+
 export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
@@ -75,9 +92,14 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   ];
 
   // 2 張直接並行生成（不探測），趕在 Netlify 30 秒時限內存進 Supabase
-  console.log("[sticker] calling relay model gpt-image-2, key set:", !!apiKey);
-  const settled = await Promise.allSettled(
-    EXPRESSIONS.slice(0, STICKERS_PER_SET).map((expr) => attempts[0].run(expr)));
+  console.log("[sticker] calling MiniMax-H3-Image");
+  let settled = await Promise.allSettled(
+    EXPRESSIONS.slice(0, STICKERS_PER_SET).map((expr) => minimaxImage(promptFor(expr))));
+  if (!settled.some((r) => r.status === "fulfilled")) {
+    console.log("[sticker] MiniMax failed, fallback relay gpt-image-2:", settled[0].reason?.message);
+    settled = await Promise.allSettled(
+      EXPRESSIONS.slice(0, STICKERS_PER_SET).map((expr) => attempts[0].run(expr)));
+  }
   const urls = settled.filter((r) => r.status === "fulfilled").map((r) => r.value);
   if (!urls.length) throw settled[0].reason;
   return urls;
@@ -385,6 +407,8 @@ export async function generateStickerSheet({ style, subject, fetchImpl = fetch }
     `No grid lines, no borders, no shadows, no background scenery, no extra characters, no merged characters. ` +
     `The 12 cells show these 12 actions in order: 1 happy smile, 2 laughing, 3 thumbs up OK, 4 thank you bowing, 5 surprised, 6 sleepy, 7 cheering, 8 heart eyes love, 9 crying, 10 angry, 11 shy blushing, 12 waving goodbye. ` +
     `Composition: each character centered in its cell, full body visible, no cropping, occupying about 70% of the cell with generous padding. Lighting: soft even lighting, no shadows outside the character. Details: bold clean outlines, highly detailed, professional quality, consistent character size in all cells, suitable for cropping each cell to LINE sticker size (maximum 370x320). Constraints: no text, no lettering, no watermark. Leave empty space below each character for text.`;
+  try { return await minimaxImage(prompt, "4:3"); }
+  catch (e) { console.log("[sticker] sheet MiniMax failed, fallback relay:", e.message); }
   const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({ model: "gpt-image-2", prompt, size: "1536x1024", n: 1 }) });
