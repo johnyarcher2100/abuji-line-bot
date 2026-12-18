@@ -51,16 +51,22 @@ export async function consumeQuota() { /* 不扣額度 */ }
 async function minimaxImage(prompt, aspectRatio = "1:1") {
   const apiKey = process.env.MINIMAX_API_KEY;
   if (!apiKey) throw new Error("MINIMAX_API_KEY 未設定");
-  const res = await fetch("https://api.minimax.io/v1/image_generation", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({ model: "MiniMax-H3-Image", prompt,
-      aspect_ratio: aspectRatio, response_format: "url", n: 1, prompt_optimizer: true }),
-  });
-  const data = await res.json();
-  const url = data?.data?.image_urls?.[0] || data?.data?.[0]?.url;
-  if (!url) throw new Error(`MiniMax-H3-Image failed: ${JSON.stringify(data).slice(0, 300)}`);
-  return url;
+  // 依序試模型名（不同方案/端點名稱不一），第一個成功就用
+  let lastErr = "";
+  for (const model of ["minimax-h3-image", "MiniMax-H3-Image", "image-01"]) {
+    const res = await fetch("https://api.minimax.io/v1/image_generation", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ model, prompt,
+        aspect_ratio: aspectRatio, response_format: "url", n: 1, prompt_optimizer: true }),
+    });
+    const data = await res.json();
+    const url = data?.data?.image_urls?.[0] || data?.data?.[0]?.url;
+    if (url) { console.log("[sticker] MiniMax image ok, model:", model); return url; }
+    lastErr = JSON.stringify(data).slice(0, 200);
+    console.log("[sticker] MiniMax model", model, "failed:", lastErr);
+  }
+  throw new Error(`MiniMax image failed: ${lastErr}`);
 }
 
 export async function generateStickers({ style, subject, fetchImpl = fetch }) {
