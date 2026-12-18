@@ -37,7 +37,9 @@ export default async (req) => {
       return new Response("already finished", { status: 200 });
     }
 
+    console.log("[sticker-bg] start", setId, style, subject);
     const urls = await generateStickers({ style: style || set.style || "cute", subject });
+    console.log("[sticker-bg] generated", urls.length);
     const stamp = Date.now();
     // 逐張存進 Supabase；只有真的存成功的才寫進 sticker_images，
     // 不然「我的貼圖」會指向不存在的檔案、簽不出連結。
@@ -48,7 +50,7 @@ export default async (req) => {
         await storeStickerImage(u, path);
         storedPaths.push({ idx: i, storage_path: path });
       } catch (e) {
-        console.error("sticker store failed", i, e.message);
+        console.error("[sticker-bg] store failed", i, e.message);
       }
     }));
     if (!storedPaths.length) throw new Error("生成成功但存進 Supabase 失敗");
@@ -58,9 +60,9 @@ export default async (req) => {
     }
     await db.update("sticker_sets", `id=eq.${encodeURIComponent(setId)}`,
       { status: "done", image_count: storedPaths.length, updated_at: new Date().toISOString() });
-    console.log("sticker background done:", subject, storedPaths.length, "images");
+    console.log("[sticker-bg] done", subject, storedPaths.length);
   } catch (err) {
-    console.error("sticker generate failed", err.message);
+    console.error("[sticker-bg] FAILED", err.message, err.stack);
     if (setId) {
       try {
         await getClient().update("sticker_sets", `id=eq.${encodeURIComponent(setId)}`,

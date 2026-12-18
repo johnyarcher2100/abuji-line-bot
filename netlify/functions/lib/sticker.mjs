@@ -66,6 +66,7 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   ];
 
   // 2 張直接並行生成（不探測），趕在 Netlify 30 秒時限內存進 Supabase
+  console.log("[sticker] calling relay model gpt-image-2, key set:", !!apiKey);
   const settled = await Promise.allSettled(
     EXPRESSIONS.slice(0, STICKERS_PER_SET).map((expr) => attempts[0].run(expr)));
   const urls = settled.filter((r) => r.status === "fulfilled").map((r) => r.value);
@@ -205,28 +206,158 @@ export async function scanStickerStorage(userId, fetchImpl = fetch) {
   return files.slice(0, 2).map((f) => `${userId}/${f.name}`);
 }
 
-// LINE 貼圖規格處理：最大 370×320、PNG、透明背景（白底轉透明）、<1MB
+// LINE 貼圖規格處理（修正版，2026-12-18）
+// 官方規格：貼圖最大 370×320、PNG、透明背景、<1MB、長寬偶數、
+// 圖案與邊緣留約 10px；主要圖 240×240、標籤圖 96×74。
+// 與舊版差別：
+// 1. 去背改「從邊緣 flood fill 連通的近白色」——舊版把所有近白色都變透明，
+//    角色身上的白色（肚子、眼睛、衣服）會被挖成透明洞（已用合成圖驗證）。
+// 2. 白底和白色描邊同色、去背時描邊會一起被吃掉，所以去背後用 alpha
+//    膨脹補回一圈白色描邊，貼在深色聊天背景上才看得清楚。
+// 3. 長寬強制偶數、留 10px 邊距（舊版 trim 後直接貼邊、可能奇數）。
+// 4. 附主要圖/標籤圖產生函式，之後打包上架時直接用。
+
+const MARGIN = 10;
+const OUTLINE = 5;
+
+function isNearWhite(data, i) {
+  const r = data[i], g = data[i + 1], b = data[i + 2];
+  return Math.min(r, g, b) > 238 && Math.max(r, g, b) - Math.min(r, g, b) < 14;
+}
+
+// 只移除與圖片邊緣連通的近白色背景；角色內部的白色保留。
+function removeConnectedWhiteBackground(data, width, height) {
+  const seen = new Uint8Array(width * height);
+  const stack = [];
+  const push = (x, y) => {
+    const p = y * width + x;
+    if (!seen[p] && isNearWhite(data, p * 4)) { seen[p] = 1; stack.push(p); }
+  };
+  for (let x = 0; x < width; x++) { push(x, 0); push(x, height - 1); }
+  for (let y = 0; y < height; y++) { push(0, y); push(width - 1, y); }
+  while (stack.length) {
+    const p = stack.pop();
+    data[p * 4 + 3] = 0;
+    const x = p % width, y = (p / width) | 0;
+    if (x > 0) push(x - 1, y);
+    if (x < width - 1) push(x + 1, y);
+    if (y > 0) push(x, y - 1);
+    if (y < height - 1) push(x, y + 1);
+  }
+}
+
+// alpha 膨脹（方形核、逐圈擴張），回傳描邊遮罩
+function dilateAlpha(data, width, height, radius) {
+  let mask = new Uint8Array(width * height);
+  for (let p = 0; p < width * height; p++) mask[p] = data[p * 4 + 3] > 10 ? 1 : 0;
+  for (let step = 0; step < radius; step++) {
+    const next = Uint8Array.from(mask);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const p = y * width + x;
+        if (mask[p]) continue;
+        if ((x > 0 && mask[p - 1]) || (x < width - 1 && mask[p + 1]) ||
+            (y > 0 && mask[p - width]) || (y < height - 1 && mask[p + width])) next[p] = 1;
+      }
+    }
+    mask = next;
+  }
+  return mask;
+}
+
+const even = (n) => Math.ceil(n / 2) * 2;
+
 export async function toLineStickerSpec(buf) {
   try {
     const sharp = (await import("sharp")).default;
-    // 白底轉透明：取 raw pixels，接近白色設 alpha=0
-    const { data, info } = await sharp(buf).ensureAlpha().raw()
-      .toBuffer({ resolveWithObject: true });
-    for (let i = 0; i < data.length; i += 4) {
-      if (data[i] > 245 && data[i + 1] > 245 && data[i + 2] > 245) data[i + 3] = 0;
+    // 先縮到上限內再做像素處理，控制 flood fill 成本
+    const { data, info } = await sharp(buf)
+      .resize(1024, 1024, { fit: "inside", withoutEnlargement: true })
+      .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    removeConnectedWhiteBackground(data, info.width, info.height);
+
+    // 裁掉透明邊（用 alpha bbox，不用 trim，避免裁掉描邊判斷）
+    let minX = info.width, minY = info.height, maxX = -1, maxY = -1;
+    for (let y = 0; y < info.height; y++) {
+      for (let x = 0; x < info.width; x++) {
+        if (data[(y * info.width + x) * 4 + 3] > 10) {
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+        }
+      }
     }
-    let out = await sharp(data, { raw: info })
-      .trim()
-      .resize(370, 320, { fit: "inside", withoutEnlargement: false })
-      .png({ compressionLevel: 9 })
-      .toBuffer();
-    if (out.length > 1024 * 1024) {
-      out = await sharp(out).resize(300, 260, { fit: "inside" })
+    if (maxX < 0) throw new Error("去背後整張透明");
+    const cropped = await sharp(data, { raw: info })
+      .extract({ left: minX, top: minY, width: maxX - minX + 1, height: maxY - minY + 1 })
+      .png().toBuffer();
+
+    // 角色本體縮進「370×320 扣掉邊距與描邊」的範圍
+    const fitW = 370 - 2 * (MARGIN + OUTLINE);
+    const fitH = 320 - 2 * (MARGIN + OUTLINE);
+    const { data: cData, info: cInfo } = await sharp(cropped)
+      .resize(fitW, fitH, { fit: "inside" })
+      .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+
+    // 補白色描邊：先把角色放進留了描邊空間的畫布再膨脹，
+    // 不然角色貼著裁切邊緣時描邊會被畫布切掉。膨脹遮罩畫白，角色疊在上面。
+    const pad = OUTLINE;
+    const pW = cInfo.width + 2 * pad, pH = cInfo.height + 2 * pad;
+    const padded = Buffer.alloc(pW * pH * 4, 0);
+    for (let y = 0; y < cInfo.height; y++) {
+      cData.copy(padded, ((y + pad) * pW + pad) * 4,
+        y * cInfo.width * 4, (y + 1) * cInfo.width * 4);
+    }
+    const mask = dilateAlpha(padded, pW, pH, OUTLINE);
+    const outW = even(pW + 2 * MARGIN);
+    const outH = even(pH + 2 * MARGIN);
+    const out = Buffer.alloc(outW * outH * 4, 0);
+    const offX = Math.floor((outW - pW) / 2);
+    const offY = Math.floor((outH - pH) / 2);
+    for (let y = 0; y < pH; y++) {
+      for (let x = 0; x < pW; x++) {
+        if (!mask[y * pW + x]) continue;
+        const q = ((y + offY) * outW + (x + offX)) * 4;
+        out[q] = 255; out[q + 1] = 255; out[q + 2] = 255; out[q + 3] = 255;
+      }
+    }
+    for (let y = 0; y < pH; y++) {
+      for (let x = 0; x < pW; x++) {
+        const p = (y * pW + x) * 4;
+        if (padded[p + 3] === 0) continue;
+        const q = ((y + offY) * outW + (x + offX)) * 4;
+        out[q] = padded[p]; out[q + 1] = padded[p + 1];
+        out[q + 2] = padded[p + 2]; out[q + 3] = padded[p + 3];
+      }
+    }
+    let png = await sharp(out, { raw: { width: outW, height: outH, channels: 4 } })
+      .png({ compressionLevel: 9 }).toBuffer();
+    if (png.length > 1024 * 1024) {
+      png = await sharp(png).resize(300, 260, { fit: "inside" })
         .png({ compressionLevel: 9, palette: true }).toBuffer();
     }
-    return out;
+    return png;
   } catch (e) {
     console.error("sticker spec process failed, keep original", e.message);
     return buf;
   }
+}
+
+// 主要圖片 240×240（從已處理好的貼圖產生，透明底、置中）
+export async function toLineMainImage(stickerPng) {
+  const sharp = (await import("sharp")).default;
+  // 分兩段做：sharp 同一條 pipeline 裡 extend 會排在 resize 前面執行，
+  // 一起寫尺寸會跑掉（實測變 260×260）。
+  const inner = await sharp(stickerPng)
+    .resize(220, 220, { fit: "inside" }).png().toBuffer();
+  return sharp(inner)
+    .resize(240, 240, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .png({ compressionLevel: 9 }).toBuffer();
+}
+
+// 聊天室標籤圖 96×74（透明底、置中）
+export async function toLineTabImage(stickerPng) {
+  const sharp = (await import("sharp")).default;
+  return sharp(stickerPng)
+    .resize(96, 74, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .png({ compressionLevel: 9 }).toBuffer();
 }
