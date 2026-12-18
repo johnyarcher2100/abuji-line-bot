@@ -358,9 +358,24 @@ async function handleMyStickers(replyToken, userId) {
       await reply(replyToken, "🖼️ 貼圖讀取失敗，請稍後再試。", true);
       return;
     }
+    const bubbles = urls.slice(0, 10).map((u, i) => ({
+      type: "bubble", size: "kilo",
+      hero: { type: "image", url: u, size: "full", aspectRatio: "1:1", aspectMode: "fit",
+        backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: u } },
+      body: { type: "box", layout: "vertical", contents: [
+        { type: "text", text: `貼圖 ${i + 1}`, weight: "bold", size: "md" },
+        { type: "text", text: sets[0].prompt || "", size: "xs", color: "#888888", wrap: true },
+      ]},
+      footer: { type: "box", layout: "vertical", contents: [
+        { type: "button", style: "primary", color: "#06C755", height: "sm",
+          action: { type: "uri", label: "下載圖片", uri: u } },
+      ]},
+    }));
     await replyMessages(replyToken, [
-      { type: "text", text: `🖼️ 這是你最近生成的「${sets[0].prompt || "貼圖"}」，長按圖片可儲存。` },
-      ...urls.slice(0, 4).map((u) => ({ type: "image", originalContentUrl: u, previewImageUrl: u })),
+      { type: "text", text: `🖼️ 這是你最近生成的「${sets[0].prompt || "貼圖"}」，左右滑看每一張，點下載可儲存。` },
+      { type: "flex", altText: "我的貼圖",
+        contents: { type: "carousel", contents: bubbles },
+        quickReply: { items: quickReplyItems() } },
     ]);
   } catch (err) {
     console.error("my stickers failed", err.message);
