@@ -353,7 +353,10 @@ async function handleMyStickers(replyToken, userId) {
       for (const im of imgs || []) {
         try { urls.push({ url: await signStickerImage(im.storage_path), prompt: set.prompt || "" }); } catch {}
       }
-      if (urls.length >= 12) break;
+      // 一次 reply 最多 5 則訊息：1 則文字 + 4 個輪播（每輪播上限 12 張）= 48 張。
+      // 一組 12 張模式上線後，若仍只取 12 張，舊貼圖會被新一組整批擠掉，
+      // 違反「這個人做的完整呈現」；取到 48 張分多個輪播呈現。
+      if (urls.length >= 48) break;
     }
     if (!urls.length) {
       // 資料表沒紀錄就掃 Storage（原貼圖大亨的作法）
@@ -367,7 +370,7 @@ async function handleMyStickers(replyToken, userId) {
       await reply(replyToken, "🖼️ 貼圖讀取失敗，請稍後再試。", true);
       return;
     }
-    const bubbles = urls.slice(0, 12).map(({ url: u, prompt }, i) => ({
+    const bubbles = urls.slice(0, 48).map(({ url: u, prompt }, i) => ({
       type: "bubble", size: "kilo",
       hero: { type: "image", url: u, size: "full", aspectRatio: "1:1", aspectMode: "fit",
         backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: u } },
@@ -380,11 +383,16 @@ async function handleMyStickers(replyToken, userId) {
           action: { type: "uri", label: "下載圖片", uri: u } },
       ]},
     }));
+    // Flex 輪播單則上限 12 張，超過就拆成多則輪播（reply 上限 5 則，含文字最多 4 輪播）
+    const carousels = [];
+    for (let i = 0; i < bubbles.length; i += 12) {
+      carousels.push({ type: "flex", altText: "我的貼圖",
+        contents: { type: "carousel", contents: bubbles.slice(i, i + 12) } });
+    }
     await replyMessages(replyToken, [
-      { type: "text", text: `🖼️ 你做過的貼圖都在這裡（共 ${urls.length} 張），左右滑看，點下載可儲存。` },
-      { type: "flex", altText: "我的貼圖",
-        contents: { type: "carousel", contents: bubbles },
-        quickReply: { items: quickReplyItems() } },
+      { type: "text", text: `🖼️ 你做過的貼圖都在這裡（共 ${bubbles.length} 張），左右滑看，點下載可儲存。` },
+      ...carousels.map((c, i) => i === carousels.length - 1
+        ? { ...c, quickReply: { items: quickReplyItems() } } : c),
     ]);
   } catch (err) {
     console.error("my stickers failed", err.message);
