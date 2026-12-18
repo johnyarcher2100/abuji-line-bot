@@ -356,7 +356,7 @@ async function handleMyStickers(replyToken, userId) {
       // 一次 reply 最多 5 則訊息：1 則文字 + 4 個輪播（每輪播上限 12 張）= 48 張。
       // 一組 12 張模式上線後，若仍只取 12 張，舊貼圖會被新一組整批擠掉，
       // 違反「這個人做的完整呈現」；取到 48 張分多個輪播呈現。
-      if (urls.length >= 48) break;
+      if (urls.length >= 60) break;
     }
     if (!urls.length) {
       // 資料表沒紀錄就掃 Storage（原貼圖大亨的作法）
@@ -370,7 +370,7 @@ async function handleMyStickers(replyToken, userId) {
       await reply(replyToken, "🖼️ 貼圖讀取失敗，請稍後再試。", true);
       return;
     }
-    const bubbles = urls.slice(0, 48).map(({ url: u, prompt, path }, i) => ({
+    const bubbles = urls.slice(0, 60).map(({ url: u, prompt, path }, i) => ({
       type: "bubble", size: "kilo",
       hero: { type: "image", url: u, size: "full", aspectRatio: "1:1", aspectMode: "fit",
         backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: u } },
@@ -382,7 +382,9 @@ async function handleMyStickers(replyToken, userId) {
         { type: "button", style: "primary", color: "#06C755", height: "sm",
           action: { type: "uri", label: "下載圖片", uri: u } },
         ...(path ? [{ type: "button", style: "secondary", height: "sm",
-          action: { type: "postback", label: "🎬 做成動態貼圖", data: `sticker:animate:${encodeURIComponent(path)}`, displayText: "做成動態貼圖" } }] : []),
+          action: { type: "postback", label: "🎬 做成動態貼圖", data: `sticker:animate:${encodeURIComponent(path)}`, displayText: "做成動態貼圖" } },
+        { type: "button", style: "secondary", height: "sm",
+          action: { type: "postback", label: "🗑️ 刪除這張", data: `sticker:delete:${encodeURIComponent(path)}`, displayText: "刪除這張貼圖" } }] : []),
       ]},
     }));
     // Flex 輪播單則上限 12 張，超過就拆成多則輪播（reply 上限 5 則，含文字最多 4 輪播）
@@ -392,7 +394,7 @@ async function handleMyStickers(replyToken, userId) {
         contents: { type: "carousel", contents: bubbles.slice(i, i + 12) } });
     }
     await replyMessages(replyToken, [
-      { type: "text", text: `🖼️ 你做過的貼圖都在這裡（共 ${bubbles.length} 張），左右滑看，點下載可儲存。` },
+      ...(bubbles.length <= 48 ? [{ type: "text", text: `🖼️ 你做過的貼圖都在這裡（共 ${bubbles.length} 張），左右滑看，點下載可儲存。` }] : []),
       ...carousels.map((c, i) => i === carousels.length - 1
         ? { ...c, quickReply: { items: quickReplyItems() } } : c),
     ]);
@@ -796,6 +798,24 @@ export default async (req, context) => {
             await setState(db, event.source?.userId || "", "awaiting_custom", { ...(st?.data || {}), step: idx });
           } catch {}
           await reply(event.replyToken, "✏️ 請打字輸入你的想法：", true);
+          return;
+        }
+        if (data.startsWith("sticker:delete:")) {
+          const path = decodeURIComponent(data.slice(15));
+          try {
+            const db = getClient();
+            const supaBase = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+            const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+            const headers = key.startsWith("sb_") ? { apikey: key }
+              : { apikey: key, Authorization: `Bearer ${key}` };
+            await fetch(`${supaBase}/storage/v1/object/sticker-images/${path}`,
+              { method: "DELETE", headers }).catch(() => {});
+            await db.rest(`sticker_images?storage_path=eq.${encodeURIComponent(path)}`, { method: "DELETE" }).catch(() => {});
+            await reply(event.replyToken, "🗑️ 已刪除這張貼圖。點「🖼️ 我的貼圖」看剩下的。", true);
+          } catch (err) {
+            console.error("sticker delete failed", err.message);
+            await reply(event.replyToken, "🗑️ 刪除失敗，請稍後再試。", true);
+          }
           return;
         }
         if (data.startsWith("sticker:animate:")) {
