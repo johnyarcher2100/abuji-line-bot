@@ -3,12 +3,12 @@
 // 原則：本模組任何錯誤都只影響貼圖功能，不影響分類/coupon/貴賓等既有路徑。
 
 export const STYLES = {
-  cute: { label: "🥰 可愛風", prompt: "cute chibi sticker style, soft pastel colors, big eyes, white outline, transparent-looking plain white background, LINE sticker" },
-  anime: { label: "🎌 動漫風", prompt: "Japanese anime sticker style, vibrant colors, clean line art, white outline, plain white background, LINE sticker" },
-  funny: { label: "🤣 搞笑風", prompt: "funny exaggerated meme sticker style, bold expressions, white outline, plain white background, LINE sticker" },
-  pixel: { label: "👾 像素風", prompt: "retro pixel art sticker style, 16-bit game sprite, white outline, plain white background, LINE sticker" },
-  simple: { label: "✨ 簡約風", prompt: "minimalist flat illustration sticker style, simple shapes, soft colors, white outline, plain white background, LINE sticker" },
-  cool: { label: "😎 酷炫風", prompt: "cool street style sticker, sunglasses, bold neon accents, white outline, plain white background, LINE sticker" },
+  cute: { label: "🥰 可愛風", prompt: "cute 3D chibi character, oversized head, small body, large expressive eyes, soft plush-like texture, short arms and legs, pastel colors, high-quality 3D cartoon rendering" },
+  anime: { label: "🎌 動漫風", prompt: "Japanese anime illustration, expressive eyes, delicate clean line art, soft pastel colors, beautiful character design" },
+  funny: { label: "🤣 搞笑風", prompt: "funny exaggerated cartoon character, bold comedic facial expression, simple shapes, vibrant colors, meme sticker energy" },
+  pixel: { label: "👾 像素風", prompt: "retro 16-bit pixel art game sprite, crisp pixels, limited vibrant palette, charming character design" },
+  simple: { label: "✨ 簡約風", prompt: "minimalist flat illustration, simple geometric shapes, soft color palette, clean bold silhouette, charming artistic details" },
+  cool: { label: "😎 酷炫風", prompt: "cool street-style cartoon character, sunglasses, bold neon accents, confident pose, vibrant colors" },
 };
 export const STICKERS_PER_SET = 2;
 export const DAILY_LIMIT = 3; // 每人每天最多 3 組，控制 AI 費用
@@ -51,8 +51,17 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
   const s = STYLES[style] || STYLES.cute;
-  const promptFor = (expr) =>
-    `A single LINE sticker image: ${subject}, ${expr} expression, ${s.prompt}`;
+  const promptFor = (expr) => [
+    `Create one LINE sticker of a consistent, adorable cartoon character.`,
+    `Subject: ${subject}. Keep the exact same character identity, face outline, eyes, mouth style, body proportions, outfit and accessories.`,
+    `Action and expression: ${expr}, change only the facial expression and body pose.`,
+    `Environment: plain pure white background only, no scenery, no props unless part of the character.`,
+    `Style: ${s.prompt}. Bold clean outlines, simple readable shapes, vibrant colors.`,
+    `Composition: centered, full body visible, no cropping, character occupies about 75% of the square canvas, generous padding on all sides.`,
+    `Lighting: soft even lighting, no shadows extending outside the character.`,
+    `Details: highly detailed, professional quality, clean bold silhouette, suitable for cropping and resizing to LINE sticker size (maximum 370x320).`,
+    `Constraints: exactly one character, no extra characters, no text, no lettering, no watermark, no border, no frame.`,
+  ].join(" ");
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
 
   // 中轉站各端點支援不一：先用第一張探測可用接法，再並行生成其餘 7 張，
@@ -371,11 +380,11 @@ export async function generateStickerSheet({ style, subject, fetchImpl = fetch }
   const s = STYLES[style] || STYLES.cute;
   const prompt = `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white background. ` +
     `One unique cute chibi character: ${subject}, ${s.prompt}. ` +
-    `The character must be identical in every cell: same face outline, eyes, mouth style, body proportions, outfit, accessories, main colors and line style. ` +
+    `Keep the exact same character identity in every cell: identical face outline, eyes, mouth style, body proportions, clothing, accessories, main colors and line style. Change only the facial expression and body pose per cell. ` +
     `Each cell contains exactly one complete character, centered, with generous white space around it, never touching neighboring cells, never cropped. ` +
     `No grid lines, no borders, no shadows, no background scenery, no extra characters, no merged characters. ` +
     `The 12 cells show these 12 actions in order: 1 happy smile, 2 laughing, 3 thumbs up OK, 4 thank you bowing, 5 surprised, 6 sleepy, 7 cheering, 8 heart eyes love, 9 crying, 10 angry, 11 shy blushing, 12 waving goodbye. ` +
-    `Consistent character size and art style in all cells. Leave empty space below each character for text; do not draw any text or letters.`;
+    `Composition: each character centered in its cell, full body visible, no cropping, occupying about 70% of the cell with generous padding. Lighting: soft even lighting, no shadows outside the character. Details: bold clean outlines, highly detailed, professional quality, consistent character size in all cells, suitable for cropping each cell to LINE sticker size (maximum 370x320). Constraints: no text, no lettering, no watermark. Leave empty space below each character for text.`;
   const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({ model: "gpt-image-2", prompt, size: "1536x1024", n: 1 }) });
