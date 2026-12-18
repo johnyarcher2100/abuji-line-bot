@@ -411,6 +411,16 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
     const db = getClient();
     await ensureStickerUser(db, userId);
     await clearState(db, userId);
+    // 防重複：webhook 重送會讓同一事件進來多次，3 分鐘內同用戶同主題只生成一次
+    const recent = await db.select("sticker_sets",
+      `line_user_id=eq.${encodeURIComponent(userId)}&prompt=eq.${encodeURIComponent(subject)}&order=created_at.desc&limit=1`).catch(() => []);
+    if (recent?.[0] && Date.now() - new Date(recent[0].created_at).getTime() < 3 * 60 * 1000
+        && recent[0].status !== "failed") {
+      console.log("[sticker] duplicate trigger skipped", subject);
+      await replyMessages(replyToken, [{ type: "text",
+        text: "🎨 已經在生成中了，約 1–2 分鐘後點「🖼️ 我的貼圖」取得。" }]).catch(() => {});
+      return;
+    }
     const rows = await db.insert("sticker_sets",
       { line_user_id: userId, style, prompt: subject, image_count: 0, status: "generating" });
     setId = rows[0].id;
@@ -792,6 +802,13 @@ export default async (req, context) => {
           const path = decodeURIComponent(data.slice(16));
           try {
             const db = getClient();
+            const recentA = await db.select("sticker_sets",
+              `line_user_id=eq.${encodeURIComponent(event.source?.userId || "")}&style=eq.animate&order=created_at.desc&limit=1`).catch(() => []);
+            if (recentA?.[0] && Date.now() - new Date(recentA[0].created_at).getTime() < 3 * 60 * 1000
+                && recentA[0].status !== "failed") {
+              await reply(event.replyToken, "🎬 動態貼圖已經在製作中了，完成後在「🖼️ 我的貼圖」就能看到。", true);
+              return;
+            }
             const rows = await db.insert("sticker_sets", {
               line_user_id: event.source?.userId || "", style: "animate",
               prompt: `🎬 動態版`, image_count: 0, status: "generating",
