@@ -6,7 +6,7 @@
 // 絕不 throw——Netlify 對失敗的 background function 會自動重試，throw 會造成重複生圖、重複扣費。
 import crypto from "node:crypto";
 import { getClient } from "./lib/coupon.mjs";
-import { generateStickers, storeStickerImage } from "./lib/sticker.mjs";
+import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage } from "./lib/sticker.mjs";
 
 function keyOk(given) {
   const expected = process.env.ADMIN_PASSWORD || "";
@@ -25,7 +25,7 @@ export default async (req) => {
     }
     const body = await req.json().catch(() => ({}));
     setId = body.setId;
-    const { userId, style, subject } = body;
+    const { userId, style, subject, mode } = body;
     if (!setId || !userId || !subject) return new Response("bad request", { status: 400 });
 
     const db = getClient();
@@ -37,8 +37,16 @@ export default async (req) => {
       return new Response("already finished", { status: 200 });
     }
 
-    console.log("[sticker-bg] start", setId, style, subject);
-    const urls = await generateStickers({ style: style || set.style || "cute", subject });
+    console.log("[sticker-bg] start", setId, style, subject, mode || "single");
+    let urls;
+    if (mode === "set") {
+      const sheet = await generateStickerSheet({ style: style || set.style || "cute", subject });
+      console.log("[sticker-bg] sheet generated, slicing 12");
+      const cells = await sliceStickerSheet(sheet);
+      urls = cells.map((c) => `data:image/png;base64,${c.toString("base64")}`);
+    } else {
+      urls = await generateStickers({ style: style || set.style || "cute", subject });
+    }
     console.log("[sticker-bg] generated", urls.length);
     const stamp = Date.now();
     // 逐張存進 Supabase；只有真的存成功的才寫進 sticker_images，

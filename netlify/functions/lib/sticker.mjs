@@ -361,3 +361,39 @@ export async function toLineTabImage(stickerPng) {
     .resize(96, 74, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
     .png({ compressionLevel: 9 }).toBuffer();
 }
+
+// ── 一組 12 張：生成一張 4×3 素材圖再裁切 ──
+export const SET_EXPRESSIONS = ["開心笑","大笑","比讚OK","謝謝鞠躬","驚訝","想睡","加油歡呼","愛心眼","哭哭","生氣","害羞","揮手掰掰"];
+export async function generateStickerSheet({ style, subject, fetchImpl = fetch }) {
+  const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
+  if (!apiKey) throw new Error("NEW_API_KEY 未設定");
+  const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
+  const s = STYLES[style] || STYLES.cute;
+  const prompt = `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white background. ` +
+    `One unique cute chibi character: ${subject}, ${s.prompt}. ` +
+    `The character must be identical in every cell: same face outline, eyes, mouth style, body proportions, outfit, accessories, main colors and line style. ` +
+    `Each cell contains exactly one complete character, centered, with generous white space around it, never touching neighboring cells, never cropped. ` +
+    `No grid lines, no borders, no shadows, no background scenery, no extra characters, no merged characters. ` +
+    `The 12 cells show these 12 actions in order: 1 happy smile, 2 laughing, 3 thumbs up OK, 4 thank you bowing, 5 surprised, 6 sleepy, 7 cheering, 8 heart eyes love, 9 crying, 10 angry, 11 shy blushing, 12 waving goodbye. ` +
+    `Consistent character size and art style in all cells. Leave empty space below each character for text; do not draw any text or letters.`;
+  const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({ model: "gpt-image-2", prompt, size: "1536x1024", n: 1 }) });
+  return parseImageResponse(res);
+}
+
+// 把素材圖裁成 12 張並逐張處理成 LINE 規格，回傳 Buffer 陣列
+export async function sliceStickerSheet(sheetUrl, fetchImpl = fetch) {
+  let buf;
+  if (sheetUrl.startsWith("data:")) buf = Buffer.from(sheetUrl.split(",")[1], "base64");
+  else { const r = await fetchImpl(sheetUrl); buf = Buffer.from(await r.arrayBuffer()); }
+  const sharp = (await import("sharp")).default;
+  const meta = await sharp(buf).metadata();
+  const cw = Math.floor(meta.width / 4), ch = Math.floor(meta.height / 3);
+  const out = [];
+  for (let row = 0; row < 3; row++) for (let col = 0; col < 4; col++) {
+    const cell = await sharp(buf).extract({ left: col * cw, top: row * ch, width: cw, height: ch }).png().toBuffer();
+    out.push(await toLineStickerSpec(cell));
+  }
+  return out;
+}

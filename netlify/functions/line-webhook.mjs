@@ -271,8 +271,11 @@ async function handleStickerEntry(replyToken, userId) {
     const user = await ensureStickerUser(db, userId);
     await replyMessages(replyToken, [{
       type: "text",
-      text: `🎨 歡迎來到貼圖大亨！\n免費生成專屬貼圖，每組 8 張不同表情。\n\n先選一個風格：`,
-      quickReply: styleQuickReply(),
+      text: `🎨 歡迎來到貼圖大亨！\n免費生成專屬貼圖。\n\n想做哪一種？`,
+      quickReply: { items: [
+        { type: "action", action: { type: "postback", label: "🖼️ 單張（2 張）", data: "sticker:mode:single", displayText: "單張" } },
+        { type: "action", action: { type: "postback", label: "🎁 一組 12 張", data: "sticker:mode:set", displayText: "一組 12 張" } },
+      ]},
     }], false);
   } catch (err) {
     console.error("sticker entry failed", err.message);
@@ -284,7 +287,8 @@ async function handleStickerStyle(replyToken, userId, style) {
   try {
     const db = getClient();
     await ensureStickerUser(db, userId);
-    await setState(db, userId, "guided", { style, step: 0 });
+    const prev = await getState(db, userId).catch(() => null);
+    await setState(db, userId, "guided", { style, step: 0, mode: prev?.data?.mode || "single" });
     await replyMessages(replyToken, [{
       type: "text",
       text: `${STYLES[style]?.label || ""} 好選擇！\n\n${GUIDED_STEPS[0].question}`,
@@ -310,7 +314,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
         quickReply: guidedQuickReply(next),
       }], false);
     } else {
-      await handleStickerSubject(replyToken, userId, buildSubject(data), data.style || "cute", context);
+      await handleStickerSubject(replyToken, userId, buildSubject(data), data.style || "cute", context, data.mode || "single");
     }
   } catch (err) {
     console.error("sticker pick failed", err.message);
@@ -388,7 +392,7 @@ async function handleMyStickers(replyToken, userId) {
   }
 }
 
-async function handleStickerSubject(replyToken, userId, subject, style, context) {
+async function handleStickerSubject(replyToken, userId, subject, style, context, mode = "single") {
   // 流程：先在 Supabase 建一筆 generating 紀錄 → 立即回覆「生成中」（避開 reply token 逾時）
   // → 觸發 Netlify Background Function 生圖並存檔（最長 15 分鐘，不會被同步函式 30 秒切斷）
   // → 用戶自己點「🖼️ 我的貼圖」取回，完全不用推播、不浪費推播額度。
@@ -405,7 +409,7 @@ async function handleStickerSubject(replyToken, userId, subject, style, context)
   }
   await replyMessages(replyToken, [{
     type: "text",
-    text: `🎨 收到！正在幫你生成「${subject}」貼圖（2 張），約 1 分鐘後點「🖼️ 我的貼圖」就能取得。`,
+    text: `🎨 收到！正在幫你生成「${subject}」貼圖（${mode === "set" ? "一組 12 張" : "2 張"}），約 1–2 分鐘後點「🖼️ 我的貼圖」就能取得。`,
   }]).catch(() => {});
   if (!setId) return;
   try {
@@ -414,7 +418,7 @@ async function handleStickerSubject(replyToken, userId, subject, style, context)
       method: "POST",
       headers: { "Content-Type": "application/json",
                  "x-internal-key": process.env.ADMIN_PASSWORD || "" },
-      body: JSON.stringify({ setId, userId, style, subject }),
+      body: JSON.stringify({ setId, userId, style, subject, mode }),
     });
     if (res.status !== 202 && !res.ok) throw new Error(`background trigger ${res.status}`);
   } catch (err) {
@@ -772,6 +776,18 @@ export default async (req, context) => {
             await setState(db, event.source?.userId || "", "awaiting_custom", { ...(st?.data || {}), step: idx });
           } catch {}
           await reply(event.replyToken, "✏️ 請打字輸入你的想法：", true);
+          return;
+        }
+        if (data.startsWith("sticker:mode:")) {
+          const mode = data.slice(13);
+          try {
+            const db = getClient();
+            await ensureStickerUser(db, event.source?.userId || "");
+            await setState(db, event.source?.userId || "", "mode", { mode });
+          } catch {}
+          await replyMessages(event.replyToken, [{
+            type: "text", text: "好！先選一個風格：", quickReply: styleQuickReply(),
+          }], false);
           return;
         }
         if (data.startsWith("sticker:style:")) {
