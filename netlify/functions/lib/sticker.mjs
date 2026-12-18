@@ -436,31 +436,45 @@ export async function animateViaHailuo(imageBuf, promptText) {
   const apiKey = process.env.MINIMAX_API_KEY;
   if (!apiKey) throw new Error("MINIMAX_API_KEY 未設定");
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
-  const create = await fetch("https://api.minimax.io/v1/video_generation", {
+  const prompt = promptText || "The character moves naturally according to the scene: waves hand, body sways gently, hair and accessories move with the motion, background elements drift. Keep the exact same character design, outfit and art style. Loopable motion, ends back at the starting pose. Static shot.";
+  const dataUri = `data:image/png;base64,${imageBuf.toString("base64")}`;
+  // M Plan 含 H3 影片模型（Explore 以上）；用 v2 端點 + content 陣列
+  const create = await fetch("https://api.minimax.io/v2/video_generation", {
     method: "POST", headers,
     body: JSON.stringify({
-      model: "MiniMax-Hailuo-02",
-      prompt: promptText || "The character moves naturally according to the scene: waves hand, body sways gently, hair and accessories move with the motion, petals or background elements drift. Keep the exact same character design, outfit and art style. Loopable motion, ends back at the starting pose. [Static shot]",
-      first_frame_image: `data:image/png;base64,${imageBuf.toString("base64")}`,
-      duration: 6, resolution: "512P",
+      model: "MiniMax-H3",
+      content: [
+        { type: "text", text: prompt },
+        { type: "image_url", image_url: { url: dataUri }, role: "first_frame" },
+        { type: "image_url", image_url: { url: dataUri }, role: "last_frame" },
+      ],
+      duration: 4, resolution: "768P",
     }),
   });
   const created = await create.json();
-  if (!created.task_id) throw new Error(`Hailuo create failed: ${JSON.stringify(created).slice(0, 300)}`);
-  console.log("[sticker-bg] hailuo task", created.task_id);
-  let fileId = null;
+  const taskId = created.task_id || created.id || created.data?.task_id;
+  if (!taskId) throw new Error(`H3 create failed: ${JSON.stringify(created).slice(0, 300)}`);
+  console.log("[sticker-bg] h3 task", taskId);
+  let videoUrl = null;
   for (let i = 0; i < 60; i++) {
     await new Promise((r) => setTimeout(r, 10000));
-    const q = await fetch(`https://api.minimax.io/v1/query/video_generation?task_id=${created.task_id}`, { headers });
+    const q = await fetch(`https://api.minimax.io/v2/query/video_generation/${taskId}`, { headers });
     const status = await q.json();
-    if (status.status === "Success") { fileId = status.file_id; break; }
-    if (status.status === "Fail") throw new Error("Hailuo generation failed");
+    const st = status.status || status.data?.status;
+    console.log("[sticker-bg] h3 status", st);
+    if (st === "Success" || st === "success" || st === "completed") {
+      videoUrl = status.video_url || status.file?.download_url || status.data?.video_url
+        || status.result?.video_url || status.output?.video_url;
+      const fileId = status.file_id || status.data?.file_id;
+      if (!videoUrl && fileId) {
+        const fr = await fetch(`https://api.minimax.io/v1/files/retrieve?file_id=${fileId}`, { headers });
+        videoUrl = (await fr.json()).file?.download_url;
+      }
+      break;
+    }
+    if (st === "Fail" || st === "failed") throw new Error(`H3 generation failed: ${JSON.stringify(status).slice(0, 300)}`);
   }
-  if (!fileId) throw new Error("Hailuo timeout");
-  const fr = await fetch(`https://api.minimax.io/v1/files/retrieve?file_id=${fileId}`, { headers });
-  const file = await fr.json();
-  const videoUrl = file.file?.download_url;
-  if (!videoUrl) throw new Error("Hailuo no download url");
+  if (!videoUrl) throw new Error("H3 timeout or no video url");
   const videoBuf = Buffer.from(await (await fetch(videoUrl)).arrayBuffer());
   return videoToApng(videoBuf);
 }
