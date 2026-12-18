@@ -351,7 +351,7 @@ async function handleMyStickers(replyToken, userId) {
       const imgs = await db.select("sticker_images",
         `set_id=eq.${set.id}&order=idx.asc`);
       for (const im of imgs || []) {
-        try { urls.push({ url: await signStickerImage(im.storage_path), prompt: set.prompt || "" }); } catch {}
+        try { urls.push({ url: await signStickerImage(im.storage_path), prompt: set.prompt || "", path: im.storage_path }); } catch {}
       }
       // 一次 reply 最多 5 則訊息：1 則文字 + 4 個輪播（每輪播上限 12 張）= 48 張。
       // 一組 12 張模式上線後，若仍只取 12 張，舊貼圖會被新一組整批擠掉，
@@ -370,7 +370,7 @@ async function handleMyStickers(replyToken, userId) {
       await reply(replyToken, "🖼️ 貼圖讀取失敗，請稍後再試。", true);
       return;
     }
-    const bubbles = urls.slice(0, 48).map(({ url: u, prompt }, i) => ({
+    const bubbles = urls.slice(0, 48).map(({ url: u, prompt, path }, i) => ({
       type: "bubble", size: "kilo",
       hero: { type: "image", url: u, size: "full", aspectRatio: "1:1", aspectMode: "fit",
         backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: u } },
@@ -378,9 +378,11 @@ async function handleMyStickers(replyToken, userId) {
         { type: "text", text: `貼圖 ${i + 1}`, weight: "bold", size: "md" },
         { type: "text", text: prompt, size: "xs", color: "#888888", wrap: true },
       ]},
-      footer: { type: "box", layout: "vertical", contents: [
+      footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
         { type: "button", style: "primary", color: "#06C755", height: "sm",
           action: { type: "uri", label: "下載圖片", uri: u } },
+        ...(path ? [{ type: "button", style: "secondary", height: "sm",
+          action: { type: "postback", label: "🎬 做成動態貼圖", data: `sticker:animate:${encodeURIComponent(path)}`, displayText: "做成動態貼圖" } }] : []),
       ]},
     }));
     // Flex 輪播單則上限 12 張，超過就拆成多則輪播（reply 上限 5 則，含文字最多 4 輪播）
@@ -784,6 +786,21 @@ export default async (req, context) => {
             await setState(db, event.source?.userId || "", "awaiting_custom", { ...(st?.data || {}), step: idx });
           } catch {}
           await reply(event.replyToken, "✏️ 請打字輸入你的想法：", true);
+          return;
+        }
+        if (data.startsWith("sticker:animate:")) {
+          const path = decodeURIComponent(data.slice(16));
+          try {
+            const db = getClient();
+            await db.insert("sticker_sets", {
+              line_user_id: event.source?.userId || "", style: "animate",
+              prompt: `animate:${path}`, image_count: 0, status: "pending",
+            });
+            await reply(event.replyToken, "🎬 已排入動態貼圖製作佇列！球球會幫你把這張做成會動的貼圖，完成後在「🖼️ 我的貼圖」就能看到。", true);
+          } catch (err) {
+            console.error("animate queue failed", err.message);
+            await reply(event.replyToken, "🎬 排入失敗，請稍後再試。", true);
+          }
           return;
         }
         if (data.startsWith("sticker:mode:")) {
