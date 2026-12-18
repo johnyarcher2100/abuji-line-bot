@@ -14,16 +14,16 @@ export const STICKERS_PER_SET = 2;
 export const DAILY_LIMIT = 3; // 每人每天最多 3 組，控制 AI 費用
 
 const EXPRESSIONS = [
-  { emotion: "開心", face: "eyes curved into happy crescents, eyebrows raised, big open smile", body: "both arms raised joyfully, small jump", effect: "sparkling stars around", text: "太好了！" },
-  { emotion: "大笑", face: "eyes squeezed shut laughing, mouth wide open", body: "holding belly, leaning back laughing", effect: "laughter marks and tears of joy", text: "哈哈哈" },
-  { emotion: "比讚", face: "one eye winking, confident smile", body: "big thumbs up toward viewer", effect: "shiny OK sparkles", text: "OK！" },
-  { emotion: "謝謝", face: "gentle closed-eye smile, soft eyebrows", body: "hands together, bowing politely", effect: "small pink hearts floating", text: "謝謝你" },
-  { emotion: "驚訝", face: "eyes wide round, eyebrows high, mouth small O shape", body: "both hands on cheeks, leaning back", effect: "exclamation marks and sweat drop", text: "哇！" },
-  { emotion: "想睡", face: "half-closed sleepy eyes, small yawning mouth", body: "hugging a small pillow, head nodding", effect: "floating Zzz letters", text: "想睡了" },
-  { emotion: "加油", face: "determined sparkling eyes, cheerful open smile", body: "fists pumped up cheering", effect: "flame of passion and stars", text: "加油！" },
-  { emotion: "愛心", face: "heart-shaped eyes, blushing cheeks, sweet smile", body: "hands making a heart shape", effect: "pink hearts everywhere", text: "愛你" },
+  { emotion: "開心", face: "eyes curved into happy crescents, big open smile", body: "both arms raised, small jump", effect: "sparkling stars", text: "太好了！", scene: "celebrating good news" },
+  { emotion: "躺平", face: "blissful closed eyes, lazy smile", body: "lying flat under a cozy blanket, only head and feet out", effect: "soft Zzz and hearts", text: "我只想躺平", scene: "refusing to work, cozy lazy day" },
+  { emotion: "著急等待", face: "sweating, anxious wide eyes, biting lip", body: "hugging knees, staring at phone", effect: "sweat drops and clock marks", text: "在線等，急！！", scene: "waiting urgently for a reply" },
+  { emotion: "驚訝佩服", face: "star-shaped sparkling eyes, open mouth", body: "double thumbs up leaning forward", effect: "big sparkles", text: "超有料！！", scene: "impressed by someone amazing" },
+  { emotion: "沒問題", face: "winking, confident grin", body: "OK hand sign close to face", effect: "red accent marks", text: "OK的啦！", scene: "reassuring, no problem at all" },
+  { emotion: "吃土", face: "teary eyes, pouting", body: "sitting on ground holding a bowl of dirt", effect: "empty wallet beside", text: "吃土吧", scene: "broke after shopping too much" },
+  { emotion: "躲藏", face: "only eyes peeking, nervous", body: "hiding under a blanket with just head out", effect: "sweat drop", text: "躲好躲滿", scene: "hiding from work or trouble" },
+  { emotion: "懂了", face: "bright understanding eyes, nodding smile", body: "holding an open notebook and pen", effect: "light bulb above head", text: "懂了", scene: "finally understanding something" },
 ];
-const CHARACTER_BIBLE = "Fixed character (never change): an ultra-cute 3D chibi little girl with a round adorable face, big eyes, pink blushing cheeks, fluffy slightly-curly brown hair, a fixed straw summer sun hat with a pink ribbon bow and flower decorations, pink summer outfit with flower elements, premium 3D figure texture, soft lighting. Keep the same age feel, proportions, hairstyle, facial features and outfit identity in every sticker. If the user subject describes a different character, keep that subject identity fixed the same way instead.";
+const CHARACTER_BIBLE = "Fixed character rule: the user-chosen protagonist is the ONLY character identity. Invent a complete, consistent design for THAT protagonist (face shape, eyes, cheeks, hairstyle or fur, signature accessory or hat, outfit, main colors, age feel and proportions) and keep it identical in every sticker: never change hairstyle, face, outfit or accessory between stickers. Different protagonists each have their own fixed design; do not turn every protagonist into the same girl. Example only: if the protagonist is a cute little girl, fix her as an ultra-cute 3D chibi girl with round face, big eyes, pink cheeks, fluffy curly brown hair, straw sun hat with pink ribbon and flowers, pink floral summer outfit. Premium 3D figure texture, soft lighting.";
 const STYLE_BIBLE = "High-quality 3D Chibi Character, premium cute figure, Pixar-inspired rendering, detailed materials, vivid yet soft colors, rich expressive character design.";
 
 // ── Supabase（沿用 coupon 的 client 介面：select/insert/upsert/update）──
@@ -88,7 +88,7 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
     `Create one LINE sticker with strong emotional expression, humorous and instantly readable at small size.`,
     CHARACTER_BIBLE,
     `User subject/theme: ${subject}. Style: ${s.prompt}. ${STYLE_BIBLE}`,
-    `Emotion: ${e.emotion}. Facial expression: ${e.face}. Body action: ${e.body}. The pose must clearly convey the emotion; never reuse the same pose.`,
+    `Funny everyday scenario: ${e.scene}. Emotion: ${e.emotion}. Facial expression: ${e.face}. Body action: ${e.body}. The pose must clearly convey the emotion; never reuse the same pose.`,
     `Special effects: ${e.effect}.`,
     `Sticker text: write exactly the Taiwan Traditional Chinese text 「${e.text}」 in bold, round, cute, clearly readable font, placed below or beside the character without covering the character. The text must match the action. No wrong characters, no garbled text, no other text.`,
     `Rules: exactly one character, no other people, never change hairstyle, face shape, outfit or hat, exaggerated easily-recognizable expression, full character visible, never crop head, hands, feet or important props, character and text fully inside the frame.`,
@@ -421,7 +421,7 @@ export async function generateStickerSheet({ style, subject, fetchImpl = fetch }
     `Keep the exact same character identity in every cell: identical face outline, eyes, mouth style, body proportions, clothing, accessories, main colors and line style. Change only the facial expression and body pose per cell. ` +
     `Each cell contains exactly one complete character, centered, with generous white space around it, never touching neighboring cells, never cropped. ` +
     `No grid lines, no borders, no shadows, no background scenery, no extra characters, no merged characters. ` +
-    `The 12 cells show these 12 emotions in order, each with exaggerated facial expression, different body pose clearly conveying the emotion, matching special effects (stars, hearts, sweat drops, flames, tears, lightning), and exactly this Taiwan Traditional Chinese text in bold round cute readable font below the character without covering it, no wrong or garbled characters: 1 開心「太好了！」, 2 大笑「哈哈哈」, 3 比讚「OK！」, 4 謝謝鞠躬「謝謝你」, 5 驚訝「哇！」, 6 想睡「想睡了」, 7 加油歡呼「加油！」, 8 愛心眼「愛你」, 9 哭哭「嗚嗚」, 10 生氣「哼！」, 11 害羞「害羞啦」, 12 揮手掰掰「掰掰」. ` +
+    `The 12 cells are funny everyday chat scenarios with meme energy, each with exaggerated facial expression, different body pose and a simple prop clearly telling the joke, matching special effects (stars, hearts, sweat drops, flames, tears, lightning), and exactly this Taiwan Traditional Chinese text in bold round cute readable font beside or below the character without covering it, no wrong or garbled characters: 1 慶祝好消息跳起來「太好了！」, 2 躲在棉被裡躺平只露頭腳「我只想躺平」, 3 抱膝盯手機焦急等待「在線等，急！！」, 4 星星眼雙手比讚「超有料！！」, 5 眨眼比OK手勢「OK的啦！」, 6 坐地上捧著一碗土哭窮「吃土吧」, 7 躲棉被下只露眼睛「躲好躲滿」, 8 拿筆記本點頭頭上燈泡「懂了」, 9 笑到流淚抱肚子「太好笑了」, 10 捏鼻子翻白眼「別逼我出手」, 11 抱愛心撒花「愛心攻擊」, 12 揮手告別「掰掰」. ` +
     `Composition: each character centered in its cell, full body visible, no cropping, occupying about 70% of the cell with generous padding. Lighting: soft even lighting, no shadows outside the character. Details: bold clean outlines, highly detailed, professional quality, consistent character size in all cells, suitable for cropping each cell to LINE sticker size (maximum 370x320). Constraints: no text other than the specified sticker text in each cell, no watermark, humorous and useful for everyday chat.`;
   try { return await minimaxImage(prompt, "4:3"); }
   catch (e) { console.log("[sticker] sheet MiniMax failed, fallback relay:", e.message); }
