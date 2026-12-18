@@ -792,11 +792,19 @@ export default async (req, context) => {
           const path = decodeURIComponent(data.slice(16));
           try {
             const db = getClient();
-            await db.insert("sticker_sets", {
+            const rows = await db.insert("sticker_sets", {
               line_user_id: event.source?.userId || "", style: "animate",
-              prompt: `animate:${path}`, image_count: 0, status: "pending",
+              prompt: `🎬 動態版`, image_count: 0, status: "generating",
             });
-            await reply(event.replyToken, "🎬 已排入動態貼圖製作佇列！球球會幫你把這張做成會動的貼圖，完成後在「🖼️ 我的貼圖」就能看到。", true);
+            const site = (process.env.URL || "https://abuji-line-bot.netlify.app").replace(/\/+$/, "");
+            await fetch(`${site}/.netlify/functions/sticker-generate-background`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json",
+                         "x-internal-key": process.env.ADMIN_PASSWORD || "" },
+              body: JSON.stringify({ setId: rows[0].id, userId: event.source?.userId || "",
+                                     style: "animate", subject: "animate", mode: "animate", path }),
+            }).catch(() => {});
+            await reply(event.replyToken, "🎬 正在幫你做成動態貼圖，約 1 分鐘後點「🖼️ 我的貼圖」就能看到！", true);
           } catch (err) {
             console.error("animate queue failed", err.message);
             await reply(event.replyToken, "🎬 排入失敗，請稍後再試。", true);

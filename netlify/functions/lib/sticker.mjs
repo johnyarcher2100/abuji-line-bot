@@ -117,7 +117,7 @@ export function extractImage(content) {
 }
 
 // 下載生成圖並存進 Supabase private bucket sticker-images，回傳 signed URL（7 天）
-export async function storeStickerImage(url, path, fetchImpl = fetch) {
+export async function storeStickerImage(url, path, raw = false, fetchImpl = fetch) {
   const base = String(process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
   const isJwt = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(key.trim());
@@ -130,7 +130,7 @@ export async function storeStickerImage(url, path, fetchImpl = fetch) {
     if (!img.ok) throw new Error(`download sticker ${img.status}`);
     buf = Buffer.from(await img.arrayBuffer());
   }
-  buf = await toLineStickerSpec(buf);
+  if (!raw) buf = await toLineStickerSpec(buf);
   const up = await fetchImpl(`${base}/storage/v1/object/sticker-images/${path}`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "image/png", "x-upsert": "true" },
@@ -405,4 +405,28 @@ export async function sliceStickerSheet(sheetUrl, fetchImpl = fetch) {
     out.push(await toLineStickerSpec(cell));
   }
   return out;
+}
+
+// ── 自動 APNG：程式彈跳動畫（20 格、270×270、透明）──
+export async function makeBounceApng(imageBuf) {
+  const sharp = (await import("sharp")).default;
+  const { encodeApng } = await import("./apng.mjs");
+  const W = 270, H = 270;
+  const base = await sharp(imageBuf).resize(240, 240, { fit: "inside" }).png().toBuffer();
+  const meta = await sharp(base).metadata();
+  const frames = [];
+  for (let i = 0; i < 20; i++) {
+    const t = i / 20;
+    const bounce = Math.abs(Math.sin(t * Math.PI * 2)) * 16;
+    const scale = 1 + 0.03 * Math.sin(t * Math.PI * 2);
+    const nw = Math.round(meta.width * scale), nh = Math.round(meta.height * scale);
+    const resized = await sharp(base).resize(nw, nh).png().toBuffer();
+    const { data } = await sharp({ create: { width: W, height: H, channels: 4,
+        background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+      .composite([{ input: resized, left: Math.round((W - nw) / 2),
+                    top: Math.round(H - nh - 8 - bounce) }])
+      .raw().toBuffer({ resolveWithObject: true });
+    frames.push(data);
+  }
+  return encodeApng(frames, W, H, 200);
 }
