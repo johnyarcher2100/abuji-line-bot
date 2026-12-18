@@ -13,7 +13,18 @@ export const STYLES = {
 export const STICKERS_PER_SET = 2;
 export const DAILY_LIMIT = 3; // 每人每天最多 3 組，控制 AI 費用
 
-const EXPRESSIONS = ["happy smiling", "laughing", "thumbs up OK", "thank you bowing", "surprised wow", "sleepy tired", "cheering excited", "love heart eyes"];
+const EXPRESSIONS = [
+  { emotion: "開心", face: "eyes curved into happy crescents, eyebrows raised, big open smile", body: "both arms raised joyfully, small jump", effect: "sparkling stars around", text: "太好了！" },
+  { emotion: "大笑", face: "eyes squeezed shut laughing, mouth wide open", body: "holding belly, leaning back laughing", effect: "laughter marks and tears of joy", text: "哈哈哈" },
+  { emotion: "比讚", face: "one eye winking, confident smile", body: "big thumbs up toward viewer", effect: "shiny OK sparkles", text: "OK！" },
+  { emotion: "謝謝", face: "gentle closed-eye smile, soft eyebrows", body: "hands together, bowing politely", effect: "small pink hearts floating", text: "謝謝你" },
+  { emotion: "驚訝", face: "eyes wide round, eyebrows high, mouth small O shape", body: "both hands on cheeks, leaning back", effect: "exclamation marks and sweat drop", text: "哇！" },
+  { emotion: "想睡", face: "half-closed sleepy eyes, small yawning mouth", body: "hugging a small pillow, head nodding", effect: "floating Zzz letters", text: "想睡了" },
+  { emotion: "加油", face: "determined sparkling eyes, cheerful open smile", body: "fists pumped up cheering", effect: "flame of passion and stars", text: "加油！" },
+  { emotion: "愛心", face: "heart-shaped eyes, blushing cheeks, sweet smile", body: "hands making a heart shape", effect: "pink hearts everywhere", text: "愛你" },
+];
+const CHARACTER_BIBLE = "Fixed character (never change): an ultra-cute 3D chibi little girl with a round adorable face, big eyes, pink blushing cheeks, fluffy slightly-curly brown hair, a fixed straw summer sun hat with a pink ribbon bow and flower decorations, pink summer outfit with flower elements, premium 3D figure texture, soft lighting. Keep the same age feel, proportions, hairstyle, facial features and outfit identity in every sticker. If the user subject describes a different character, keep that subject identity fixed the same way instead.";
+const STYLE_BIBLE = "High-quality 3D Chibi Character, premium cute figure, Pixar-inspired rendering, detailed materials, vivid yet soft colors, rich expressive character design.";
 
 // ── Supabase（沿用 coupon 的 client 介面：select/insert/upsert/update）──
 export async function ensureStickerUser(db, userId) {
@@ -73,16 +84,16 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
   const s = STYLES[style] || STYLES.cute;
-  const promptFor = (expr) => [
-    `Create one LINE sticker of a consistent, adorable cartoon character.`,
-    `Subject: ${subject}. Keep the exact same character identity, face outline, eyes, mouth style, body proportions, outfit and accessories.`,
-    `Action and expression: ${expr}, change only the facial expression and body pose.`,
-    `Environment: plain pure white background only, no scenery, no props unless part of the character.`,
-    `Style: ${s.prompt}. Bold clean outlines, simple readable shapes, vibrant colors.`,
-    `Composition: centered, full body visible, no cropping, character occupies about 75% of the square canvas, generous padding on all sides.`,
-    `Lighting: soft even lighting, no shadows extending outside the character.`,
-    `Details: highly detailed, professional quality, clean bold silhouette, suitable for cropping and resizing to LINE sticker size (maximum 370x320).`,
-    `Constraints: exactly one character, no extra characters, no text, no lettering, no watermark, no border, no frame.`,
+  const promptFor = (e) => [
+    `Create one LINE sticker with strong emotional expression, humorous and instantly readable at small size.`,
+    CHARACTER_BIBLE,
+    `User subject/theme: ${subject}. Style: ${s.prompt}. ${STYLE_BIBLE}`,
+    `Emotion: ${e.emotion}. Facial expression: ${e.face}. Body action: ${e.body}. The pose must clearly convey the emotion; never reuse the same pose.`,
+    `Special effects: ${e.effect}.`,
+    `Sticker text: write exactly the Taiwan Traditional Chinese text 「${e.text}」 in bold, round, cute, clearly readable font, placed below or beside the character without covering the character. The text must match the action. No wrong characters, no garbled text, no other text.`,
+    `Rules: exactly one character, no other people, never change hairstyle, face shape, outfit or hat, exaggerated easily-recognizable expression, full character visible, never crop head, hands, feet or important props, character and text fully inside the frame.`,
+    `Background: plain pure white background only (will be made transparent later), no scenery, no frame.`,
+    `Composition: centered, character occupies about 70% of the square canvas, generous padding, designed for LINE sticker maximum 370x320 with safe margins, expression clear at small size.`,
   ].join(" ");
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
 
@@ -406,12 +417,12 @@ export async function generateStickerSheet({ style, subject, fetchImpl = fetch }
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
   const s = STYLES[style] || STYLES.cute;
   const prompt = `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white background. ` +
-    `One unique cute chibi character: ${subject}, ${s.prompt}. ` +
+    `${CHARACTER_BIBLE} User subject/theme: ${subject}. Style: ${s.prompt}. ${STYLE_BIBLE} ` +
     `Keep the exact same character identity in every cell: identical face outline, eyes, mouth style, body proportions, clothing, accessories, main colors and line style. Change only the facial expression and body pose per cell. ` +
     `Each cell contains exactly one complete character, centered, with generous white space around it, never touching neighboring cells, never cropped. ` +
     `No grid lines, no borders, no shadows, no background scenery, no extra characters, no merged characters. ` +
-    `The 12 cells show these 12 actions in order: 1 happy smile, 2 laughing, 3 thumbs up OK, 4 thank you bowing, 5 surprised, 6 sleepy, 7 cheering, 8 heart eyes love, 9 crying, 10 angry, 11 shy blushing, 12 waving goodbye. ` +
-    `Composition: each character centered in its cell, full body visible, no cropping, occupying about 70% of the cell with generous padding. Lighting: soft even lighting, no shadows outside the character. Details: bold clean outlines, highly detailed, professional quality, consistent character size in all cells, suitable for cropping each cell to LINE sticker size (maximum 370x320). Constraints: no text, no lettering, no watermark. Leave empty space below each character for text.`;
+    `The 12 cells show these 12 emotions in order, each with exaggerated facial expression, different body pose clearly conveying the emotion, matching special effects (stars, hearts, sweat drops, flames, tears, lightning), and exactly this Taiwan Traditional Chinese text in bold round cute readable font below the character without covering it, no wrong or garbled characters: 1 開心「太好了！」, 2 大笑「哈哈哈」, 3 比讚「OK！」, 4 謝謝鞠躬「謝謝你」, 5 驚訝「哇！」, 6 想睡「想睡了」, 7 加油歡呼「加油！」, 8 愛心眼「愛你」, 9 哭哭「嗚嗚」, 10 生氣「哼！」, 11 害羞「害羞啦」, 12 揮手掰掰「掰掰」. ` +
+    `Composition: each character centered in its cell, full body visible, no cropping, occupying about 70% of the cell with generous padding. Lighting: soft even lighting, no shadows outside the character. Details: bold clean outlines, highly detailed, professional quality, consistent character size in all cells, suitable for cropping each cell to LINE sticker size (maximum 370x320). Constraints: no text other than the specified sticker text in each cell, no watermark, humorous and useful for everyday chat.`;
   try { return await minimaxImage(prompt, "4:3"); }
   catch (e) { console.log("[sticker] sheet MiniMax failed, fallback relay:", e.message); }
   const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST",
