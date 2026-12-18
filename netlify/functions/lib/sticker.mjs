@@ -48,25 +48,24 @@ export async function consumeQuota() { /* 不扣額度 */ }
 // ── MiniMax 生圖 ──
 
 // MiniMax-H3-Image 生圖（Token Plan 含此模型，用 MINIMAX_API_KEY）
+// 官方端點是 POST /v1/images/generations（複數）；/v1/image_generation 是舊 image-01 的，
+// 用 H3-Image 打那邊會回 unsupported model。模型名 MiniMax-H3-Image 本身沒錯。
 async function minimaxImage(prompt, aspectRatio = "1:1") {
   const apiKey = process.env.MINIMAX_API_KEY;
   if (!apiKey) throw new Error("MINIMAX_API_KEY 未設定");
-  // 依序試模型名（不同方案/端點名稱不一），第一個成功就用
-  let lastErr = "";
-  for (const model of ["minimax-h3-image", "MiniMax-H3-Image", "image-01"]) {
-    const res = await fetch("https://api.minimax.io/v1/image_generation", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, prompt,
-        aspect_ratio: aspectRatio, response_format: "url", n: 1, prompt_optimizer: true }),
-    });
-    const data = await res.json();
-    const url = data?.data?.image_urls?.[0] || data?.data?.[0]?.url;
-    if (url) { console.log("[sticker] MiniMax image ok, model:", model); return url; }
-    lastErr = JSON.stringify(data).slice(0, 200);
-    console.log("[sticker] MiniMax model", model, "failed:", lastErr);
-  }
-  throw new Error(`MiniMax image failed: ${lastErr}`);
+  const res = await fetch("https://api.minimax.io/v1/images/generations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({ model: "MiniMax-H3-Image", prompt,
+      aspect_ratio: aspectRatio,
+      area: aspectRatio === "1:1" ? "1K" : "2K", // 預設 4K 太慢太貴；12 張素材圖用 2K 切格夠用
+      response_format: "url", n: 1,
+      disable_prompt_enhanced: true }), // 關閉提示詞增強，保住角色一致與 4×3 格線要求
+  });
+  const data = await res.json().catch(() => ({}));
+  const url = data?.data?.[0]?.url || data?.data?.image_urls?.[0];
+  if (url) { console.log("[sticker] MiniMax-H3-Image ok"); return url; }
+  throw new Error(`MiniMax-H3-Image failed: ${JSON.stringify(data).slice(0, 300)}`);
 }
 
 export async function generateStickers({ style, subject, fetchImpl = fetch }) {
