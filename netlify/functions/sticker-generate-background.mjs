@@ -6,7 +6,7 @@
 // 絕不 throw——Netlify 對失敗的 background function 會自動重試，throw 會造成重複生圖、重複扣費。
 import crypto from "node:crypto";
 import { getClient } from "./lib/coupon.mjs";
-import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage, makeBounceApng } from "./lib/sticker.mjs";
+import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage, makeBounceApng, animateViaHailuo } from "./lib/sticker.mjs";
 
 function keyOk(given) {
   const expected = process.env.ADMIN_PASSWORD || "";
@@ -47,7 +47,7 @@ export default async (req) => {
         : { apikey: key, Authorization: `Bearer ${key}` };
       const dl = await fetch(`${supaBase}/storage/v1/object/sticker-images/${body.path}`, { headers });
       if (!dl.ok) throw new Error(`animate download ${dl.status}`);
-      const apng = await makeBounceApng(Buffer.from(await dl.arrayBuffer()));
+      const apng = await animateViaHailuo(Buffer.from(await dl.arrayBuffer()));
       console.log("[sticker-bg] apng made", apng.length, "bytes");
       urls = [`data:image/png;base64,${apng.toString("base64")}`];
     } else if (mode === "set") {

@@ -5,6 +5,7 @@
   "type": "module",
   "description": "阿布吉 LINE 官方帳號 webhook（Netlify Function）",
   "dependencies": {
-    "sharp": "^0.34.5"
+    "sharp": "^0.34.5",
+    "ffmpeg-static": "^5.2.0"
   }
 }

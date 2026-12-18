@@ -430,3 +430,65 @@ export async function makeBounceApng(imageBuf) {
   }
   return encodeApng(frames, W, H, 200);
 }
+
+// ── 圖生影片（MiniMax Hailuo）→ 抽 20 格 → APNG ──
+export async function animateViaHailuo(imageBuf, promptText) {
+  const apiKey = process.env.MINIMAX_API_KEY;
+  if (!apiKey) throw new Error("MINIMAX_API_KEY 未設定");
+  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
+  const create = await fetch("https://api.minimax.io/v1/video_generation", {
+    method: "POST", headers,
+    body: JSON.stringify({
+      model: "MiniMax-Hailuo-02",
+      prompt: promptText || "The character moves naturally according to the scene: waves hand, body sways gently, hair and accessories move with the motion, petals or background elements drift. Keep the exact same character design, outfit and art style. Loopable motion, ends back at the starting pose. [Static shot]",
+      first_frame_image: `data:image/png;base64,${imageBuf.toString("base64")}`,
+      duration: 6, resolution: "512P",
+    }),
+  });
+  const created = await create.json();
+  if (!created.task_id) throw new Error(`Hailuo create failed: ${JSON.stringify(created).slice(0, 300)}`);
+  console.log("[sticker-bg] hailuo task", created.task_id);
+  let fileId = null;
+  for (let i = 0; i < 60; i++) {
+    await new Promise((r) => setTimeout(r, 10000));
+    const q = await fetch(`https://api.minimax.io/v1/query/video_generation?task_id=${created.task_id}`, { headers });
+    const status = await q.json();
+    if (status.status === "Success") { fileId = status.file_id; break; }
+    if (status.status === "Fail") throw new Error("Hailuo generation failed");
+  }
+  if (!fileId) throw new Error("Hailuo timeout");
+  const fr = await fetch(`https://api.minimax.io/v1/files/retrieve?file_id=${fileId}`, { headers });
+  const file = await fr.json();
+  const videoUrl = file.file?.download_url;
+  if (!videoUrl) throw new Error("Hailuo no download url");
+  const videoBuf = Buffer.from(await (await fetch(videoUrl)).arrayBuffer());
+  return videoToApng(videoBuf);
+}
+
+export async function videoToApng(videoBuf) {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const ffmpegPath = (await import("ffmpeg-static")).default;
+  const sharp = (await import("sharp")).default;
+  const { encodeApng } = await import("./apng.mjs");
+  const dir = fs.mkdtempSync(`${os.tmpdir()}/apng-`);
+  fs.writeFileSync(`${dir}/in.mp4`, videoBuf);
+  // 抽 20 格（前 4 秒，每秒 5 格），縮到 270×270
+  await promisify(execFile)(ffmpegPath, ["-i", `${dir}/in.mp4`, "-t", "4",
+    "-vf", "fps=5,scale=270:270:force_original_aspect_ratio=decrease,pad=270:270:(ow-iw)/2:(oh-ih)/2:color=white",
+    `${dir}/f%02d.png`]);
+  const files = fs.readdirSync(dir).filter((f) => f.startsWith("f")).sort().slice(0, 20);
+  if (!files.length) throw new Error("frame extraction failed");
+  const frames = [];
+  for (const f of files) {
+    const spec = await toLineStickerSpec(fs.readFileSync(`${dir}/${f}`));
+    const { data } = await sharp(spec).resize(270, 270, { fit: "contain",
+      background: { r: 0, g: 0, b: 0, alpha: 0 } }).ensureAlpha().raw()
+      .toBuffer({ resolveWithObject: true });
+    frames.push(data);
+  }
+  while (frames.length < 20) frames.push(frames[frames.length - 1]);
+  return encodeApng(frames, 270, 270, 200);
+}
