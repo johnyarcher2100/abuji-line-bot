@@ -926,7 +926,17 @@ export default async (req, context) => {
               if (pk.tab === path) pk.tab = null;
               await setState(db, event.source?.userId || "", "pack", pk).catch(() => {});
             }
-            await reply(event.replyToken, "🗑️ 已刪除這張貼圖。點「🖼️ 我的貼圖」看剩下的。", true);
+            const uidDel = event.source?.userId || "";
+            const setsDel = await db.select("sticker_sets",
+              `line_user_id=eq.${encodeURIComponent(uidDel)}&status=eq.done&select=id`).catch(() => []);
+            let remain = 0;
+            if (setsDel?.length) {
+              const imgsDel = await db.select("sticker_images",
+                `set_id=in.(${setsDel.map((s) => s.id).join(",")})&select=id`).catch(() => []);
+              remain = Math.min(imgsDel?.length || 0, 48);
+            }
+            const barDel = "🟩".repeat(Math.round(remain / 48 * 10)) + "⬜".repeat(10 - Math.round(remain / 48 * 10));
+            await reply(event.replyToken, `🗑️ 已刪除。我的貼圖 ${remain}/48 張 ${barDel}\n點「🖼️ 我的貼圖」繼續整理。`, true);
           } catch (err) {
             console.error("sticker delete failed", err.message);
             await reply(event.replyToken, "🗑️ 刪除失敗，請稍後再試。", true);
