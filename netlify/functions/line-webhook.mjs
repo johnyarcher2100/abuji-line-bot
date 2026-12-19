@@ -515,8 +515,9 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
     await clearState(db, userId);
     // 防重複：webhook 重送會讓同一事件進來多次，3 分鐘內同用戶同主題只生成一次
     const recent = await db.select("sticker_sets",
-      `line_user_id=eq.${encodeURIComponent(userId)}&prompt=eq.${encodeURIComponent(subject)}&order=created_at.desc&limit=1`).catch(() => []);
-    if (recent?.[0] && Date.now() - new Date(recent[0].created_at).getTime() < 3 * 60 * 1000
+      `line_user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=1`).catch(() => []);
+    // 同用戶 2 分鐘內已有生成中/剛完成的組就擋下（重送與連點都算），避免一次生很多組
+    if (recent?.[0] && Date.now() - new Date(recent[0].created_at).getTime() < 2 * 60 * 1000
         && recent[0].status !== "failed") {
       console.log("[sticker] duplicate trigger skipped", subject);
       await replyMessages(replyToken, [{ type: "text",
