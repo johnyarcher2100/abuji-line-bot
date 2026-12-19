@@ -1,10 +1,10 @@
 // 阿布吉找美食：TDX 觀光餐飲 + 使用者位置 -> 最近10個美食點
-import { tdxToken, nearestCity, dist } from "./parking.mjs";
+import { tdxToken, dist } from "./parking.mjs";
 export async function findFood(lat,lng){
- const city=nearestCity(lat,lng),token=await tdxToken();
- const url=`https://tdx.transportdata.tw/api/basic/v2/Tourism/Restaurant/City/${city}?$spatialFilter=nearby(${lat},${lng},5000)&$format=JSON`;
+ const token=await tdxToken();
+ const url=`https://tdx.transportdata.tw/api/basic/v2/Tourism/Restaurant?$spatialFilter=nearby(${lat},${lng},5000)&$top=50&$format=JSON`;
  const r=await fetch(url,{headers:{Authorization:"Bearer "+token}});
- if(!r.ok)throw new Error(`TDX Restaurant/${city} ${r.status}`);
+ if(!r.ok)throw new Error(`TDX Restaurant ${r.status}`);
  const data=await r.json();
  const list=Array.isArray(data)?data:(data.Restaurants||[]);
  return list.map(p=>{const pos=p.Position||{};return{
