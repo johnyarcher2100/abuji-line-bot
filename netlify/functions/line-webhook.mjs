@@ -34,7 +34,7 @@ import {
 import {
   STYLES, ensureStickerUser, getState, setState, clearState,
   checkQuota, consumeQuota, generateStickers, storeStickerImage, signStickerImage, scanStickerStorage, styleQuickReply,
-  GUIDED_STEPS, guidedQuickReply, buildSubject,
+  GUIDED_STEPS, guidedQuickReply, buildSubject, buildPackZip,
 } from "./lib/sticker.mjs";
 
 const SECRET = process.env.LINE_CHANNEL_SECRET;
@@ -383,6 +383,12 @@ async function handleMyStickers(replyToken, userId) {
           action: { type: "uri", label: "下載圖片", uri: u } },
         ...(path ? [{ type: "button", style: "secondary", height: "sm",
           action: { type: "postback", label: "🎬 做成動態貼圖", data: `sticker:animate:${encodeURIComponent(path)}`, displayText: "做成動態貼圖" } },
+        { type: "button", style: "secondary", height: "sm",
+          action: { type: "postback", label: "✅ 選入打包", data: `sticker:pick:${encodeURIComponent(path)}`, displayText: "選入打包" } },
+        { type: "button", style: "secondary", height: "sm",
+          action: { type: "postback", label: "⭐ 設為主圖", data: `sticker:main:${encodeURIComponent(path)}`, displayText: "設為主圖" } },
+        { type: "button", style: "secondary", height: "sm",
+          action: { type: "postback", label: "🏷️ 設為標籤圖", data: `sticker:tab:${encodeURIComponent(path)}`, displayText: "設為標籤圖" } },
         { type: "button", style: "secondary", height: "sm",
           action: { type: "postback", label: "🗑️ 刪除這張", data: `sticker:delete:${encodeURIComponent(path)}`, displayText: "刪除這張貼圖" } }] : []),
       ]},
@@ -743,6 +749,29 @@ export default async (req, context) => {
             return;
           }
         }
+        if (["打包", "打包下載", "打包狀態"].includes(rawText) && userId) {
+          const db = getClient();
+          const st = await getState(db, userId);
+          const pack = st?.step === "pack" ? st.data : { selected: [], main: null, tab: null };
+          if (rawText === "打包下載") {
+            if (pack.selected.length < 40) {
+              await reply(event.replyToken, `📦 目前選了 ${pack.selected.length}/40 張，還差 ${40 - pack.selected.length} 張。在「🖼️ 我的貼圖」按「✅ 選入打包」挑滿 40 張。`, true);
+            } else {
+              try {
+                const url = await buildPackZip(userId, pack.selected.slice(0, 40), pack.main, pack.tab);
+                await reply(event.replyToken,
+                  `📦 打包完成！40 張貼圖（370×320）＋ main.png 主圖（240×240）＋ tab.png 標籤圖（96×74），全部 PNG 去背 1MB 以下，可直接上傳 LINE Creators Market。\n下載 zip（7 天有效）：${url}`, true);
+              } catch (err) {
+                console.error("pack failed", err.message);
+                await reply(event.replyToken, "📦 打包失敗，請稍後再輸入「打包下載」試一次。", true);
+              }
+            }
+          } else {
+            await reply(event.replyToken,
+              `📦 打包預選 ${pack.selected.length}/40 張${pack.main ? "，主圖已設" : "，主圖未設（預設第一張）"}${pack.tab ? "，標籤圖已設" : "，標籤圖未設（預設第一張）"}。在「🖼️ 我的貼圖」每張卡按「✅ 選入打包」挑選、「⭐ 設為主圖」「🏷️ 設為標籤圖」指定，滿 40 張輸入「打包下載」。`, true);
+          }
+          return;
+        }
         if (["我的貼圖"].includes(rawText) && userId) {
           await handleMyStickers(event.replyToken, userId);
           return;
@@ -816,6 +845,24 @@ export default async (req, context) => {
             console.error("sticker delete failed", err.message);
             await reply(event.replyToken, "🗑️ 刪除失敗，請稍後再試。", true);
           }
+          return;
+        }
+        if (data.startsWith("sticker:pick:") || data.startsWith("sticker:main:") || data.startsWith("sticker:tab:")) {
+          const kind = data.split(":")[1];
+          const path = decodeURIComponent(data.slice(13));
+          const db = getClient();
+          const st = await getState(db, userId);
+          const pack = st?.step === "pack" ? st.data : { selected: [], main: null, tab: null };
+          if (kind === "pick") {
+            if (pack.selected.includes(path)) pack.selected = pack.selected.filter((p) => p !== path);
+            else if (pack.selected.length >= 40) { await reply(event.replyToken, "📦 已選滿 40 張，先取消一張再選。輸入「打包」看狀態。", true); return; }
+            else pack.selected.push(path);
+          } else if (kind === "main") { pack.main = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
+          else { pack.tab = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
+          await setState(db, userId, "pack", pack);
+          await reply(event.replyToken,
+            `📦 打包預選 ${pack.selected.length}/40 張${pack.main ? "，主圖已設" : ""}${pack.tab ? "，標籤圖已設" : ""}。` +
+            (pack.selected.length >= 40 ? "已滿 40 張！輸入「打包下載」取得完整上架 zip。" : "繼續在「🖼️ 我的貼圖」挑選，輸入「打包」看狀態。"), true);
           return;
         }
         if (data.startsWith("sticker:animate:")) {

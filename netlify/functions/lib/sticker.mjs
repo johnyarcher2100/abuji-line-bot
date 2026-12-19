@@ -546,3 +546,59 @@ export async function videoToApng(videoBuf) {
   while (frames.length < 20) frames.push(frames[frames.length - 1]);
   return encodeApng(frames, 270, 270, 200);
 }
+
+// ── 打包上架：40 張 + 主圖 240x240 + 標籤 96x74，zip 下載 ──
+function crc32(buf) {
+  let table = crc32.t;
+  if (!table) { table = crc32.t = []; for (let n = 0; n < 256; n++) { let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; table[n] = c >>> 0; } }
+  let crc = 0xffffffff;
+  for (const b of buf) crc = table[(crc ^ b) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+export function makeZip(files) { // files: [{name, data:Buffer}] store 模式
+  const chunks = [], central = []; let offset = 0;
+  for (const f of files) {
+    const name = Buffer.from(f.name), crc = crc32(f.data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14); local.writeUInt32LE(f.data.length, 18);
+    local.writeUInt32LE(f.data.length, 22); local.writeUInt16LE(name.length, 26);
+    chunks.push(local, name, f.data);
+    const cen = Buffer.alloc(46);
+    cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6);
+    cen.writeUInt32LE(crc, 16); cen.writeUInt32LE(f.data.length, 20);
+    cen.writeUInt32LE(f.data.length, 24); cen.writeUInt16LE(name.length, 28);
+    cen.writeUInt32LE(offset, 42);
+    central.push(cen, name);
+    offset += 30 + name.length + f.data.length;
+  }
+  const cenBuf = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cenBuf.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...chunks, cenBuf, end]);
+}
+export async function buildPackZip(userId, selected, mainPath, tabPath) {
+  const base = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const headers = key.startsWith("sb_") ? { apikey: key } : { apikey: key, Authorization: `Bearer ${key}` };
+  const dl = async (p) => Buffer.from(await (await fetch(
+    `${base}/storage/v1/object/sticker-images/${p}`, { headers })).arrayBuffer());
+  const files = [];
+  for (let i = 0; i < selected.length; i++)
+    files.push({ name: `${String(i + 1).padStart(2, "0")}.png`, data: await dl(selected[i]) });
+  files.push({ name: "main.png", data: await toLineMainImage(await dl(mainPath || selected[0])) });
+  files.push({ name: "tab.png", data: await toLineTabImage(await dl(tabPath || selected[0])) });
+  const zip = makeZip(files);
+  const path = `${userId}/pack-${Date.now()}.zip`;
+  const up = await fetch(`${base}/storage/v1/object/sticker-images/${path}`,
+    { method: "POST", headers: { ...headers, "Content-Type": "application/zip" }, body: zip });
+  if (!up.ok) throw new Error(`zip upload failed ${up.status}`);
+  const sign = await fetch(`${base}/storage/v1/object/sign/sticker-images/${path}`,
+    { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ expiresIn: 604800 }) });
+  const signed = (await sign.json()).signedURL;
+  return signed ? `${base}/storage/v1${signed}` : null;
+}
