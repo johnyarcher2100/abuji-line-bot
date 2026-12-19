@@ -36,6 +36,7 @@ import {
   checkQuota, consumeQuota, generateStickers, storeStickerImage, signStickerImage, signStickerImages, scanStickerStorage, styleQuickReply,
   GUIDED_STEPS, guidedQuickReply, buildSubject, buildPackZip,
 } from "./lib/sticker.mjs";
+import { findParking, parkingFlex } from "./lib/parking.mjs";
 
 const SECRET = process.env.LINE_CHANNEL_SECRET;
 const TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
@@ -850,6 +851,21 @@ export default async (req, context) => {
           console.error("photo sticker failed", err.message);
           await reply(event.replyToken, "📸 照片讀取失敗，請再傳一次。", true);
         }
+      } else if (event.type === "message" && event.message?.type === "location") {
+        try {
+          const list = await findParking(event.message.latitude, event.message.longitude);
+          if (!list.length) {
+            await reply(event.replyToken, "🅿️ 附近目前查不到有空位的停車場，換個位置再試試。", true);
+          } else {
+            await replyMessages(event.replyToken, [
+              { type: "text", text: `🅿️ 找到附近 ${list.length} 個有空位的停車場（即時剩餘車位）：` },
+              parkingFlex(list),
+            ], true);
+          }
+        } catch (err) {
+          console.error("parking failed", err.message);
+          await reply(event.replyToken, "🅿️ 停車查詢暫時無法使用，請稍後再傳一次位置。", true);
+        }
       } else if (event.type === "message" && event.message?.type === "text") {
         const userId = event.source?.userId || "";
         const rawText = normalize(event.message.text);
@@ -857,6 +873,14 @@ export default async (req, context) => {
         if (rawText === "分享好友") {
           await reply(event.replyToken,
             "📤 把阿布吉分享給好友吧！\n\n加好友連結：\nhttps://line.me/R/ti/p/@601utkfi\n\n一鍵分享給 LINE 好友：\nhttps://line.me/R/share?text=%E9%98%BF%E5%B8%83%E5%90%89%20LINE%20%E6%A9%9F%E5%99%A8%E4%BA%BA%EF%BC%9A%E7%9C%8B%E5%BD%B1%E7%89%87%E3%80%81%E9%A0%98%E5%84%AA%E6%83%A0%E5%88%B8%EF%BC%8C%E5%8A%A0%E5%A5%BD%E5%8F%8B%20%F0%9F%91%89%20https%3A//line.me/R/ti/p/%40601utkfi", true);
+          return;
+        }
+        if (["找停車", "停車", "停車場", "找車位"].includes(rawText)) {
+          await replyMessages(event.replyToken, [{
+            type: "text",
+            text: "🅿️ 點下方「📍 傳送位置」，我幫你找附近最近 10 個有空位的停車場（含費用與導航）：",
+            quickReply: { items: [{ type: "action", action: { type: "location", label: "📍 傳送位置" } }] },
+          }], false);
           return;
         }
         // 管理者入口：輸入管理密碼後給後台連結

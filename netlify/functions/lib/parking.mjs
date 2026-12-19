@@ -1,0 +1,31 @@
+// 阿布吉停車查詢：TDX 即時剩餘車位 + 使用者位置 -> 最近10個停車場
+// 需要 Netlify env: TDX_CLIENT_ID, TDX_CLIENT_SECRET
+const CITIES=[["Taipei",25.03,121.56],["NewTaipei",25.01,121.46],["Taoyuan",24.99,121.30],["Taichung",24.14,120.68],["Tainan",22.99,120.21],["Kaohsiung",22.62,120.31],["Keelung",25.13,121.74],["Hsinchu",24.80,120.97],["HsinchuCounty",24.83,121.01],["MiaoliCounty",24.56,120.82],["ChanghuaCounty",24.05,120.54],["NantouCounty",23.96,120.97],["YunlinCounty",23.71,120.43],["Chiayi",23.48,120.45],["ChiayiCounty",23.45,120.25],["PingtungCounty",22.67,120.49],["YilanCounty",24.70,121.74],["HualienCounty",23.99,121.60],["TaitungCounty",22.76,121.14]];
+let tokenCache={token:null,exp:0};
+async function tdxToken(){
+ if(tokenCache.token&&Date.now()<tokenCache.exp)return tokenCache.token;
+ const r=await fetch("https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({grant_type:"client_credentials",client_id:process.env.TDX_CLIENT_ID,client_secret:process.env.TDX_CLIENT_SECRET})});
+ if(!r.ok)throw new Error("TDX auth "+r.status);
+ const j=await r.json();tokenCache={token:j.access_token,exp:Date.now()+(j.expires_in-60)*1000};return j.access_token;
+}
+const dist=(a,b,c,d)=>{const R=6371000,t=x=>x*Math.PI/180;const h=Math.sin(t(c-a)/2)**2+Math.cos(t(a))*Math.cos(t(c))*Math.sin(t(d-b)/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
+export function nearestCity(lat,lng){return CITIES.map(([n,a,b])=>[n,dist(lat,lng,a,b)]).sort((x,y)=>x[1]-y[1])[0][0]}
+export async function findParking(lat,lng){
+ const city=nearestCity(lat,lng),token=await tdxToken(),H={Authorization:"Bearer "+token};
+ const [parks,avail]=await Promise.all([
+  fetch(`https://tdx.transportdata.tw/api/basic/v1/Parking/OffStreet/CarPark/City/${city}?$format=JSON`,{headers:H}).then(r=>r.json()),
+  fetch(`https://tdx.transportdata.tw/api/basic/v1/Parking/OffStreet/ParkingAvailability/City/${city}?$format=JSON`,{headers:H}).then(r=>r.json())]);
+ const av=new Map((avail.ParkingAvailabilities||[]).map(a=>[a.CarParkID,a]));
+ return (parks.CarParks||[]).map(p=>{
+  const a=av.get(p.CarParkID),pos=p.CarParkPosition||{};
+  const spaces=a?.Availabilities?.find(x=>x.SpaceType===1)?.AvailableSpaces??a?.AvailableSpaces;
+  return {name:p.CarParkName?.Zh_tw||p.CarParkName,lat:pos.PositionLat,lng:pos.PositionLon,spaces,fee:p.FareDescription||"",d:dist(lat,lng,pos.PositionLat,pos.PositionLon)};
+ }).filter(p=>p.lat&&p.spaces>0).sort((a,b)=>a.d-b.d).slice(0,10);
+}
+export function parkingFlex(list){
+ return {type:"flex",altText:"附近停車場即時空位",contents:{type:"carousel",contents:list.map(p=>({type:"bubble",body:{type:"box",layout:"vertical",spacing:"sm",contents:[
+  {type:"text",text:p.name,weight:"bold",size:"md",wrap:true},
+  {type:"text",text:`🚗 剩 ${p.spaces} 位・${p.d<1000?Math.round(p.d)+"m":(p.d/1000).toFixed(1)+"km"}`,size:"sm",color:"#06C755"},
+  {type:"text",text:p.fee||"費用請現場確認",size:"xs",color:"#888888",wrap:true}]},
+  footer:{type:"box",layout:"vertical",contents:[{type:"button",style:"primary",color:"#06C755",action:{type:"uri",label:"🧭 導航去",uri:`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}}]}}))}};
+}
