@@ -423,7 +423,7 @@ async function handleMyStickers(replyToken, userId) {
       } catch {}
     }
     if (!urls.length) {
-      await reply(replyToken, "🖼️ 貼圖讀取失敗，請稍後再試。", true);
+      await reply(replyToken, "🖼️ 我的貼圖目前是空的（0/48）。點下方「🎨 做貼圖」做第一組吧！", true);
       return;
     }
     const bubbles = urls.slice(0, 48).map(({ url: u, prompt, path }, i) => ({
