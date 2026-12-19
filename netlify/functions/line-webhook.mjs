@@ -918,14 +918,6 @@ export default async (req, context) => {
             await fetch(`${supaBase}/storage/v1/object/sticker-images/${path}`,
               { method: "DELETE", headers }).catch(() => {});
             await db.rest(`sticker_images?storage_path=eq.${encodeURIComponent(path)}`, { method: "DELETE" }).catch(() => {});
-            const stDel = await getState(db, event.source?.userId || "").catch(() => null);
-            if (stDel?.data?.pack || stDel?.step === "pack") {
-              const pk = stDel.data?.pack || stDel.data;
-              pk.selected = (pk.selected || []).filter((p) => p !== path);
-              if (pk.main === path) pk.main = null;
-              if (pk.tab === path) pk.tab = null;
-              await setState(db, event.source?.userId || "", stDel.step, { ...(stDel.data || {}), pack: pk }).catch(() => {});
-            }
             const uidDel = event.source?.userId || "";
             const setsDel = await db.select("sticker_sets",
               `line_user_id=eq.${encodeURIComponent(uidDel)}&status=eq.done&select=id`).catch(() => []);
@@ -949,14 +941,28 @@ export default async (req, context) => {
           const db = getClient();
           const st = await getState(db, event.source?.userId || "");
           const pack = st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null });
+          const uidPick = event.source?.userId || "";
+          const packPath = path.includes("/pack/") ? path
+            : `${uidPick}/pack/${path.split("/").pop()}`;
           if (kind === "packpick") {
-            if (pack.selected.includes(path)) {
-              pack.selected = pack.selected.filter((p) => p !== path);
-              if (pack.main === path) pack.main = null;
-              if (pack.tab === path) pack.tab = null;
+            if (pack.selected.includes(packPath) || pack.selected.includes(path)) {
+              pack.selected = pack.selected.filter((p) => p !== packPath && p !== path);
+              if (pack.main === packPath) pack.main = null;
+              if (pack.tab === packPath) pack.tab = null;
             }
             else if (pack.selected.length >= 40) { await reply(event.replyToken, "📦 已選滿 40 張，先取消一張再選。輸入「打包」看狀態。", true); return; }
-            else pack.selected.push(path);
+            else {
+              // 選入即複製一份到打包區，之後在我的貼圖刪除原圖也不影響打包
+              const supaBase = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+              const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+              const headers = key.startsWith("sb_") ? { apikey: key, "Content-Type": "application/json" }
+                : { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
+              const cp = await fetch(`${supaBase}/storage/v1/object/copy`, {
+                method: "POST", headers,
+                body: JSON.stringify({ bucketId: "sticker-images", sourceKey: path, destinationKey: packPath }),
+              }).catch(() => null);
+              pack.selected.push(cp && (cp.ok || cp.status === 409) ? packPath : path);
+            }
           } else if (!pack.selected.includes(path) && pack.selected.length >= 40) {
             await reply(event.replyToken, "📦 已選滿 40 張，先在「打包」預覽移除一張，再設主圖/標籤圖。", true); return;
           } else if (kind === "main") { pack.main = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
