@@ -331,10 +331,11 @@ async function handlePackPreview(replyToken, userId) {
     await reply(replyToken, "📦 還沒選任何貼圖。在「🖼️ 我的貼圖」按「✅ 選入」開始挑選。", true);
     return;
   }
+  const signed = await Promise.all(pack.selected.map((p) => signStickerImage(p).catch(() => null)));
   const bubbles = [];
   for (let i = 0; i < pack.selected.length; i++) {
     const path = pack.selected[i];
-    const url = await signStickerImage(path).catch(() => null);
+    const url = signed[i];
     if (!url) continue;
     const tags = [path === pack.main ? "⭐主圖" : "", path === pack.tab ? "🏷️標籤" : ""].filter(Boolean).join(" ");
     bubbles.push({ type: "bubble", size: "kilo",
@@ -386,18 +387,13 @@ async function handleMyStickers(replyToken, userId) {
     }
     // 呈現所有做過的貼圖（最新在前），不只最近一組
     const doneSets = sets.filter((x) => x.status === "done");
-    const urls = [];
-    for (const set of doneSets) {
-      const imgs = await db.select("sticker_images",
-        `set_id=eq.${set.id}&order=idx.asc`);
-      for (const im of imgs || []) {
-        try { urls.push({ url: await signStickerImage(im.storage_path), prompt: set.prompt || "", path: im.storage_path }); } catch {}
-      }
-      // 一次 reply 最多 5 則訊息：1 則文字 + 4 個輪播（每輪播上限 12 張）= 48 張。
-      // 一組 12 張模式上線後，若仍只取 12 張，舊貼圖會被新一組整批擠掉，
-      // 違反「這個人做的完整呈現」；取到 48 張分多個輪播呈現。
-      if (urls.length >= 60) break;
-    }
+    const promptBySet = Object.fromEntries(doneSets.map((x) => [x.id, x.prompt || ""]));
+    const allImgs = doneSets.length ? await db.select("sticker_images",
+      `set_id=in.(${doneSets.map((x) => x.id).join(",")})&order=created_at.desc&limit=48`) : [];
+    const urls = (await Promise.all((allImgs || []).map(async (im) => {
+      try { return { url: await signStickerImage(im.storage_path),
+        prompt: promptBySet[im.set_id] || "", path: im.storage_path }; } catch { return null; }
+    }))).filter(Boolean);
     if (!urls.length) {
       // 資料表沒紀錄就掃 Storage（原貼圖大亨的作法）
       try {
@@ -410,7 +406,7 @@ async function handleMyStickers(replyToken, userId) {
       await reply(replyToken, "🖼️ 貼圖讀取失敗，請稍後再試。", true);
       return;
     }
-    const bubbles = urls.slice(0, 60).map(({ url: u, prompt, path }, i) => ({
+    const bubbles = urls.slice(0, 48).map(({ url: u, prompt, path }, i) => ({
       type: "bubble", size: "kilo",
       hero: { type: "image", url: u, size: "full", aspectRatio: "1:1", aspectMode: "fit",
         backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: u } },

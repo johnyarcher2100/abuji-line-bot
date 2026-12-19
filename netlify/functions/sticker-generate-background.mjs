@@ -80,7 +80,7 @@ export default async (req) => {
     await db.update("sticker_sets", `id=eq.${encodeURIComponent(setId)}`,
       { status: "done", image_count: storedPaths.length, updated_at: new Date().toISOString() });
     console.log("[sticker-bg] done", subject, storedPaths.length);
-    // 超過 60 張自動刪除最舊的（檔案+紀錄）
+    // 超過 48 張自動刪除最舊的（檔案+紀錄）
     try {
       const allSets = await db.select("sticker_sets",
         `line_user_id=eq.${encodeURIComponent(userId)}&status=eq.done&order=created_at.desc&limit=100`);
@@ -91,7 +91,7 @@ export default async (req) => {
         const imgs = await db.select("sticker_images", `set_id=eq.${set.id}&order=idx.asc`);
         for (const im of imgs || []) {
           count++;
-          if (count > 60) {
+          if (count > 48) {
             await fetch(`${supaBase}/storage/v1/object/sticker-images/${im.storage_path}`,
               { method: "DELETE", headers }).catch(() => {});
             await db.rest(`sticker_images?id=eq.${im.id}`, { method: "DELETE" }).catch(() => {});
