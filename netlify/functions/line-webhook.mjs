@@ -893,7 +893,7 @@ export default async (req, context) => {
               try {
                 const url = await buildPackZip(userId, pack.selected.slice(0, 40), pack.main, pack.tab);
                 await reply(event.replyToken,
-                  `📦 打包完成！40 張貼圖（370×320）＋ main.png 主圖（240×240）＋ tab.png 標籤圖（96×74），全部 PNG 去背 1MB 以下，可直接上傳 LINE Creators Market。\n下載 zip（7 天有效）：${url}`, true);
+                  `📦 打包完成！40 張貼圖（370×320）＋ main.png 主圖（240×240）＋ tab.png 標籤圖（96×74），全部 PNG 去背 1MB 以下，可直接上傳 LINE Creators Market。\n下載 zip（7 天有效）：${url}\n\n不會自行下載/上架嗎？把這個網址傳給 LINE ID: johnyarcher，由 johnyarcher 協助上架，之後就能在 LINE Store 購買自己做的貼圖～`, true);
               } catch (err) {
                 console.error("pack failed", err.message);
                 await reply(event.replyToken, "📦 打包失敗，請稍後再輸入「打包下載」試一次。", true);
@@ -1080,7 +1080,15 @@ export default async (req, context) => {
           await setState(db, event.source?.userId || "", "pack", { pack });
           if (kind === "main") { await handlePackPreview(event.replyToken, event.source?.userId || "", "tab"); return; }
           if (kind === "tab") {
-            await reply(event.replyToken, "🏷️ 標籤圖確定！主圖＋標籤＋40 張都齊了，輸入「打包下載」取得 zip（01–40.png＋main.png＋tab.png）。", true);
+            // 主圖＋標籤＋40 張齊了就自動打包，不用用戶再輸入
+            try {
+              const url = await buildPackZip(event.source?.userId || "", pack.selected.slice(0, 40), pack.main, pack.tab);
+              await reply(event.replyToken,
+                `🏷️ 標籤圖確定！主圖＋標籤＋40 張都齊了，已自動打包完成 📦\n40 張貼圖（370×320）＋ main.png 主圖（240×240）＋ tab.png 標籤圖（96×74），全部 PNG 去背 1MB 以下，可直接上傳 LINE Creators Market 申請自製貼圖。\n下載 zip（7 天有效）：${url}\n\n不會自行下載/上架嗎？把這個網址傳給 LINE ID: johnyarcher，由 johnyarcher 協助上架，之後就能在 LINE Store 購買自己做的貼圖～`, true);
+            } catch (err) {
+              console.error("auto pack failed", err.message);
+              await reply(event.replyToken, "🏷️ 標籤圖確定！但自動打包失敗，請點「📦 打包區」再試一次。", true);
+            }
             return;
           }
           if (kind === "packremove") { await handlePackPreview(event.replyToken, event.source?.userId || ""); return; }
