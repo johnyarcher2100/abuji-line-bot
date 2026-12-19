@@ -322,6 +322,46 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
   }
 }
 
+
+async function handlePackPreview(replyToken, userId) {
+  const db = getClient();
+  const st = await getState(db, userId);
+  const pack = st?.step === "pack" ? st.data : { selected: [], main: null, tab: null };
+  if (!pack.selected.length) {
+    await reply(replyToken, "📦 還沒選任何貼圖。在「🖼️ 我的貼圖」按「✅ 選入」開始挑選。", true);
+    return;
+  }
+  const bubbles = [];
+  for (let i = 0; i < pack.selected.length; i++) {
+    const path = pack.selected[i];
+    const url = await signStickerImage(path).catch(() => null);
+    if (!url) continue;
+    const tags = [path === pack.main ? "⭐主圖" : "", path === pack.tab ? "🏷️標籤" : ""].filter(Boolean).join(" ");
+    bubbles.push({ type: "bubble", size: "kilo",
+      hero: { type: "image", url, size: "full", aspectRatio: "1:1", aspectMode: "fit",
+        backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: url } },
+      body: { type: "box", layout: "vertical", contents: [
+        { type: "text", text: `已選 ${i + 1}${tags ? " " + tags : ""}`, weight: "bold", size: "md" } ]},
+      footer: { type: "box", layout: "horizontal", spacing: "sm", contents: [
+        { type: "button", style: "secondary", height: "sm", flex: 1,
+          action: { type: "postback", label: "❌ 移除", data: `sticker:packpick:${encodeURIComponent(path)}`, displayText: "移除這張" } },
+        { type: "button", style: "secondary", height: "sm", flex: 1,
+          action: { type: "postback", label: "⭐ 主圖", data: `sticker:main:${encodeURIComponent(path)}`, displayText: "設為主圖" } },
+      ]},
+    });
+  }
+  const carousels = [];
+  for (let i = 0; i < bubbles.length; i += 12)
+    carousels.push({ type: "flex", altText: "打包預覽",
+      contents: { type: "carousel", contents: bubbles.slice(i, i + 12) } });
+  await replyMessages(replyToken, [
+    ...(bubbles.length <= 36 ? [{ type: "text",
+      text: `📦 打包預覽：已選 ${pack.selected.length}/40 張${pack.main ? "，主圖已設" : ""}${pack.tab ? "，標籤圖已設" : ""}。左右滑確認，不喜歡按「❌ 移除」。` +
+        (pack.selected.length >= 40 ? "已滿 40 張，輸入「打包下載」取得 zip！" : `還差 ${40 - pack.selected.length} 張。`) }] : []),
+    ...carousels.slice(0, 4),
+  ], true);
+}
+
 async function handleMyStickers(replyToken, userId) {
   try {
     const db = getClient();
@@ -770,8 +810,7 @@ export default async (req, context) => {
               }
             }
           } else {
-            await reply(event.replyToken,
-              `📦 打包預選 ${pack.selected.length}/40 張${pack.main ? "，主圖已設" : "，主圖未設（預設第一張）"}${pack.tab ? "，標籤圖已設" : "，標籤圖未設（預設第一張）"}。在「🖼️ 我的貼圖」每張卡按「✅ 選入打包」挑選、「⭐ 設為主圖」「🏷️ 設為標籤圖」指定，滿 40 張輸入「打包下載」。`, true);
+            await handlePackPreview(event.replyToken, userId);
           }
           return;
         }
@@ -863,9 +902,7 @@ export default async (req, context) => {
           } else if (kind === "main") { pack.main = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           else { pack.tab = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           await setState(db, userId, "pack", pack);
-          await reply(event.replyToken,
-            `📦 打包預選 ${pack.selected.length}/40 張${pack.main ? "，主圖已設" : ""}${pack.tab ? "，標籤圖已設" : ""}。` +
-            (pack.selected.length >= 40 ? "已滿 40 張！輸入「打包下載」取得完整上架 zip。" : "繼續在「🖼️ 我的貼圖」挑選，輸入「打包」看狀態。"), true);
+          await handlePackPreview(event.replyToken, userId);
           return;
         }
         if (data.startsWith("sticker:animate:")) {
