@@ -72,14 +72,24 @@ export async function getState(db, userId) {
   const rows = await db.select("sticker_state", `line_user_id=eq.${encodeURIComponent(userId)}`);
   return rows?.[0] || null;
 }
+// 打包選入清單存在 data.pack，任何流程切換狀態都不能把它洗掉，
+// 不然用戶選了幾張、去做新貼圖回來就全忘了。
 export async function setState(db, userId, step, data = {}) {
+  if (!data.pack) {
+    const prev = await getState(db, userId).catch(() => null);
+    const prevPack = prev?.data?.pack || (prev?.step === "pack" ? prev.data : null);
+    if (prevPack) data = { ...data, pack: prevPack };
+  }
   await db.upsert("sticker_state",
     { line_user_id: userId, step, data, updated_at: new Date().toISOString() },
     "line_user_id");
 }
 export async function clearState(db, userId) {
+  const prev = await getState(db, userId).catch(() => null);
+  const prevPack = prev?.data?.pack || (prev?.step === "pack" ? prev.data : null);
   await db.upsert("sticker_state",
-    { line_user_id: userId, step: null, data: {}, updated_at: new Date().toISOString() },
+    { line_user_id: userId, step: null, data: prevPack ? { pack: prevPack } : {},
+      updated_at: new Date().toISOString() },
     "line_user_id");
 }
 

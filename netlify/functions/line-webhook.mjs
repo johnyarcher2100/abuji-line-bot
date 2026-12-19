@@ -331,7 +331,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
 async function handlePackPreview(replyToken, userId, stage = null) {
   const db = getClient();
   const st = await getState(db, userId);
-  const pack = st?.step === "pack" ? st.data : { selected: [], main: null, tab: null };
+  const pack = st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null });
   if (!pack.selected.length) {
     await reply(replyToken, "📦 還沒選任何貼圖。在「🖼️ 我的貼圖」按「✅ 選入」開始挑選。", true);
     return;
@@ -827,7 +827,7 @@ export default async (req, context) => {
         if (["打包", "打包下載", "打包狀態"].includes(rawText) && userId) {
           const db = getClient();
           const st = await getState(db, userId);
-          const pack = st?.step === "pack" ? st.data : { selected: [], main: null, tab: null };
+          const pack = st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null });
           if (rawText === "打包下載") {
             if (pack.selected.length < 40) {
               await reply(event.replyToken, `📦 目前選了 ${pack.selected.length}/40 張，還差 ${40 - pack.selected.length} 張。在「🖼️ 我的貼圖」按「✅ 選入打包」挑滿 40 張。`, true);
@@ -919,12 +919,12 @@ export default async (req, context) => {
               { method: "DELETE", headers }).catch(() => {});
             await db.rest(`sticker_images?storage_path=eq.${encodeURIComponent(path)}`, { method: "DELETE" }).catch(() => {});
             const stDel = await getState(db, event.source?.userId || "").catch(() => null);
-            if (stDel?.step === "pack") {
-              const pk = stDel.data;
+            if (stDel?.data?.pack || stDel?.step === "pack") {
+              const pk = stDel.data?.pack || stDel.data;
               pk.selected = (pk.selected || []).filter((p) => p !== path);
               if (pk.main === path) pk.main = null;
               if (pk.tab === path) pk.tab = null;
-              await setState(db, event.source?.userId || "", "pack", pk).catch(() => {});
+              await setState(db, event.source?.userId || "", stDel.step, { ...(stDel.data || {}), pack: pk }).catch(() => {});
             }
             const uidDel = event.source?.userId || "";
             const setsDel = await db.select("sticker_sets",
@@ -948,7 +948,7 @@ export default async (req, context) => {
           const path = decodeURIComponent(data.slice(data.indexOf(":", 8) + 1));
           const db = getClient();
           const st = await getState(db, event.source?.userId || "");
-          const pack = st?.step === "pack" ? st.data : { selected: [], main: null, tab: null };
+          const pack = st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null });
           if (kind === "packpick") {
             if (pack.selected.includes(path)) {
               pack.selected = pack.selected.filter((p) => p !== path);
@@ -961,7 +961,7 @@ export default async (req, context) => {
             await reply(event.replyToken, "📦 已選滿 40 張，先在「打包」預覽移除一張，再設主圖/標籤圖。", true); return;
           } else if (kind === "main") { pack.main = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           else { pack.tab = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
-          await setState(db, event.source?.userId || "", "pack", pack);
+          await setState(db, event.source?.userId || "", "pack", { pack });
           if (kind === "main") { await handlePackPreview(event.replyToken, event.source?.userId || "", "tab"); return; }
           if (kind === "tab") {
             await reply(event.replyToken, "🏷️ 標籤圖確定！主圖＋標籤＋40 張都齊了，輸入「打包下載」取得 zip（01–40.png＋main.png＋tab.png）。", true);
