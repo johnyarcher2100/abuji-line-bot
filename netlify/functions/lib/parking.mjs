@@ -2,7 +2,7 @@
 // 需要 Netlify env: TDX_CLIENT_ID, TDX_CLIENT_SECRET
 const CITIES=[["Taipei",25.03,121.56],["NewTaipei",25.01,121.46],["Taoyuan",24.99,121.30],["Taichung",24.14,120.68],["Tainan",22.99,120.21],["Kaohsiung",22.62,120.31],["Keelung",25.13,121.74],["Hsinchu",24.80,120.97],["HsinchuCounty",24.83,121.01],["MiaoliCounty",24.56,120.82],["ChanghuaCounty",24.05,120.54],["NantouCounty",23.96,120.97],["YunlinCounty",23.71,120.43],["Chiayi",23.48,120.45],["ChiayiCounty",23.45,120.25],["PingtungCounty",22.67,120.49],["YilanCounty",24.70,121.74],["HualienCounty",23.99,121.60],["TaitungCounty",22.76,121.14]];
 let tokenCache={token:null,exp:0};
-async function tdxToken(){
+export async function tdxToken(){
  if(tokenCache.token&&Date.now()<tokenCache.exp)return tokenCache.token;
  const clientId=(process.env.TDX_CLIENT_ID||"").trim();
  const clientSecret=(process.env.TDX_CLIENT_SECRET||"").trim();
@@ -12,7 +12,7 @@ async function tdxToken(){
  if(!r.ok){let detail="";try{const e=await r.json();detail=[e.error,e.error_description].filter(Boolean).join(": ")}catch{}throw new Error("TDX auth "+r.status+(detail?" "+detail:""))}
  const j=await r.json();tokenCache={token:j.access_token,exp:Date.now()+(j.expires_in-60)*1000};return j.access_token;
 }
-const dist=(a,b,c,d)=>{const R=6371000,t=x=>x*Math.PI/180;const h=Math.sin(t(c-a)/2)**2+Math.cos(t(a))*Math.cos(t(c))*Math.sin(t(d-b)/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
+export const dist=(a,b,c,d)=>{const R=6371000,t=x=>x*Math.PI/180;const h=Math.sin(t(c-a)/2)**2+Math.cos(t(a))*Math.cos(t(c))*Math.sin(t(d-b)/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
 export function nearestCity(lat,lng){return CITIES.map(([n,a,b])=>[n,dist(lat,lng,a,b)]).sort((x,y)=>x[1]-y[1])[0][0]}
 export async function findParking(lat,lng){
  const city=nearestCity(lat,lng),token=await tdxToken(),H={Authorization:"Bearer "+token};

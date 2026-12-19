@@ -37,6 +37,7 @@ import {
   GUIDED_STEPS, guidedQuickReply, buildSubject, buildPackZip,
 } from "./lib/sticker.mjs";
 import { findParking, parkingFlex } from "./lib/parking.mjs";
+import { findFood, foodFlex } from "./lib/food.mjs";
 
 const SECRET = process.env.LINE_CHANNEL_SECRET;
 const TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
@@ -56,11 +57,11 @@ const TUTORIAL_URL = "https://muse.ai/s/a-bu-ji-zuo-tie-tu-jiao-xue-xnxa6xpf0aix
 function quickReplyItems(context = "default") {
   const sets = {
     sticker: [
-      { label: "🅿️ 找停車", text: "找停車" }, { label: "🎨 做貼圖", text: "做貼圖" }, { label: "🖼️ 我的貼圖", text: "我的貼圖" },
+      { label: "🅿️ 找停車", text: "找停車" }, { label: "🍜 找美食", text: "找美食" }, { label: "🎨 做貼圖", text: "做貼圖" }, { label: "🖼️ 我的貼圖", text: "我的貼圖" },
       { label: "📦 打包區", text: "打包區" }, { label: "📖 貼圖教學", text: "貼圖教學" },
     ],
     video: [
-      { label: "🅿️ 找停車", text: "找停車" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "📚 小教室", text: "小教室" },
+      { label: "🅿️ 找停車", text: "找停車" }, { label: "🍜 找美食", text: "找美食" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "📚 小教室", text: "小教室" },
       { label: "🏠 居家改造", text: "居家改造" }, { label: "🍳 學料理", text: "學料理" },
       { label: "🏕️ 露營趣", text: "露營趣" }, { label: "🔥 熱門影片", text: "熱門影片" },
     ],
@@ -852,6 +853,23 @@ export default async (req, context) => {
           await reply(event.replyToken, "📸 照片讀取失敗，請再傳一次。", true);
         }
       } else if (event.type === "message" && event.message?.type === "location") {
+        const locUserId = event.source?.userId || "";
+        let intent = "parking";
+        try { const st = await getState(getClient(), locUserId); if (st?.data?.locIntent) intent = st.data.locIntent; } catch {}
+        if (intent === "food") {
+          try {
+            const list = await findFood(event.message.latitude, event.message.longitude);
+            if (!list.length) await reply(event.replyToken, "🍜 附近目前查不到美食點，換個位置再試試。", true);
+            else await replyMessages(event.replyToken, [
+              { type: "text", text: `🍜 找到附近 ${list.length} 個美食點（依距離排序）：` },
+              foodFlex(list),
+            ], true);
+          } catch (err) {
+            console.error("food failed", err.message);
+            await reply(event.replyToken, "🍜 美食查詢暫時無法使用，請稍後再傳一次位置。", true);
+          }
+          return;
+        }
         try {
           const list = await findParking(event.message.latitude, event.message.longitude);
           if (!list.length) {
@@ -875,7 +893,19 @@ export default async (req, context) => {
             "📤 把阿布吉分享給好友吧！\n\n加好友連結：\nhttps://line.me/R/ti/p/@601utkfi\n\n一鍵分享給 LINE 好友：\nhttps://line.me/R/share?text=%E9%98%BF%E5%B8%83%E5%90%89%20LINE%20%E6%A9%9F%E5%99%A8%E4%BA%BA%EF%BC%9A%E7%9C%8B%E5%BD%B1%E7%89%87%E3%80%81%E9%A0%98%E5%84%AA%E6%83%A0%E5%88%B8%EF%BC%8C%E5%8A%A0%E5%A5%BD%E5%8F%8B%20%F0%9F%91%89%20https%3A//line.me/R/ti/p/%40601utkfi", true);
           return;
         }
+        if (["找美食", "美食", "附近吃的", "找吃的", "吃什麼"].includes(rawText)) {
+          try { const db=getClient(); await ensureStickerUser(db,userId); const prev=await getState(db,userId).catch(()=>null);
+            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"food"}); } catch {}
+          await replyMessages(event.replyToken, [{
+            type: "text",
+            text: "🍜 點下方「📍 傳送位置」，我幫你找附近最近 10 個美食點（含地址、營業時間與導航）：",
+            quickReply: { items: [{ type: "action", action: { type: "location", label: "📍 傳送位置" } }] },
+          }], false);
+          return;
+        }
         if (["找停車", "停車", "停車場", "找車位"].includes(rawText)) {
+          try { const db=getClient(); await ensureStickerUser(db,userId); const prev=await getState(db,userId).catch(()=>null);
+            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"parking"}); } catch {}
           await replyMessages(event.replyToken, [{
             type: "text",
             text: "🅿️ 點下方「📍 傳送位置」，我幫你找附近最近 10 個有空位的停車場（含費用與導航）：",
