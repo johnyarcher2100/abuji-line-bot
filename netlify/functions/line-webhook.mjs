@@ -316,6 +316,29 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
     const data = { ...(st?.data || {}) };
     if (value === "📸 用照片當主角") {
       await setState(db, userId, "awaiting_photo", { ...data });
+      const photos = (data.photos || []).slice(0, 5);
+      if (photos.length) {
+        const urls = await signStickerImages(photos.map((p) => p.path));
+        const bubbles = photos.map((p, i) => urls[i] ? {
+          type: "bubble", size: "kilo",
+          hero: { type: "image", url: urls[i], size: "full", aspectRatio: "1:1", aspectMode: "cover",
+            action: { type: "uri", label: "看大圖", uri: urls[i] } },
+          body: { type: "box", layout: "vertical", contents: [
+            { type: "text", text: i === 0 ? "最近上傳" : `之前上傳 ${i + 1}`, weight: "bold", size: "sm" } ]},
+          footer: { type: "box", layout: "vertical", contents: [
+            { type: "button", style: "primary", height: "sm",
+              action: { type: "postback", label: "✅ 用這張", data: `sticker:usephoto:${encodeURIComponent(p.path)}`, displayText: "用這張照片" } } ]},
+        } : null).filter(Boolean);
+        if (bubbles.length) {
+          await replyMessages(replyToken, [
+            { type: "text", text: "📸 你之前上傳過照片，左右滑直接挑一張，或點下方「＋」上傳新照片：" },
+            { type: "flex", altText: "挑選之前上傳的照片",
+              contents: { type: "carousel", contents: bubbles },
+              quickReply: { items: quickReplyItems() } },
+          ], false);
+          return;
+        }
+      }
       await reply(replyToken, "📸 請上傳一張主角照片：\n點下方「＋」→ 選「照片」從相簿上傳，或選「相機」直接拍照傳給我。\n收到照片後，我會接著讓你選裝扮和場景，再用照片裡的主角做貼圖。", true);
       return;
     }
@@ -785,7 +808,10 @@ export default async (req, context) => {
           const photoUrl = await storeStickerImage(
             `data:image/jpeg;base64,${buf.toString("base64")}`,
             `${uid}/photo-${event.message.id}.png`, true);
-          const baseData = { ...prevData,
+          const photoPath = `${uid}/photo-${event.message.id}.png`;
+          const photos = [{ path: photoPath, ts: Date.now() },
+            ...(prevData.photos || []).filter((p) => p.path !== photoPath)].slice(0, 5);
+          const baseData = { ...prevData, photos,
             subject: "照片裡的主角（照參考照片的長相、髮型固定設計）",
             photoUrl, photoMessageId: event.message.id };
           if (!prevData.style) {
@@ -922,6 +948,25 @@ export default async (req, context) => {
             event.source?.userId || "",
             data
           );
+          return;
+        }
+        if (data.startsWith("sticker:usephoto:")) {
+          try {
+            const db = getClient();
+            const uid2 = event.source?.userId || "";
+            const st2 = await getState(db, uid2);
+            const path2 = decodeURIComponent(data.slice(17));
+            const photoUrl2 = await signStickerImage(path2);
+            await setState(db, uid2, "guided", { ...(st2?.data || {}), step: 1,
+              subject: "照片裡的主角（照參考照片的長相、髮型固定設計）", photoUrl: photoUrl2 });
+            await replyMessages(event.replyToken, [{
+              type: "text", text: `📸 好，用這張照片！\n\n${GUIDED_STEPS[1].question}`,
+              quickReply: guidedQuickReply(1),
+            }], false);
+          } catch (err) {
+            console.error("usephoto failed", err.message);
+            await reply(event.replyToken, "📸 照片讀取失敗，請重新上傳。", true);
+          }
           return;
         }
         if (data.startsWith("sticker:pick:")) {
