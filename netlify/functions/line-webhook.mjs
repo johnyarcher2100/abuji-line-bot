@@ -365,7 +365,7 @@ async function handlePackPreview(replyToken, userId, stage = null) {
   const st = await getState(db, userId);
   const pack = st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null });
   if (!pack.selected.length) {
-    await reply(replyToken, "📦 還沒選任何貼圖。在「🖼️ 我的貼圖」按「✅ 選入」開始挑選。", true);
+    await reply(replyToken, "📦 打包區還是空的。在「🖼️ 我的貼圖」按「✅ 入選」，貼圖就會搬進打包區，集中滿 40 張再下載。", true);
     return;
   }
   let signed = await signStickerImages(pack.selected);
@@ -396,7 +396,7 @@ async function handlePackPreview(replyToken, userId, stage = null) {
           ? { type: "button", style: "primary", height: "sm", flex: 1,
               action: { type: "postback", label: "🏷️ 選這張標籤", data: `sticker:tab:${encodeURIComponent(path)}`, displayText: "這張當標籤圖" } }
           : { type: "button", style: "secondary", height: "sm", flex: 1,
-              action: { type: "postback", label: "❌ 移除", data: `sticker:packpick:${encodeURIComponent(path)}`, displayText: "移除這張" } },
+              action: { type: "postback", label: "❌ 移除", data: `sticker:packremove:${encodeURIComponent(path)}`, displayText: "移除這張" } },
       ]},
     });
   }
@@ -888,7 +888,7 @@ export default async (req, context) => {
           const pack = st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null });
           if (rawText === "打包下載") {
             if (pack.selected.length < 40) {
-              await reply(event.replyToken, `📦 目前選了 ${pack.selected.length}/40 張，還差 ${40 - pack.selected.length} 張。在「🖼️ 我的貼圖」按「✅ 選入打包」挑滿 40 張。`, true);
+              await reply(event.replyToken, `📦 打包區目前 ${pack.selected.length}/40 張，還差 ${40 - pack.selected.length} 張。在「🖼️ 我的貼圖」按「✅ 入選」集中滿 40 張。`, true);
             } else {
               try {
                 const url = await buildPackZip(userId, pack.selected.slice(0, 40), pack.main, pack.tab);
@@ -1031,7 +1031,7 @@ export default async (req, context) => {
           }
           return;
         }
-        if (data.startsWith("sticker:packpick:") || data.startsWith("sticker:main:") || data.startsWith("sticker:tab:")) {
+        if (data.startsWith("sticker:packpick:") || data.startsWith("sticker:packremove:") || data.startsWith("sticker:main:") || data.startsWith("sticker:tab:")) {
           const kind = data.split(":")[1];
           const path = decodeURIComponent(data.slice(data.indexOf(":", 8) + 1));
           const db = getClient();
@@ -1040,11 +1040,19 @@ export default async (req, context) => {
           const uidPick = event.source?.userId || "";
           const packPath = path.includes("/pack/") ? path
             : `${uidPick}/pack/${path.split("/").pop()}`;
-          if (kind === "packpick") {
+          if (kind === "packremove") {
+            // 只從打包清單移除，不刪檔案（原圖入選時已刪，留著複製份避免誤按就永久遺失）
+            pack.selected = pack.selected.filter((p) => p !== packPath && p !== path);
+            if (pack.main === packPath || pack.main === path) pack.main = null;
+            if (pack.tab === packPath || pack.tab === path) pack.tab = null;
+          } else if (kind === "packpick") {
             if (pack.selected.includes(packPath) || pack.selected.includes(path)) {
-              pack.selected = pack.selected.filter((p) => p !== packPath && p !== path);
-              if (pack.main === packPath) pack.main = null;
-              if (pack.tab === packPath) pack.tab = null;
+              // 入選是搬移不是開關：LINE 重送或連點舊卡都不能把已入選的移出打包區
+              // （原圖已刪，移出就等於遺失）。已在打包區就只回確認，數量不變。
+              const n0 = pack.selected.length;
+              const bar0 = "🟩".repeat(Math.round(n0 / 4)) + "⬜".repeat(10 - Math.round(n0 / 4));
+              await reply(event.replyToken, `✅ 這張已經在打包區了。打包區 ${n0}/40 張 ${bar0}\n點「📦 打包區」隨時看。`, true);
+              return;
             }
             else if (pack.selected.length >= 40) { await reply(event.replyToken, "📦 已選滿 40 張，先取消一張再選。輸入「打包」看狀態。", true); return; }
             else {
@@ -1075,12 +1083,13 @@ export default async (req, context) => {
             await reply(event.replyToken, "🏷️ 標籤圖確定！主圖＋標籤＋40 張都齊了，輸入「打包下載」取得 zip（01–40.png＋main.png＋tab.png）。", true);
             return;
           }
+          if (kind === "packremove") { await handlePackPreview(event.replyToken, event.source?.userId || ""); return; }
           if (pack.selected.length >= 40) { await handlePackPreview(event.replyToken, event.source?.userId || "", "main"); return; }
           const n = pack.selected.length;
           const bar = "🟩".repeat(Math.round(n / 4)) + "⬜".repeat(10 - Math.round(n / 4));
           await reply(event.replyToken, n >= 40
             ? `📦 已選滿 40 張！${bar}\n輸入「打包」看預覽，或「打包下載」取得 zip。`
-            : `${kind === "packpick" ? "✅" : "⭐"} 已入選 ${n}/40 張 ${bar}\n繼續點「🖼️ 我的貼圖」選，輸入「打包」隨時看預覽。`, true);
+            : `✅ 已入選，打包區 ${n}/40 張 ${bar}\n繼續點「🖼️ 我的貼圖」入選，點「📦 打包區」隨時看。`, true);
           return;
         }
         if (data.startsWith("sticker:animate:")) {
