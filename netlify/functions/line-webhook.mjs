@@ -62,6 +62,10 @@ function quickReplyItems(context = "default") {
       { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" }, { label: "🎨 做貼圖", text: "做貼圖" }, { label: "🖼️ 我的貼圖", text: "我的貼圖" },
       { label: "📦 打包區", text: "打包區" }, { label: "📖 貼圖教學", text: "貼圖教學" },
     ],
+    life: [
+      { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" },
+      { label: "🔥 熱門影片", text: "熱門影片" }, { label: "🎟️ Coupon", text: "coupon" },
+    ],
     video: [
       { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "📚 小教室", text: "小教室" },
       { label: "🏠 居家改造", text: "居家改造" }, { label: "🍳 學料理", text: "學料理" },
@@ -1033,6 +1037,14 @@ export default async (req, context) => {
         }
       } else if (event.type === "postback") {
         const data = event.postback?.data || "";
+        if (data === "切換到生活助手") {
+          await reply(event.replyToken, "🏞️ 生活助手：找停車、找景點、熱門影片、Coupon 都在這，點下方按鈕開始。", "life");
+          return;
+        }
+        if (data === "切換到貼圖專區") {
+          await reply(event.replyToken, "🎨 貼圖專區：做貼圖、我的貼圖、打包區、貼圖教學都在這，點下方按鈕開始。", "sticker");
+          return;
+        }
         if (data.startsWith("coupon:")) {
           await handleCouponPostback(
             event.replyToken,
