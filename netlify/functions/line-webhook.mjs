@@ -389,7 +389,13 @@ async function handlePackPreview(replyToken, userId, stage = null) {
         backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: url } },
       body: { type: "box", layout: "vertical", contents: [
         { type: "text", text: `已選 ${bubbles.length + 1}${tags ? " " + tags : ""}`, weight: "bold", size: "md" } ]},
-      footer: { type: "box", layout: "horizontal", spacing: "sm", contents: [
+      footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
+        ...(stage ? [] : [{ type: "box", layout: "horizontal", spacing: "sm", contents: [
+          { type: "button", style: "secondary", height: "sm", flex: 1,
+            action: { type: "postback", label: "⬅️ 左移", data: `sticker:packmove:${i}:-1`, displayText: "左移一位" } },
+          { type: "button", style: "secondary", height: "sm", flex: 1,
+            action: { type: "postback", label: "右移 ➡️", data: `sticker:packmove:${i}:1`, displayText: "右移一位" } },
+        ]}]),
         stage === "main"
           ? { type: "button", style: "primary", height: "sm", flex: 1,
               action: { type: "postback", label: "⭐ 選這張主圖", data: `sticker:main:${encodeURIComponent(path)}`, displayText: "這張當主圖" } }
@@ -409,7 +415,7 @@ async function handlePackPreview(replyToken, userId, stage = null) {
     ...([{ type: "text",
       text: stage === "main" ? "📦 已滿 40 張！第一步：左右滑，選一張當主圖（商店主視覺 240×240）。"
         : stage === "tab" ? "⭐ 主圖確定！第二步：選一張當標籤圖（聊天室標籤 96×74）。"
-        : `📦 打包預覽：已選 ${pack.selected.length}/40 張。左右滑確認，不喜歡按「❌ 移除」。` +
+        : `📦 打包預覽：已選 ${pack.selected.length}/40 張。左右滑確認，⬅️➡️ 調順序，不喜歡按「❌ 移除」。` +
           (pack.selected.length >= 40 ? "已滿 40 張，輸入「打包」選主圖標籤。" : `還差 ${40 - pack.selected.length} 張。`) }]),
     ...carousels.slice(0, 4),
   ], true);
@@ -948,6 +954,25 @@ export default async (req, context) => {
             event.source?.userId || "",
             data
           );
+          return;
+        }
+        if (data.startsWith("sticker:packmove:")) {
+          try {
+            const db = getClient();
+            const uid3 = event.source?.userId || "";
+            const st3 = await getState(db, uid3);
+            const pack3 = st3?.data?.pack || { selected: [], main: null, tab: null };
+            const [, , idxS, dirS] = data.split(":");
+            const idx = Number(idxS), j = idx + Number(dirS);
+            if (idx >= 0 && j >= 0 && idx < pack3.selected.length && j < pack3.selected.length) {
+              [pack3.selected[idx], pack3.selected[j]] = [pack3.selected[j], pack3.selected[idx]];
+              await setState(db, uid3, st3?.step || "pack", { ...(st3?.data || {}), pack: pack3 });
+            }
+            await handlePackPreview(event.replyToken, uid3);
+          } catch (err) {
+            console.error("packmove failed", err.message);
+            await reply(event.replyToken, "📦 移動失敗，請輸入「打包」再試。", true);
+          }
           return;
         }
         if (data.startsWith("sticker:usephoto:")) {
