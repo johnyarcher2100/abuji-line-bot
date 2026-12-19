@@ -1,25 +1,21 @@
-// 阿布吉找美食：OpenStreetMap Overpass (免金鑰) + 使用者位置 -> 最近10個美食點
+// 阿布吉找美食：OpenStreetMap Nominatim (免金鑰) + 使用者位置 -> 最近10個美食點
 import { dist } from "./parking.mjs";
-const ENDPOINTS=["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter","https://overpass.nchc.org.tw/api/interpreter"];
 export async function findFood(lat,lng){
- const q=`[out:json][timeout:25];(node["amenity"~"restaurant|cafe|fast_food"](around:3000,${lat},${lng});way["amenity"~"restaurant|cafe|fast_food"](around:3000,${lat},${lng}););out center 60;`;
- let lastErr;
- for(const ep of ENDPOINTS){
-  try{
-   const r=await fetch(ep,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded","User-Agent":"abuji-line-bot/1.0 (LINE bot food finder)"},body:"data="+encodeURIComponent(q)});
-   if(!r.ok)throw new Error(`Overpass ${r.status}`);
-   const data=await r.json();
-   const list=(data.elements||[]).map(e=>{const t=e.tags||{},la=e.lat??e.center?.lat,lo=e.lon??e.center?.lon;return{
-    name:t.name||t["name:zh"]||"",lat:la,lng:lo,
-    address:[t["addr:city"],t["addr:district"],t["addr:street"],t["addr:housenumber"]].filter(Boolean).join(""),
-    phone:t.phone||t["contact:phone"]||"",open:t.opening_hours||"",cls:t.cuisine||"",
-    d:(la&&lo)?dist(lat,lng,la,lo):Infinity}})
-    .filter(p=>p.name&&p.lat&&p.lng).sort((a,b)=>a.d-b.d).slice(0,10);
-   if(list.length)return list;
-   lastErr=new Error("Overpass no results");
-  }catch(e){lastErr=e}
- }
- throw lastErr||new Error("Overpass failed");
+ const viewbox=`${lng-0.04},${lat+0.03},${lng+0.04},${lat-0.03}`;
+ const url=`https://nominatim.openstreetmap.org/search?q=restaurant&format=json&limit=30&viewbox=${viewbox}&bounded=1`;
+ const r=await fetch(url,{headers:{"User-Agent":"abuji-line-bot"}});
+ if(!r.ok)throw new Error(`Nominatim ${r.status}`);
+ const data=await r.json();
+ const list=(Array.isArray(data)?data:[]).map(e=>{
+  const la=parseFloat(e.lat),lo=parseFloat(e.lon);
+  const name=e.name||String(e.display_name||"").split(",")[0].trim();
+  // display_name 去掉店名後當地址
+  const address=String(e.display_name||"").split(",").slice(1).map(s=>s.trim()).filter(Boolean).join("");
+  return{name,lat:la,lng:lo,address,phone:"",open:"",cls:e.type&&e.type!=="restaurant"?e.type:"",
+   d:(isFinite(la)&&isFinite(lo))?dist(lat,lng,la,lo):Infinity}})
+  .filter(p=>p.name&&isFinite(p.lat)&&isFinite(p.lng)).sort((a,b)=>a.d-b.d).slice(0,10);
+ if(!list.length)throw new Error("Nominatim no results");
+ return list;
 }
 export function foodFlex(list){
  return {type:"flex",altText:"附近美食推薦",contents:{type:"carousel",contents:list.map(p=>({type:"bubble",body:{type:"box",layout:"vertical",spacing:"sm",contents:[
