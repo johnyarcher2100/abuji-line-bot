@@ -40,6 +40,7 @@ import { findParking, parkingFlex } from "./lib/parking.mjs";
 import { findFood, foodFlex } from "./lib/food.mjs";
 import { findScenic, scenicFlex } from "./lib/scenic.mjs";
 import { findConvenience, convenienceFlex } from "./lib/convenience.mjs";
+import { askAi, transcribeAudio } from "./lib/ai.mjs";
 
 const SECRET = process.env.LINE_CHANNEL_SECRET;
 const TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
@@ -797,8 +798,8 @@ function pickReply(text) {
   const contains = matchContains(raw);
   if (contains) return { text: contains, quick: true };
 
-  // 5. 預設回覆
-  return { text: replies.defaultReply, quick: true };
+  // 5. 預設回覆（標記 ai：呼叫端先問 AI 客服，失敗才用這段）
+  return { text: replies.defaultReply, quick: true, ai: true };
 }
 
 export default async (req, context) => {
@@ -1049,8 +1050,39 @@ export default async (req, context) => {
         } else if (r.flex) {
           // 熱門影片要抓 YouTube，放到背景跑，webhook 立刻回應
           await handleHotVideos(event.replyToken, context);
+        } else if (r.ai) {
+          const aiText = await askAi(event.message.text);
+          await reply(event.replyToken, aiText || r.text, true);
         } else {
           await reply(event.replyToken, r.text, r.quick);
+        }
+      } else if (event.type === "message" && event.message?.type === "audio") {
+        // 語音訊息：MiniMax ASR 辨識後走同一套客服；辨識不可用時回文字引導
+        try {
+          const content = await fetch(
+            `https://api-data.line.me/v2/bot/message/${event.message.id}/content`,
+            { headers: { Authorization: `Bearer ${TOKEN}` } });
+          if (!content.ok) throw new Error(`line content ${content.status}`);
+          const buf = Buffer.from(await content.arrayBuffer());
+          const transcript = await transcribeAudio(buf);
+          if (!transcript) {
+            await reply(event.replyToken,
+              "🎙️ 收到語音！目前語音辨識暫時無法使用，請改用文字告訴我，或點下方按鈕選功能（做貼圖／找停車／找景點／Coupon）。", true);
+          } else {
+            const r = pickReply(transcript);
+            if (r.ai) {
+              const aiText = await askAi(transcript);
+              await reply(event.replyToken, `🎙️「${transcript}」\n\n${aiText || r.text}`, true);
+            } else if (r.flex) {
+              await reply(event.replyToken, `🎙️「${transcript}」\n點下方對應按鈕就能打開喔！`, true);
+            } else {
+              await reply(event.replyToken, `🎙️「${transcript}」\n\n${r.text}`, r.quick);
+            }
+          }
+        } catch (err) {
+          console.error("audio failed", err.message);
+          await reply(event.replyToken,
+            "🎙️ 語音讀取失敗，請改用文字告訴我，或點下方按鈕選功能。", true);
         }
       } else if (event.type === "postback") {
         const data = event.postback?.data || "";

@@ -1,0 +1,101 @@
+// 阿布吉 AI 客服（MiniMax）
+// 文字：POST https://api.minimax.io/v1/text/chatcompletion_v2（官方文件）
+// 語音：POST https://api.minimax.io/v1/speech_to_text，model asr-1.0
+//   官方文件註明 ASR 需 Pay-as-you-go 或 M Plan；方案不含時會回錯誤，
+//   呼叫端據此改回文字引導，不讓用戶沒回覆。
+// 金鑰只讀 Netlify env MINIMAX_API_KEY，不寫進程式碼、不進 log。
+
+const SYSTEM_PROMPT = `你是「阿布吉」LINE 官方帳號的客服助理，用繁體中文、親切簡短地回答（最多 120 字）。
+阿布吉的功能只有以下這些，回答與引導只能圍繞這些，不要編造沒有的功能、價格或連結：
+🎨 貼圖專區：做貼圖（一次生成一組 12 張，點「🎨 做貼圖」開始）、我的貼圖（查看/入選/剔除）、打包區（滿 40 張選主圖標籤自動打包 zip 下載）、貼圖教學（點「📖 貼圖教學」看教學頁）。
+🏞️ 生活助手：找停車（點「🅿️ 找停車」傳位置，找附近有空位停車場＋便利商店，含價格與當日最高價）、找景點（點「🏞️ 找景點」傳位置，找附近美食＋景點各 10 個）、熱門影片（愛旅行/小教室/居家改造/學料理/露營趣/熱門影片六分類）、Coupon（點「🎟️ Coupon」輸入密碼看優惠券錢包）。
+上方圖文選單可切換「貼圖專區／生活助手」；輸入「功能」隨時叫出選單。
+規則：引導用戶點對應按鈕或輸入對應關鍵字；不要詢問或透露任何密碼、金鑰；不要提貴賓專區的答案；與阿布吉無關的問題，禮貌說明你只能協助阿布吉功能並引導回選單。`;
+
+async function fetchWithTimeout(url, options, ms) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 回傳 AI 回答文字；任何失敗回 null，呼叫端改用原 fallback
+export async function askAi(userText) {
+  const key = (process.env.MINIMAX_API_KEY || "").trim();
+  const text = String(userText || "").trim().slice(0, 500);
+  if (!key || !text) return null;
+  const model = (process.env.MINIMAX_CHAT_MODEL || "MiniMax-M3.1-Flash").trim();
+  try {
+    const res = await fetchWithTimeout(
+      "https://api.minimax.io/v1/text/chatcompletion_v2",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${key}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: "system", name: "阿布吉客服", content: SYSTEM_PROMPT },
+            { role: "user", name: "user", content: text },
+          ],
+          max_completion_tokens: 600,
+          temperature: 0.7,
+        }),
+      },
+      8000
+    );
+    const data = await res.json().catch(() => null);
+    const status = data?.base_resp?.status_code;
+    if (!res.ok || (status !== undefined && status !== 0)) {
+      console.error("[ai] chat failed", res.status, status, data?.base_resp?.status_msg || "");
+      return null;
+    }
+    let out = data?.choices?.[0]?.message?.content || "";
+    out = out.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+    if (!out) {
+      console.error("[ai] chat empty content", model);
+      return null;
+    }
+    console.log("[ai] chat ok", model);
+    return out.slice(0, 1000);
+  } catch (err) {
+    console.error("[ai] chat failed", err.name === "AbortError" ? "timeout" : err.message);
+    return null;
+  }
+}
+
+// 語音辨識：回傳逐字稿；失敗（方案不含/格式/逾時）回 null
+export async function transcribeAudio(buf) {
+  const key = (process.env.MINIMAX_API_KEY || "").trim();
+  if (!key || !buf?.length) return null;
+  try {
+    const form = new FormData();
+    form.append("model", "asr-1.0");
+    form.append("response_format", "json");
+    form.append("file", new Blob([buf], { type: "audio/mp4" }), "audio.m4a");
+    const res = await fetchWithTimeout(
+      "https://api.minimax.io/v1/speech_to_text",
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, language: "zh" },
+        body: form,
+      },
+      15000
+    );
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.text) {
+      console.error("[ai] asr failed", res.status, data?.error?.type || data?.base_resp?.status_msg || "");
+      return null;
+    }
+    console.log("[ai] asr ok");
+    return String(data.text).trim() || null;
+  } catch (err) {
+    console.error("[ai] asr failed", err.name === "AbortError" ? "timeout" : err.message);
+    return null;
+  }
+}
