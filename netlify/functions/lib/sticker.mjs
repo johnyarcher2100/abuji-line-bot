@@ -234,7 +234,7 @@ export const GUIDED_STEPS = [
   { key: "outfit", question: "選裝扮風格：",
     options: ["日常潮流裝", "上班職場裝", "居家睡衣裝", "學院青春裝", "運動活力裝", "奇幻變身裝", "潮流街頭裝", "節慶限定裝", "不加裝扮"] },
   { key: "scene", question: "最後選場景氛圍：",
-    options: ["辦公室", "海邊度假", "咖啡廳", "星空下", "櫻花樹下", "純白背景"] },
+    options: ["夢幻療癒系", "爆笑漫畫系", "溫馨生活系", "霓虹潮流系", "自然清新系", "厭世戲劇系", "熱鬧節慶系", "極簡留白系", "純白背景"] },
 ];
 export function guidedQuickReply(stepIdx) {
   const step = GUIDED_STEPS[stepIdx];
@@ -266,7 +266,18 @@ export const OUTFITS = {
   "潮流街頭裝": "潮流街頭裝（Oversize衣服、墨鏡金項鍊、帽子潮鞋）",
   "節慶限定裝": "節慶限定裝（新年聖誕萬聖節情人節生日、節慶帽禮物燈籠）",
 };
+export const SCENES = {
+  "夢幻療癒系": "夢幻療癒氛圍（粉彩柔光愛心、雲朵星星花瓣、溫暖幸福浪漫）",
+  "爆笑漫畫系": "爆笑漫畫氛圍（速度線爆炸特效、震驚符號汗滴、震撼崩潰誇張）",
+  "溫馨生活系": "溫馨生活氛圍（客廳臥室咖啡廳、暖黃燈光窗景、舒服放鬆日常）",
+  "霓虹潮流系": "霓虹潮流氛圍（霓虹燈漸層光、都市夜景、酷炫神秘個性）",
+  "自然清新系": "自然清新氛圍（森林草地花朵、陽光微風落葉、清新愉快平靜）",
+  "厭世戲劇系": "厭世戲劇氛圍（烏雲雷電暴雨、黑色陰影戲劇光、絕望無奈悲傷）",
+  "熱鬧節慶系": "熱鬧節慶氛圍（煙火彩帶氣球、新年生日聖誕裝飾、歡樂慶祝祝福）",
+  "極簡留白系": "極簡留白氛圍（乾淨留白簡單線條、小型符號局部點綴、清楚俐落直接）",
+};
 export function buildSubject(data) {
+  if (data.scene && SCENES[data.scene]) data = { ...data, scene: SCENES[data.scene] };
   if (data.outfit && OUTFITS[data.outfit]) data = { ...data, outfit: OUTFITS[data.outfit] };
   if (data.subject && PROTAGONISTS[data.subject]) data = { ...data, subject: PROTAGONISTS[data.subject] };
   return [data.subject, data.outfit && data.outfit !== "不加裝扮" ? data.outfit : "",
