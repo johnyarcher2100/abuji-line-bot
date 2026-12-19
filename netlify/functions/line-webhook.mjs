@@ -378,20 +378,23 @@ async function handleMyStickers(replyToken, userId) {
         { type: "text", text: `貼圖 ${i + 1}`, weight: "bold", size: "md" },
         { type: "text", text: prompt, size: "xs", color: "#888888", wrap: true },
       ]},
-      footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
-        { type: "button", style: "primary", color: "#06C755", height: "sm",
-          action: { type: "uri", label: "下載圖片", uri: u } },
-        ...(path ? [{ type: "button", style: "secondary", height: "sm",
-          action: { type: "postback", label: "🎬 做成動態貼圖", data: `sticker:animate:${encodeURIComponent(path)}`, displayText: "做成動態貼圖" } },
-        { type: "button", style: "secondary", height: "sm",
-          action: { type: "postback", label: "✅ 選入打包", data: `sticker:pick:${encodeURIComponent(path)}`, displayText: "選入打包" } },
-        { type: "button", style: "secondary", height: "sm",
-          action: { type: "postback", label: "⭐ 設為主圖", data: `sticker:main:${encodeURIComponent(path)}`, displayText: "設為主圖" } },
-        { type: "button", style: "secondary", height: "sm",
-          action: { type: "postback", label: "🏷️ 設為標籤圖", data: `sticker:tab:${encodeURIComponent(path)}`, displayText: "設為標籤圖" } },
-        { type: "button", style: "secondary", height: "sm",
-          action: { type: "postback", label: "🗑️ 刪除這張", data: `sticker:delete:${encodeURIComponent(path)}`, displayText: "刪除這張貼圖" } }] : []),
-      ]},
+      footer: { type: "box", layout: "vertical", spacing: "sm", contents: (() => {
+        const btns = path ? [
+          { label: "🎬 動態貼圖", data: `sticker:animate:${encodeURIComponent(path)}`, text: "做成動態貼圖" },
+          { label: "✅ 選入打包", data: `sticker:pick:${encodeURIComponent(path)}`, text: "選入打包" },
+          { label: "⭐ 設為主圖", data: `sticker:main:${encodeURIComponent(path)}`, text: "設為主圖" },
+          { label: "🏷️ 設為標籤", data: `sticker:tab:${encodeURIComponent(path)}`, text: "設為標籤圖" },
+          { label: "🗑️ 刪除這張", data: `sticker:delete:${encodeURIComponent(path)}`, text: "刪除這張貼圖" },
+        ] : [];
+        const rows = [];
+        for (let j = 0; j < btns.length; j += 2) {
+          rows.push({ type: "box", layout: "horizontal", spacing: "sm",
+            contents: btns.slice(j, j + 2).map((b) => ({ type: "button", style: "secondary",
+              height: "sm", flex: 1,
+              action: { type: "postback", label: b.label, data: b.data, displayText: b.text } })) });
+        }
+        return rows;
+      })() },
     }));
     // Flex 輪播單則上限 12 張，超過就拆成多則輪播（reply 上限 5 則，含文字最多 4 輪播）
     const carousels = [];
