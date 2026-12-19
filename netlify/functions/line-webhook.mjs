@@ -441,7 +441,7 @@ async function handleMyStickers(replyToken, userId) {
         backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: u } },
       body: { type: "box", layout: "vertical", contents: [
         { type: "text", text: `貼圖 ${i + 1}`, weight: "bold", size: "md" },
-        { type: "text", text: prompt, size: "xs", color: "#888888", wrap: true },
+        { type: "text", text: prompt || "我的貼圖", size: "xs", color: "#888888", wrap: true },
       ]},
       footer: { type: "box", layout: "vertical", spacing: "sm", contents: (() => {
         const btns = path ? [
