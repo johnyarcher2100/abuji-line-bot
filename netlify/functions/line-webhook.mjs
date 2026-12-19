@@ -351,8 +351,6 @@ async function handlePackPreview(replyToken, userId) {
       footer: { type: "box", layout: "horizontal", spacing: "sm", contents: [
         { type: "button", style: "secondary", height: "sm", flex: 1,
           action: { type: "postback", label: "❌ 移除", data: `sticker:packpick:${encodeURIComponent(path)}`, displayText: "移除這張" } },
-        { type: "button", style: "secondary", height: "sm", flex: 1,
-          action: { type: "postback", label: "⭐ 主圖", data: `sticker:main:${encodeURIComponent(path)}`, displayText: "設為主圖" } },
       ]},
     });
   }
@@ -422,8 +420,6 @@ async function handleMyStickers(replyToken, userId) {
       footer: { type: "box", layout: "vertical", spacing: "sm", contents: (() => {
         const btns = path ? [
           { label: "✅ 選入", data: `sticker:packpick:${encodeURIComponent(path)}`, text: "選入打包" },
-          { label: "⭐ 主圖", data: `sticker:main:${encodeURIComponent(path)}`, text: "設為主圖" },
-          { label: "🏷️ 標籤", data: `sticker:tab:${encodeURIComponent(path)}`, text: "設為標籤圖" },
           { label: "🗑️ 刪除", data: `sticker:delete:${encodeURIComponent(path)}`, text: "刪除這張貼圖" },
         ] : [];
         const rows = [];
@@ -943,8 +939,14 @@ export default async (req, context) => {
             await reply(event.replyToken, "📦 已選滿 40 張，先在「打包」預覽移除一張，再設主圖/標籤圖。", true); return;
           } else if (kind === "main") { pack.main = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           else { pack.tab = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
+          pack.main = pack.selected[0] || null;
+          pack.tab = pack.selected[1] || pack.selected[0] || null;
           await setState(db, event.source?.userId || "", "pack", pack);
-          await handlePackPreview(event.replyToken, event.source?.userId || "");
+          const n = pack.selected.length;
+          const bar = "🟩".repeat(Math.round(n / 4)) + "⬜".repeat(10 - Math.round(n / 4));
+          await reply(event.replyToken, n >= 40
+            ? `📦 已選滿 40 張！${bar}\n輸入「打包」看預覽，或「打包下載」取得 zip。`
+            : `${kind === "packpick" ? "✅" : "⭐"} 已選入 ${n}/40 張 ${bar}\n繼續點「🖼️ 我的貼圖」選，輸入「打包」隨時看預覽。`, true);
           return;
         }
         if (data.startsWith("sticker:animate:")) {
