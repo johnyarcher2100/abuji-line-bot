@@ -937,7 +937,7 @@ export default async (req, context) => {
               remain = Math.min(imgsDel?.length || 0, 48);
             }
             const barDel = "🟩".repeat(Math.round(remain / 48 * 10)) + "⬜".repeat(10 - Math.round(remain / 48 * 10));
-            await reply(event.replyToken, `🗑️ 已刪除。我的貼圖 ${remain}/48 張 ${barDel}\n點「🖼️ 我的貼圖」繼續整理。`, true);
+            await reply(event.replyToken, `🗑️ 已刪除。我的貼圖 ${remain}/48 張 ${barDel}\n點「🖼️ 我的貼圖」繼續整理。`, false);
           } catch (err) {
             console.error("sticker delete failed", err.message);
             await reply(event.replyToken, "🗑️ 刪除失敗，請稍後再試。", true);
@@ -987,7 +987,7 @@ export default async (req, context) => {
           const bar = "🟩".repeat(Math.round(n / 4)) + "⬜".repeat(10 - Math.round(n / 4));
           await reply(event.replyToken, n >= 40
             ? `📦 已選滿 40 張！${bar}\n輸入「打包」看預覽，或「打包下載」取得 zip。`
-            : `${kind === "packpick" ? "✅" : "⭐"} 已選入 ${n}/40 張 ${bar}\n繼續點「🖼️ 我的貼圖」選，輸入「打包」隨時看預覽。`, true);
+            : `${kind === "packpick" ? "✅" : "⭐"} 已選入 ${n}/40 張 ${bar}\n繼續點「🖼️ 我的貼圖」選，輸入「打包」隨時看預覽。`, false);
           return;
         }
         if (data.startsWith("sticker:animate:")) {
