@@ -26,10 +26,23 @@ export async function findParking(lat,lng){
   return {name:p.CarParkName?.Zh_tw||p.CarParkName,lat:pos.PositionLat,lng:pos.PositionLon,spaces,fee:p.FareDescription||"",d:dist(lat,lng,pos.PositionLat,pos.PositionLon)};
  }).filter(p=>p.lat&&p.spaces>0).sort((a,b)=>a.d-b.d).slice(0,10);
 }
+// 從費率說明抽出每小時/每半小時價格，放大加粗顯示（洗歌很介意價格要大要粗）
+function feeParts(fee){
+ const text=(fee||"").trim();
+ if(!text)return{price:"費用請現場確認",rest:""};
+ const re=/(?:每半小時|半小時|每小時|每時|小時)[^0-9０-９]{0,5}[0-9０-９]+\s*元?|[0-9０-９]+\s*元\s*\/\s*(?:半)?小時|[0-9０-９]+\s*元\s*每(?:半)?小時|(?:NT\$|\$)\s*[0-9]+\s*\/\s*(?:半)?(?:小時|hr)/g;
+ const hits=[...new Set(text.match(re)||[])].slice(0,2);
+ if(!hits.length)return{price:text,rest:""};
+ let rest=text;
+ for(const h of hits)rest=rest.split(h).join("");
+ rest=rest.replace(/^[\s,，;；、\/\-—:：]+|[\s,，;；、\/\-—:：]+$/g,"").trim();
+ return{price:hits.join("・"),rest};
+}
 export function parkingFlex(list){
- return {type:"flex",altText:"附近停車場即時空位",contents:{type:"carousel",contents:list.map(p=>({type:"bubble",body:{type:"box",layout:"vertical",spacing:"sm",contents:[
+ return {type:"flex",altText:"附近停車場即時空位",contents:{type:"carousel",contents:list.map(p=>{const f=feeParts(p.fee);return{type:"bubble",body:{type:"box",layout:"vertical",spacing:"sm",contents:[
   {type:"text",text:p.name,weight:"bold",size:"md",wrap:true},
   {type:"text",text:`🚗 剩 ${p.spaces} 位・${p.d<1000?Math.round(p.d)+"m":(p.d/1000).toFixed(1)+"km"}`,size:"sm",color:"#06C755"},
-  {type:"text",text:p.fee||"費用請現場確認",size:"xs",color:"#888888",wrap:true}]},
-  footer:{type:"box",layout:"vertical",contents:[{type:"button",style:"primary",color:"#06C755",action:{type:"uri",label:"🧭 導航去",uri:`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}}]}}))}};
+  {type:"text",text:`💰 ${f.price}`,size:"xl",weight:"bold",color:"#D84315",wrap:true},
+  ...(f.rest?[{type:"text",text:f.rest,size:"xs",color:"#888888",wrap:true}]:[])]},
+  footer:{type:"box",layout:"vertical",contents:[{type:"button",style:"primary",color:"#06C755",action:{type:"uri",label:"🧭 導航去",uri:`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}}]}}})}};
 }
