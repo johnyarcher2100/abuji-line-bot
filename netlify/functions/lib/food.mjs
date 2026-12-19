@@ -1,10 +1,7 @@
-// 阿布吉找美食：OpenStreetMap Nominatim (免金鑰) + 使用者位置 -> 最近10個美食點
+// 阿布吉找美食：OpenStreetMap Nominatim (免金鑰) + 品質過濾 -> 附近10個美食點
 import { dist } from "./parking.mjs";
-// hero 圖片：優先 extratags 的實景圖（image / wikimedia_commons），沒有就用 OSM 圖磚（zoom 16，餐廳所在格）
-// staticmap.openstreetmap.de 連不上已實測，tile.openstreetmap.org 可連
 export function osmTileUrl(lat,lng){
- const z=16,n=2**z;
- const latRad=lat*Math.PI/180;
+ const z=16,n=2**z,latRad=lat*Math.PI/180;
  const x=Math.floor((lng+180)/360*n);
  const y=Math.floor((1-Math.log(Math.tan(latRad)+1/Math.cos(latRad))/Math.PI)/2*n);
  return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
@@ -14,31 +11,54 @@ function wikimediaUrl(v){
  const s=String(v).trim();
  if(/^https?:\/\//i.test(s))return s.replace(/^http:\/\//i,"https://");
  const name=s.replace(/^File:/i,"").trim();
- if(!name)return "";
- return `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(name.replace(/ /g,"_"))}?width=600`;
+ return name?`https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(name.replace(/ /g,"_"))}?width=600`:"";
 }
 export function heroImage(e,lat,lng){
  const tags=(e&&e.extratags)||{};
- const img=tags.image?wikimediaUrl(tags.image):"";
- if(img)return img;
- const wm=tags.wikimedia_commons?wikimediaUrl(tags.wikimedia_commons):"";
- if(wm)return wm;
- return osmTileUrl(lat,lng);
+ return (tags.image&&wikimediaUrl(tags.image))||(tags.wikimedia_commons&&wikimediaUrl(tags.wikimedia_commons))||osmTileUrl(lat,lng);
 }
+// 排除：便利商店、速食/連鎖低品質感、無店名/太短/通用名
+const BLOCK=/7-?ELEVEN|統一超商|全家|FamilyMart|萊爾富|OK超商|麥當勞|McDonald|肯德基|KFC|摩斯|MOS Burger|漢堡王|Burger King|必勝客|Pizza Hut|達美樂|Domino|subway|星巴克|Starbucks|路易莎|Louisa|85度C|清心|五十嵐|CoCo|迷客夏|大苑子|50嵐|喫茶小舖|春水堂|八方雲集|四海遊龍|三媽|爭鮮|藏壽司|壽司郎/i;
+const GENERIC=/^(餐廳|小吃|小吃店|飲食店|美食|咖啡|咖啡店|早餐|早餐店|麵店|飯店|restaurant|cafe|food)$/i;
 export async function findFood(lat,lng){
- const viewbox=`${lng-0.04},${lat+0.03},${lng+0.04},${lat-0.03}`;
- const url=`https://nominatim.openstreetmap.org/search?q=restaurant&format=json&limit=30&extratags=1&viewbox=${viewbox}&bounded=1`;
- const r=await fetch(url,{headers:{"User-Agent":"abuji-line-bot"}});
- if(!r.ok)throw new Error(`Nominatim ${r.status}`);
- const data=await r.json();
- const list=(Array.isArray(data)?data:[]).map(e=>{
-  const la=parseFloat(e.lat),lo=parseFloat(e.lon);
-  const name=e.name||String(e.display_name||"").split(",")[0].trim();
-  // display_name 去掉店名後當地址
-  const address=String(e.display_name||"").split(",").slice(1).map(s=>s.trim()).filter(Boolean).join("");
-  return{name,lat:la,lng:lo,address,phone:"",open:"",img:heroImage(e,la,lo),cls:e.type&&e.type!=="restaurant"?e.type:"",
-   d:(isFinite(la)&&isFinite(lo))?dist(lat,lng,la,lo):Infinity}})
-  .filter(p=>p.name&&isFinite(p.lat)&&isFinite(p.lng)).sort((a,b)=>a.d-b.d).slice(0,10);
+ const viewbox=`${lng-0.05},${lat+0.04},${lng+0.05},${lat-0.04}`;
+ const seen=new Map();
+ await Promise.all(["restaurant","cafe"].map(async q=>{
+  const url=`https://nominatim.openstreetmap.org/search?q=${q}&format=json&limit=50&extratags=1&viewbox=${viewbox}&bounded=1`;
+  try{
+   const r=await fetch(url,{headers:{"User-Agent":"abuji-line-bot"}});
+   if(!r.ok)return;
+   for(const e of await r.json()){
+    const la=parseFloat(e.lat),lo=parseFloat(e.lon);
+    const name=(e.name||String(e.display_name||"").split(",")[0]).trim();
+    if(!name||name.length<2||GENERIC.test(name)||BLOCK.test(name))continue;
+    if(!["amenity","tourism","shop"].includes(e.class))continue;
+    if(!["restaurant","cafe","fast_food","food_court","bar","pub"].includes(e.type))continue;
+    const key=`${e.osm_type||""}${e.osm_id||name}`;
+    if(seen.has(key))continue;
+    const tags=e.extratags||{};
+    // 品質分：資料越完整越像認真經營的店
+    let quality=0;
+    if(tags.cuisine)quality+=2;
+    if(tags.opening_hours)quality+=2;
+    if(tags.website||tags["contact:website"])quality+=2;
+    if(tags.phone||tags["contact:phone"])quality+=1;
+    if(tags.image||tags.wikimedia_commons||tags.wikidata)quality+=2;
+    if(e.type==="restaurant")quality+=1;
+    if(e.type==="fast_food")quality-=2;
+    if(e.type==="cafe")quality-=1;
+    const d=dist(lat,lng,la,lo);
+    const importance=Number(e.importance)||0;
+    // 有效距離：品質每分抵 250m，importance 加權
+    const score=d-quality*250-importance*200000;
+    const address=String(e.display_name||"").split(",").slice(1).map(s=>s.trim()).filter(Boolean).join("");
+    seen.set(key,{name,lat:la,lng:lo,address,phone:tags.phone||tags["contact:phone"]||"",
+     open:tags.opening_hours||"",img:heroImage(e,la,lo),cls:tags.cuisine||(e.type!=="restaurant"?e.type:""),d,quality,score});
+   }
+  }catch{}
+ }));
+ const list=[...seen.values()].sort((a,b)=>a.score-b.score).slice(0,10)
+  .sort((a,b)=>a.d-b.d);
  if(!list.length)throw new Error("Nominatim no results");
  return list;
 }
