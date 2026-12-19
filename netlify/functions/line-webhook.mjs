@@ -467,8 +467,8 @@ async function handleMyStickers(replyToken, userId) {
       ]},
       footer: { type: "box", layout: "vertical", spacing: "sm", contents: (() => {
         const btns = path ? [
-          { label: "✅ 選入", data: `sticker:packpick:${encodeURIComponent(path)}`, text: "選入打包" },
-          { label: "🗑️ 刪除", data: `sticker:delete:${encodeURIComponent(path)}`, text: "刪除這張貼圖" },
+          { label: "✅ 入選", data: `sticker:packpick:${encodeURIComponent(path)}`, text: "入選打包" },
+          { label: "🗑️ 剔除", data: `sticker:delete:${encodeURIComponent(path)}`, text: "剔除這張貼圖" },
         ] : [];
         const rows = [];
         for (let j = 0; j < btns.length; j += 2) {
@@ -1024,10 +1024,10 @@ export default async (req, context) => {
               remain = Math.min(imgsDel?.length || 0, 48);
             }
             const barDel = "🟩".repeat(Math.round(remain / 48 * 10)) + "⬜".repeat(10 - Math.round(remain / 48 * 10));
-            await reply(event.replyToken, `🗑️ 已刪除。我的貼圖 ${remain}/48 張 ${barDel}\n點「🖼️ 我的貼圖」繼續整理。`, true);
+            await reply(event.replyToken, `🗑️ 已剔除。我的貼圖 ${remain}/48 張 ${barDel}\n點「🖼️ 我的貼圖」繼續整理。`, true);
           } catch (err) {
             console.error("sticker delete failed", err.message);
-            await reply(event.replyToken, "🗑️ 刪除失敗，請稍後再試。", true);
+            await reply(event.replyToken, "🗑️ 剔除失敗，請稍後再試。", true);
           }
           return;
         }
@@ -1058,6 +1058,12 @@ export default async (req, context) => {
                 body: JSON.stringify({ bucketId: "sticker-images", sourceKey: path, destinationKey: packPath }),
               }).catch(() => null);
               pack.selected.push(cp && (cp.ok || cp.status === 409) ? packPath : path);
+              // 入選後從我的貼圖區刪掉原圖，打包區的複製份保留等滿 40 下載
+              if (cp && (cp.ok || cp.status === 409)) {
+                await fetch(`${supaBase}/storage/v1/object/sticker-images/${path}`,
+                  { method: "DELETE", headers }).catch(() => {});
+                await db.rest(`sticker_images?storage_path=eq.${encodeURIComponent(path)}`, { method: "DELETE" }).catch(() => {});
+              }
             }
           } else if (!pack.selected.includes(path) && pack.selected.length >= 40) {
             await reply(event.replyToken, "📦 已選滿 40 張，先在「打包」預覽移除一張，再設主圖/標籤圖。", true); return;
@@ -1074,7 +1080,7 @@ export default async (req, context) => {
           const bar = "🟩".repeat(Math.round(n / 4)) + "⬜".repeat(10 - Math.round(n / 4));
           await reply(event.replyToken, n >= 40
             ? `📦 已選滿 40 張！${bar}\n輸入「打包」看預覽，或「打包下載」取得 zip。`
-            : `${kind === "packpick" ? "✅" : "⭐"} 已選入 ${n}/40 張 ${bar}\n繼續點「🖼️ 我的貼圖」選，輸入「打包」隨時看預覽。`, true);
+            : `${kind === "packpick" ? "✅" : "⭐"} 已入選 ${n}/40 張 ${bar}\n繼續點「🖼️ 我的貼圖」選，輸入「打包」隨時看預覽。`, true);
           return;
         }
         if (data.startsWith("sticker:animate:")) {
