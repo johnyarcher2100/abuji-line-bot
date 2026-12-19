@@ -381,7 +381,7 @@ async function handleMyStickers(replyToken, userId) {
       footer: { type: "box", layout: "vertical", spacing: "sm", contents: (() => {
         const btns = path ? [
           { label: "🎬 動態", data: `sticker:animate:${encodeURIComponent(path)}`, text: "做成動態貼圖" },
-          { label: "✅ 選入", data: `sticker:pick:${encodeURIComponent(path)}`, text: "選入打包" },
+          { label: "✅ 選入", data: `sticker:packpick:${encodeURIComponent(path)}`, text: "選入打包" },
           { label: "⭐ 主圖", data: `sticker:main:${encodeURIComponent(path)}`, text: "設為主圖" },
           { label: "🏷️ 標籤", data: `sticker:tab:${encodeURIComponent(path)}`, text: "設為標籤圖" },
           { label: "🗑️ 刪除", data: `sticker:delete:${encodeURIComponent(path)}`, text: "刪除這張貼圖" },
@@ -850,13 +850,13 @@ export default async (req, context) => {
           }
           return;
         }
-        if (data.startsWith("sticker:pick:") || data.startsWith("sticker:main:") || data.startsWith("sticker:tab:")) {
+        if (data.startsWith("sticker:packpick:") || data.startsWith("sticker:main:") || data.startsWith("sticker:tab:")) {
           const kind = data.split(":")[1];
-          const path = decodeURIComponent(data.slice(13));
+          const path = decodeURIComponent(data.slice(data.indexOf(":", 8) + 1));
           const db = getClient();
           const st = await getState(db, userId);
           const pack = st?.step === "pack" ? st.data : { selected: [], main: null, tab: null };
-          if (kind === "pick") {
+          if (kind === "packpick") {
             if (pack.selected.includes(path)) pack.selected = pack.selected.filter((p) => p !== path);
             else if (pack.selected.length >= 40) { await reply(event.replyToken, "📦 已選滿 40 張，先取消一張再選。輸入「打包」看狀態。", true); return; }
             else pack.selected.push(path);
