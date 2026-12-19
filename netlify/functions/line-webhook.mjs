@@ -269,13 +269,11 @@ async function handleStickerEntry(replyToken, userId) {
   try {
     const db = getClient();
     const user = await ensureStickerUser(db, userId);
+    await setState(db, userId, "mode", { mode: "set" });
     await replyMessages(replyToken, [{
       type: "text",
-      text: `🎨 歡迎來到貼圖大亨！\n免費生成專屬貼圖。\n\n想做哪一種？`,
-      quickReply: { items: [
-        { type: "action", action: { type: "postback", label: "🖼️ 單張（2 張）", data: "sticker:mode:single", displayText: "單張" } },
-        { type: "action", action: { type: "postback", label: "🎁 一組 12 張", data: "sticker:mode:set", displayText: "一組 12 張" } },
-      ]},
+      text: `🎨 歡迎來到貼圖大亨！免費生成專屬貼圖，一次一組 12 張。\n\n先選一個風格：`,
+      quickReply: styleQuickReply(),
     }], false);
   } catch (err) {
     console.error("sticker entry failed", err.message);
@@ -291,7 +289,7 @@ async function handleStickerStyle(replyToken, userId, style) {
     // 照片先傳、還沒選風格的：選完風格直接接裝扮，不跳回選主角把照片弄丟
     if (prev?.step === "awaiting_photo_style" && prev?.data?.photoUrl) {
       await setState(db, userId, "guided",
-        { ...prev.data, style, step: 1, mode: prev.data.mode || "single" });
+        { ...prev.data, style, step: 1, mode: "set" });
       await replyMessages(replyToken, [{
         type: "text",
         text: `${STYLES[style]?.label || ""} 好選擇！\n\n${GUIDED_STEPS[1].question}`,
@@ -299,7 +297,7 @@ async function handleStickerStyle(replyToken, userId, style) {
       }], false);
       return;
     }
-    await setState(db, userId, "guided", { style, step: 0, mode: prev?.data?.mode || "single" });
+    await setState(db, userId, "guided", { style, step: 0, mode: "set" });
     await replyMessages(replyToken, [{
       type: "text",
       text: `${STYLES[style]?.label || ""} 好選擇！\n\n${GUIDED_STEPS[0].question}`,
@@ -330,7 +328,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
         quickReply: guidedQuickReply(next),
       }], false);
     } else {
-      await handleStickerSubject(replyToken, userId, buildSubject(data), data.style || "korean", context, data.mode || "single", data.photoUrl || null);
+      await handleStickerSubject(replyToken, userId, buildSubject(data), data.style || "korean", context, "set", data.photoUrl || null);
     }
   } catch (err) {
     console.error("sticker pick failed", err.message);
@@ -794,10 +792,10 @@ export default async (req, context) => {
             // 狀態被洗掉或直接傳照片進來：先補選風格（模式沒記錄就明說用單張 2 張），
             // 不要默默用預設風格生成，用戶會以為選的風格被吃掉
             await setState(db, uid, "awaiting_photo_style",
-              { ...baseData, mode: prevData.mode || "single" });
+              { ...baseData, mode: "set" });
             await replyMessages(event.replyToken, [{
               type: "text",
-              text: `📸 收到照片！先選一個風格（${prevData.mode === "set" ? "一組 12 張" : "單張 2 張"}）：`,
+              text: `📸 收到照片！先選一個風格（一組 12 張）：`,
               quickReply: styleQuickReply(),
             }], false);
           } else {
