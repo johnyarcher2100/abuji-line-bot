@@ -33,7 +33,7 @@ import {
 } from "./lib/coupon.mjs";
 import {
   STYLES, ensureStickerUser, getState, setState, clearState,
-  checkQuota, consumeQuota, generateStickers, storeStickerImage, signStickerImage, scanStickerStorage, styleQuickReply,
+  checkQuota, consumeQuota, generateStickers, storeStickerImage, signStickerImage, signStickerImages, scanStickerStorage, styleQuickReply,
   GUIDED_STEPS, guidedQuickReply, buildSubject, buildPackZip,
 } from "./lib/sticker.mjs";
 
@@ -331,7 +331,7 @@ async function handlePackPreview(replyToken, userId) {
     await reply(replyToken, "📦 還沒選任何貼圖。在「🖼️ 我的貼圖」按「✅ 選入」開始挑選。", true);
     return;
   }
-  const signed = await Promise.all(pack.selected.map((p) => signStickerImage(p).catch(() => null)));
+  const signed = await signStickerImages(pack.selected);
   const bubbles = [];
   for (let i = 0; i < pack.selected.length; i++) {
     const path = pack.selected[i];
@@ -356,9 +356,9 @@ async function handlePackPreview(replyToken, userId) {
     carousels.push({ type: "flex", altText: "打包預覽",
       contents: { type: "carousel", contents: bubbles.slice(i, i + 12) } });
   await replyMessages(replyToken, [
-    ...(bubbles.length <= 36 ? [{ type: "text",
+    ...([{ type: "text",
       text: `📦 打包預覽：已選 ${pack.selected.length}/40 張${pack.main ? "，主圖已設" : ""}${pack.tab ? "，標籤圖已設" : ""}。左右滑確認，不喜歡按「❌ 移除」。` +
-        (pack.selected.length >= 40 ? "已滿 40 張，輸入「打包下載」取得 zip！" : `還差 ${40 - pack.selected.length} 張。`) }] : []),
+        (pack.selected.length >= 40 ? "已滿 40 張，輸入「打包下載」取得 zip！" : `還差 ${40 - pack.selected.length} 張。`) }]),
     ...carousels.slice(0, 4),
   ], true);
 }
@@ -367,7 +367,7 @@ async function handleMyStickers(replyToken, userId) {
   try {
     const db = getClient();
     const sets = await db.select("sticker_sets",
-      `line_user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=20`);
+      `line_user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=60`);
     if (!sets?.length) {
       await reply(replyToken, "🖼️ 你還沒有生成過貼圖，點「🎨 做貼圖」做第一組吧！", true);
       return;
@@ -390,10 +390,10 @@ async function handleMyStickers(replyToken, userId) {
     const promptBySet = Object.fromEntries(doneSets.map((x) => [x.id, x.prompt || ""]));
     const allImgs = doneSets.length ? await db.select("sticker_images",
       `set_id=in.(${doneSets.map((x) => x.id).join(",")})&order=created_at.desc&limit=48`) : [];
-    const urls = (await Promise.all((allImgs || []).map(async (im) => {
-      try { return { url: await signStickerImage(im.storage_path),
-        prompt: promptBySet[im.set_id] || "", path: im.storage_path }; } catch { return null; }
-    }))).filter(Boolean);
+    const signedUrls = await signStickerImages((allImgs || []).map((im) => im.storage_path));
+    const urls = (allImgs || []).map((im, i) => signedUrls[i]
+      ? { url: signedUrls[i], prompt: promptBySet[im.set_id] || "", path: im.storage_path }
+      : null).filter(Boolean);
     if (!urls.length) {
       // 資料表沒紀錄就掃 Storage（原貼圖大亨的作法）
       try {
@@ -439,7 +439,7 @@ async function handleMyStickers(replyToken, userId) {
         contents: { type: "carousel", contents: bubbles.slice(i, i + 12) } });
     }
     await replyMessages(replyToken, [
-      ...(bubbles.length <= 48 ? [{ type: "text", text: `🖼️ 你做過的貼圖都在這裡（共 ${bubbles.length} 張），左右滑看，點下載可儲存。` }] : []),
+      ...(bubbles.length <= 48 ? [{ type: "text", text: `🖼️ 你做過的貼圖都在這裡（共 ${bubbles.length} 張），左右滑看，點圖片看大圖。` }] : []),
       ...carousels.map((c, i) => i === carousels.length - 1
         ? { ...c, quickReply: { items: quickReplyItems() } } : c),
     ]);
@@ -878,6 +878,14 @@ export default async (req, context) => {
             await fetch(`${supaBase}/storage/v1/object/sticker-images/${path}`,
               { method: "DELETE", headers }).catch(() => {});
             await db.rest(`sticker_images?storage_path=eq.${encodeURIComponent(path)}`, { method: "DELETE" }).catch(() => {});
+            const stDel = await getState(db, event.source?.userId || "").catch(() => null);
+            if (stDel?.step === "pack") {
+              const pk = stDel.data;
+              pk.selected = (pk.selected || []).filter((p) => p !== path);
+              if (pk.main === path) pk.main = null;
+              if (pk.tab === path) pk.tab = null;
+              await setState(db, event.source?.userId || "", "pack", pk).catch(() => {});
+            }
             await reply(event.replyToken, "🗑️ 已刪除這張貼圖。點「🖼️ 我的貼圖」看剩下的。", true);
           } catch (err) {
             console.error("sticker delete failed", err.message);
@@ -892,9 +900,15 @@ export default async (req, context) => {
           const st = await getState(db, event.source?.userId || "");
           const pack = st?.step === "pack" ? st.data : { selected: [], main: null, tab: null };
           if (kind === "packpick") {
-            if (pack.selected.includes(path)) pack.selected = pack.selected.filter((p) => p !== path);
+            if (pack.selected.includes(path)) {
+              pack.selected = pack.selected.filter((p) => p !== path);
+              if (pack.main === path) pack.main = null;
+              if (pack.tab === path) pack.tab = null;
+            }
             else if (pack.selected.length >= 40) { await reply(event.replyToken, "📦 已選滿 40 張，先取消一張再選。輸入「打包」看狀態。", true); return; }
             else pack.selected.push(path);
+          } else if (!pack.selected.includes(path) && pack.selected.length >= 40) {
+            await reply(event.replyToken, "📦 已選滿 40 張，先在「打包」預覽移除一張，再設主圖/標籤圖。", true); return;
           } else if (kind === "main") { pack.main = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           else { pack.tab = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           await setState(db, event.source?.userId || "", "pack", pack);

@@ -22,9 +22,24 @@ const EXPRESSIONS = [
   { emotion: "吃土", face: "teary eyes, pouting", body: "sitting on ground holding a bowl of dirt", effect: "empty wallet beside", text: "吃土吧", scene: "broke after shopping too much" },
   { emotion: "躲藏", face: "only eyes peeking, nervous", body: "hiding under a blanket with just head out", effect: "sweat drop", text: "躲好躲滿", scene: "hiding from work or trouble" },
   { emotion: "懂了", face: "bright understanding eyes, nodding smile", body: "holding an open notebook and pen", effect: "light bulb above head", text: "懂了", scene: "finally understanding something" },
+  { emotion: "大笑", face: "eyes squeezed shut, tears of laughter, wide open mouth", body: "holding belly, leaning back laughing", effect: "ha-ha marks and tears", text: "太好笑了", scene: "laughing at a funny message" },
+  { emotion: "警告", face: "pinching nose, rolling eyes, annoyed", body: "one hand raised in a stop gesture", effect: "anger vein mark", text: "別逼我出手", scene: "warning someone not to push it" },
+  { emotion: "愛心攻擊", face: "blushing, heart-shaped eyes, sweet smile", body: "hugging a big heart, scattering flower petals", effect: "floating hearts and petals", text: "愛心攻擊", scene: "sending love to someone" },
+  { emotion: "掰掰", face: "cheerful smile, one eye winking", body: "waving one hand high, small hop", effect: "sparkles", text: "掰掰", scene: "saying goodbye" },
 ];
-const CHARACTER_BIBLE = "Fixed character rule: the user-chosen protagonist is the ONLY character identity. Invent a complete, consistent design for THAT protagonist (face shape, eyes, cheeks, hairstyle or fur, signature accessory or hat, outfit, main colors, age feel and proportions) and keep it identical in every sticker: never change hairstyle, face, outfit or accessory between stickers. Different protagonists each have their own fixed design; do not turn every protagonist into the same girl. Example only: if the protagonist is a cute little girl, fix her as an ultra-cute 3D chibi girl with round face, big eyes, pink cheeks, fluffy curly brown hair, straw sun hat with pink ribbon and flowers, pink floral summer outfit. Premium 3D figure texture, soft lighting.";
-const STYLE_BIBLE = "High-quality 3D Chibi Character, premium cute figure, Pixar-inspired rendering, detailed materials, vivid yet soft colors, rich expressive character design.";
+// 單張模式每次從情境池抽不同組合，不要永遠只出池裡前兩張。
+export function pickStickerExpressions(count = STICKERS_PER_SET, random = Math.random) {
+  const pool = [...EXPRESSIONS];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, count);
+}
+// 主角範例只示範「固定設定」的方法，不是把每個主角都套成同一個女孩；
+// 畫風跟著用戶選的風格走（可愛風才是 3D chibi，動漫/像素/簡約各走各的），
+// 不要在這裡再強制 3D，否則會跟用戶選的風格互相打架。
+const CHARACTER_BIBLE = "Fixed character rule: the user-chosen protagonist is the ONLY character identity. Invent a complete, consistent design for THAT protagonist (face shape, eyes, cheeks, hairstyle or fur, signature accessory or hat, outfit, main colors, age feel and proportions) and keep it identical in every sticker: never change hairstyle, face, outfit or accessory between stickers. Different protagonists each have their own fixed design; do not turn every protagonist into the same girl. Example only: if the protagonist is a cute little girl, fix her with round face, big eyes, pink cheeks, fluffy curly brown hair, straw sun hat with pink ribbon and flowers, pink floral summer outfit, rendered in the selected style.";
 
 // ── Supabase（沿用 coupon 的 client 介面：select/insert/upsert/update）──
 export async function ensureStickerUser(db, userId) {
@@ -87,7 +102,7 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   const promptFor = (e) => [
     `Create one LINE sticker with strong emotional expression, humorous and instantly readable at small size.`,
     CHARACTER_BIBLE,
-    `User subject/theme: ${subject}. Style: ${s.prompt}. ${STYLE_BIBLE}`,
+    `User subject/theme: ${subject}. Style: ${s.prompt}. Rich expressive character design.`,
     `Funny everyday scenario: ${e.scene}. Emotion: ${e.emotion}. Facial expression: ${e.face}. Body action: ${e.body}. The pose must clearly convey the emotion; never reuse the same pose.`,
     `Special effects: ${e.effect}.`,
     `Sticker text: write exactly the Taiwan Traditional Chinese text 「${e.text}」 in bold, round, cute, clearly readable font, placed below or beside the character without covering the character. The text must match the action. No wrong characters, no garbled text, no other text.`,
@@ -108,13 +123,15 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   ];
 
   // 2 張直接並行生成（不探測），趕在 Netlify 30 秒時限內存進 Supabase
+  // 情境每次隨機抽 2 個不同梗；MiniMax 失敗退回中轉站時用同一組，不重抽。
+  const picked = pickStickerExpressions();
   console.log("[sticker] calling MiniMax-H3-Image");
   let settled = await Promise.allSettled(
-    EXPRESSIONS.slice(0, STICKERS_PER_SET).map((expr) => minimaxImage(promptFor(expr))));
+    picked.map((expr) => minimaxImage(promptFor(expr))));
   if (!settled.some((r) => r.status === "fulfilled")) {
     console.log("[sticker] MiniMax failed, fallback relay gpt-image-2:", settled[0].reason?.message);
     settled = await Promise.allSettled(
-      EXPRESSIONS.slice(0, STICKERS_PER_SET).map((expr) => attempts[0].run(expr)));
+      picked.map((expr) => attempts[0].run(expr)));
   }
   const urls = settled.filter((r) => r.status === "fulfilled").map((r) => r.value);
   if (!urls.length) throw settled[0].reason;
@@ -234,6 +251,31 @@ export async function signStickerImage(path, fetchImpl = fetch) {
   const data = await sign.json();
   const signed = data.signedURL || data.signedUrl;
   return signed.startsWith("http") ? signed : `${base}/storage/v1${signed}`;
+}
+
+// 批次簽名：48 張圖一次請求，避免逐張簽名讓 reply token 逾時；失敗退回逐張並行
+export async function signStickerImages(paths, fetchImpl = fetch) {
+  if (!paths.length) return [];
+  const base = String(process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const isJwt = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(key.trim());
+  const headers = { apikey: key, "Content-Type": "application/json",
+    ...(isJwt ? { Authorization: `Bearer ${key}` } : {}) };
+  try {
+    const res = await fetchImpl(`${base}/storage/v1/object/sign/sticker-images`, {
+      method: "POST", headers,
+      body: JSON.stringify({ expiresIn: 7 * 24 * 3600, paths }),
+    });
+    if (!res.ok) throw new Error(`storage batch sign ${res.status}`);
+    const rows = await res.json();
+    const byPath = new Map((rows || []).map((r) => [r.path, r.signedURL || r.signedUrl]));
+    return paths.map((p) => {
+      const signed = byPath.get(p);
+      return signed ? (signed.startsWith("http") ? signed : `${base}/storage/v1${signed}`) : null;
+    });
+  } catch {
+    return Promise.all(paths.map((p) => signStickerImage(p, fetchImpl).catch(() => null)));
+  }
 }
 
 // 原貼圖大亨的作法：資料表沒紀錄時，直接掃 Storage 資料夾找圖
@@ -417,7 +459,7 @@ export async function generateStickerSheet({ style, subject, fetchImpl = fetch }
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
   const s = STYLES[style] || STYLES.cute;
   const prompt = `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white background. ` +
-    `${CHARACTER_BIBLE} User subject/theme: ${subject}. Style: ${s.prompt}. ${STYLE_BIBLE} ` +
+    `${CHARACTER_BIBLE} User subject/theme: ${subject}. Style: ${s.prompt}. Rich expressive character design. ` +
     `Keep the exact same character identity in every cell: identical face outline, eyes, mouth style, body proportions, clothing, accessories, main colors and line style. Change only the facial expression and body pose per cell. ` +
     `Each cell contains exactly one complete character, centered, with generous white space around it, never touching neighboring cells, never cropped. ` +
     `No grid lines, no borders, no shadows, no background scenery, no extra characters, no merged characters. ` +

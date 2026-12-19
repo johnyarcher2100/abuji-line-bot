@@ -84,14 +84,18 @@ export default async (req) => {
     try {
       const allSets = await db.select("sticker_sets",
         `line_user_id=eq.${encodeURIComponent(userId)}&status=eq.done&order=created_at.desc&limit=100`);
-      let count = 0; const supaBase = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+      let count = 0;
+      const packState = await db.select("sticker_state",
+        `line_user_id=eq.${encodeURIComponent(userId)}`).catch(() => []);
+      const packData = packState?.[0]?.step === "pack" ? packState[0].data : {};
+      const protectedPaths = new Set([...(packData.selected || []), packData.main, packData.tab].filter(Boolean)); const supaBase = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
       const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
       const headers = key.startsWith("sb_") ? { apikey: key } : { apikey: key, Authorization: `Bearer ${key}` };
       for (const set of allSets || []) {
         const imgs = await db.select("sticker_images", `set_id=eq.${set.id}&order=idx.asc`);
         for (const im of imgs || []) {
           count++;
-          if (count > 48) {
+          if (count > 48 && !protectedPaths.has(im.storage_path)) {
             await fetch(`${supaBase}/storage/v1/object/sticker-images/${im.storage_path}`,
               { method: "DELETE", headers }).catch(() => {});
             await db.rest(`sticker_images?id=eq.${im.id}`, { method: "DELETE" }).catch(() => {});
