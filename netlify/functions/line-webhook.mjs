@@ -328,7 +328,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
 }
 
 
-async function handlePackPreview(replyToken, userId) {
+async function handlePackPreview(replyToken, userId, stage = null) {
   const db = getClient();
   const st = await getState(db, userId);
   const pack = st?.step === "pack" ? st.data : { selected: [], main: null, tab: null };
@@ -349,8 +349,14 @@ async function handlePackPreview(replyToken, userId) {
       body: { type: "box", layout: "vertical", contents: [
         { type: "text", text: `已選 ${i + 1}${tags ? " " + tags : ""}`, weight: "bold", size: "md" } ]},
       footer: { type: "box", layout: "horizontal", spacing: "sm", contents: [
-        { type: "button", style: "secondary", height: "sm", flex: 1,
-          action: { type: "postback", label: "❌ 移除", data: `sticker:packpick:${encodeURIComponent(path)}`, displayText: "移除這張" } },
+        stage === "main"
+          ? { type: "button", style: "primary", height: "sm", flex: 1,
+              action: { type: "postback", label: "⭐ 選這張主圖", data: `sticker:main:${encodeURIComponent(path)}`, displayText: "這張當主圖" } }
+          : stage === "tab"
+          ? { type: "button", style: "primary", height: "sm", flex: 1,
+              action: { type: "postback", label: "🏷️ 選這張標籤", data: `sticker:tab:${encodeURIComponent(path)}`, displayText: "這張當標籤圖" } }
+          : { type: "button", style: "secondary", height: "sm", flex: 1,
+              action: { type: "postback", label: "❌ 移除", data: `sticker:packpick:${encodeURIComponent(path)}`, displayText: "移除這張" } },
       ]},
     });
   }
@@ -360,8 +366,10 @@ async function handlePackPreview(replyToken, userId) {
       contents: { type: "carousel", contents: bubbles.slice(i, i + 12) } });
   await replyMessages(replyToken, [
     ...([{ type: "text",
-      text: `📦 打包預覽：已選 ${pack.selected.length}/40 張${pack.main ? "，主圖已設" : ""}${pack.tab ? "，標籤圖已設" : ""}。左右滑確認，不喜歡按「❌ 移除」。` +
-        (pack.selected.length >= 40 ? "已滿 40 張，輸入「打包下載」取得 zip！" : `還差 ${40 - pack.selected.length} 張。`) }]),
+      text: stage === "main" ? "📦 已滿 40 張！第一步：左右滑，選一張當主圖（商店主視覺 240×240）。"
+        : stage === "tab" ? "⭐ 主圖確定！第二步：選一張當標籤圖（聊天室標籤 96×74）。"
+        : `📦 打包預覽：已選 ${pack.selected.length}/40 張。左右滑確認，不喜歡按「❌ 移除」。` +
+          (pack.selected.length >= 40 ? "已滿 40 張，輸入「打包」選主圖標籤。" : `還差 ${40 - pack.selected.length} 張。`) }]),
     ...carousels.slice(0, 4),
   ], true);
 }
@@ -833,6 +841,10 @@ export default async (req, context) => {
                 await reply(event.replyToken, "📦 打包失敗，請稍後再輸入「打包下載」試一次。", true);
               }
             }
+          } else if (pack.selected.length >= 40 && !pack.main) {
+            await handlePackPreview(event.replyToken, userId, "main");
+          } else if (pack.selected.length >= 40 && !pack.tab) {
+            await handlePackPreview(event.replyToken, userId, "tab");
           } else {
             await handlePackPreview(event.replyToken, userId);
           }
@@ -939,9 +951,13 @@ export default async (req, context) => {
             await reply(event.replyToken, "📦 已選滿 40 張，先在「打包」預覽移除一張，再設主圖/標籤圖。", true); return;
           } else if (kind === "main") { pack.main = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           else { pack.tab = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
-          pack.main = pack.selected[0] || null;
-          pack.tab = pack.selected[1] || pack.selected[0] || null;
           await setState(db, event.source?.userId || "", "pack", pack);
+          if (kind === "main") { await handlePackPreview(event.replyToken, event.source?.userId || "", "tab"); return; }
+          if (kind === "tab") {
+            await reply(event.replyToken, "🏷️ 標籤圖確定！主圖＋標籤＋40 張都齊了，輸入「打包下載」取得 zip（01–40.png＋main.png＋tab.png）。", true);
+            return;
+          }
+          if (pack.selected.length >= 40) { await handlePackPreview(event.replyToken, event.source?.userId || "", "main"); return; }
           const n = pack.selected.length;
           const bar = "🟩".repeat(Math.round(n / 4)) + "⬜".repeat(10 - Math.round(n / 4));
           await reply(event.replyToken, n >= 40
