@@ -900,6 +900,13 @@ export default async (req, context) => {
       } else if (event.type === "message" && event.message?.type === "text") {
         const userId = event.source?.userId || "";
         const rawText = normalize(event.message.text);
+        // 選單/功能指令優先於所有等待狀態：先清掉位置意圖，避免之後傳位置被舊意圖誤判
+        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓"];
+        const isMenuCommand = MENU_COMMANDS.includes(rawText);
+        if (isMenuCommand && userId && !["找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位"].includes(rawText)) {
+          try { const db=getClient(); const prev=await getState(db,userId).catch(()=>null);
+            if (prev?.data?.locIntent) await setState(db,userId,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
+        }
         // 分享好友：給加好友連結 + 一鍵分享
         if (rawText === "分享好友") {
           await reply(event.replyToken,
@@ -950,7 +957,9 @@ export default async (req, context) => {
         if (userId) {
           let u = null;
           try { u = await getUser(getClient(), userId); } catch { u = null; }
-          if (isAwaitingAdmin(u)) {
+          if (isAwaitingAdmin(u) && isMenuCommand) {
+            await clearAwaitingAdmin(getClient(), userId).catch(() => {});
+          } else if (isAwaitingAdmin(u)) {
             const adminPw = process.env.ADMIN_PASSWORD || "";
             const ok = adminPw && event.message.text.trim() === adminPw;
             await clearAwaitingAdmin(getClient(), userId).catch(() => {});
@@ -1011,7 +1020,7 @@ export default async (req, context) => {
           await handleStickerEntry(event.replyToken, userId);
           return;
         }
-        if (userId) {
+        if (userId && !isMenuCommand) {
           try {
             const st = await getState(getClient(), userId);
             if (st?.step === "awaiting_custom") {
@@ -1038,10 +1047,14 @@ export default async (req, context) => {
       } else if (event.type === "postback") {
         const data = event.postback?.data || "";
         if (data === "切換到生活助手") {
+          try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
+            if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
           await reply(event.replyToken, "🏞️ 生活助手：找停車、找景點、熱門影片、Coupon 都在這，點下方按鈕開始。", "life");
           return;
         }
         if (data === "切換到貼圖專區") {
+          try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
+            if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
           await reply(event.replyToken, "🎨 貼圖專區：做貼圖、我的貼圖、打包區、貼圖教學都在這，點下方按鈕開始。", "sticker");
           return;
         }
