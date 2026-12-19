@@ -893,7 +893,7 @@ export default async (req, context) => {
           const kind = data.split(":")[1];
           const path = decodeURIComponent(data.slice(data.indexOf(":", 8) + 1));
           const db = getClient();
-          const st = await getState(db, userId);
+          const st = await getState(db, event.source?.userId || "");
           const pack = st?.step === "pack" ? st.data : { selected: [], main: null, tab: null };
           if (kind === "packpick") {
             if (pack.selected.includes(path)) pack.selected = pack.selected.filter((p) => p !== path);
@@ -901,8 +901,8 @@ export default async (req, context) => {
             else pack.selected.push(path);
           } else if (kind === "main") { pack.main = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           else { pack.tab = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
-          await setState(db, userId, "pack", pack);
-          await handlePackPreview(event.replyToken, userId);
+          await setState(db, event.source?.userId || "", "pack", pack);
+          await handlePackPreview(event.replyToken, event.source?.userId || "");
           return;
         }
         if (data.startsWith("sticker:animate:")) {
