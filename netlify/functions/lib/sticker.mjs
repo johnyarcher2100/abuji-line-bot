@@ -3,12 +3,14 @@
 // 原則：本模組任何錯誤都只影響貼圖功能，不影響分類/coupon/貴賓等既有路徑。
 
 export const STYLES = {
-  cute: { label: "🥰 可愛風", prompt: "cute 3D chibi character, oversized head, small body, large expressive eyes, soft plush-like texture, short arms and legs, pastel colors, high-quality 3D cartoon rendering" },
-  anime: { label: "🎌 動漫風", prompt: "Japanese anime illustration, expressive eyes, delicate clean line art, soft pastel colors, beautiful character design" },
-  funny: { label: "🤣 搞笑風", prompt: "funny exaggerated cartoon character, bold comedic facial expression, simple shapes, vibrant colors, meme sticker energy" },
-  pixel: { label: "👾 像素風", prompt: "retro 16-bit pixel art game sprite, crisp pixels, limited vibrant palette, charming character design" },
-  simple: { label: "✨ 簡約風", prompt: "minimalist flat illustration, simple geometric shapes, soft color palette, clean bold silhouette, charming artistic details" },
-  cool: { label: "😎 酷炫風", prompt: "cool street-style cartoon character, sunglasses, bold neon accents, confident pose, vibrant colors" },
+  korean: { label: "🥰 韓系療癒", prompt: "Korean healing sticker style, soft pastel colors, round chubby character, warm gentle expression, hand-drawn texture, cozy and comforting" },
+  worker: { label: "🤣 厭世社畜", prompt: "tired office worker meme style, dark eye circles, exhausted collapsed expression, overtime burnout humor, self-deprecating everyday complaint energy" },
+  meme: { label: "🤪 迷因表情", prompt: "meme reaction sticker style, extremely exaggerated facial expression, soul leaving body, eye rolling, laughing out of control, bold comedic impact" },
+  clay: { label: "✨ 立體黏土", prompt: "3D clay figure style, rounded sculpted character, soft studio lighting, delicate handmade clay texture, collectible figure look" },
+  animal: { label: "🐱 擬人動物", prompt: "anthropomorphic animal character with human emotions and gestures, cute and expressive, playful daily interaction energy" },
+  taiwan: { label: "🔥 台味嘴砲", prompt: "Taiwanese humor sticker style, local slang energy, playful teasing expression, everyday life roast comedy, bold lively colors" },
+  doodle: { label: "🖍️ 手繪塗鴉", prompt: "hand-drawn doodle style, casual loose lines, simple shapes, visible sketch strokes, lively expressive face" },
+  anime: { label: "🌸 日系Q版", prompt: "Japanese chibi anime style, big sparkling eyes, delicate character design, manga emotion effects, rich varied poses" },
 };
 export const STICKERS_PER_SET = 2;
 export const DAILY_LIMIT = 3; // 每人每天最多 3 組，控制 AI 費用
@@ -110,7 +112,7 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
-  const s = STYLES[style] || STYLES.cute;
+  const s = STYLES[style] || STYLES.korean;
   const promptFor = (e) => [
     `Create one LINE sticker with strong emotional expression, humorous and instantly readable at small size.`,
     CHARACTER_BIBLE,
@@ -469,7 +471,7 @@ export async function generateStickerSheet({ style, subject, fetchImpl = fetch }
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
-  const s = STYLES[style] || STYLES.cute;
+  const s = STYLES[style] || STYLES.korean;
   const prompt = `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white background. ` +
     `PROTAGONIST (must be exactly this): ${subject}. ${CHARACTER_BIBLE} Subject again: ${subject}. Style: ${s.prompt}. Rich expressive character design. ` +
     `Keep the exact same character identity in every cell: identical face outline, eyes, mouth style, body proportions, clothing, accessories, main colors and line style. Change only the facial expression and body pose per cell. ` +
