@@ -56,11 +56,11 @@ const TUTORIAL_URL = "https://muse.ai/s/a-bu-ji-zuo-tie-tu-jiao-xue-xnxa6xpf0aix
 function quickReplyItems(context = "default") {
   const sets = {
     sticker: [
-      { label: "🎨 做貼圖", text: "做貼圖" }, { label: "🖼️ 我的貼圖", text: "我的貼圖" },
+      { label: "🅿️ 找停車", text: "找停車" }, { label: "🎨 做貼圖", text: "做貼圖" }, { label: "🖼️ 我的貼圖", text: "我的貼圖" },
       { label: "📦 打包區", text: "打包區" }, { label: "📖 貼圖教學", text: "貼圖教學" },
     ],
     video: [
-      { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "📚 小教室", text: "小教室" },
+      { label: "🅿️ 找停車", text: "找停車" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "📚 小教室", text: "小教室" },
       { label: "🏠 居家改造", text: "居家改造" }, { label: "🍳 學料理", text: "學料理" },
       { label: "🏕️ 露營趣", text: "露營趣" }, { label: "🔥 熱門影片", text: "熱門影片" },
     ],

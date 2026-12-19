@@ -4,8 +4,12 @@ const CITIES=[["Taipei",25.03,121.56],["NewTaipei",25.01,121.46],["Taoyuan",24.9
 let tokenCache={token:null,exp:0};
 async function tdxToken(){
  if(tokenCache.token&&Date.now()<tokenCache.exp)return tokenCache.token;
- const r=await fetch("https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({grant_type:"client_credentials",client_id:process.env.TDX_CLIENT_ID,client_secret:process.env.TDX_CLIENT_SECRET})});
- if(!r.ok)throw new Error("TDX auth "+r.status);
+ const clientId=(process.env.TDX_CLIENT_ID||"").trim();
+ const clientSecret=(process.env.TDX_CLIENT_SECRET||"").trim();
+ if(!clientId)throw new Error("missing TDX_CLIENT_ID");
+ if(!clientSecret)throw new Error("missing TDX_CLIENT_SECRET");
+ const r=await fetch("https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({grant_type:"client_credentials",client_id:clientId,client_secret:clientSecret})});
+ if(!r.ok){let detail="";try{const e=await r.json();detail=[e.error,e.error_description].filter(Boolean).join(": ")}catch{}throw new Error("TDX auth "+r.status+(detail?" "+detail:""))}
  const j=await r.json();tokenCache={token:j.access_token,exp:Date.now()+(j.expires_in-60)*1000};return j.access_token;
 }
 const dist=(a,b,c,d)=>{const R=6371000,t=x=>x*Math.PI/180;const h=Math.sin(t(c-a)/2)**2+Math.cos(t(a))*Math.cos(t(c))*Math.sin(t(d-b)/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
