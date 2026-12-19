@@ -421,7 +421,6 @@ async function handleMyStickers(replyToken, userId) {
       ]},
       footer: { type: "box", layout: "vertical", spacing: "sm", contents: (() => {
         const btns = path ? [
-          { label: "🎬 動態", data: `sticker:animate:${encodeURIComponent(path)}`, text: "做成動態貼圖" },
           { label: "✅ 選入", data: `sticker:packpick:${encodeURIComponent(path)}`, text: "選入打包" },
           { label: "⭐ 主圖", data: `sticker:main:${encodeURIComponent(path)}`, text: "設為主圖" },
           { label: "🏷️ 標籤", data: `sticker:tab:${encodeURIComponent(path)}`, text: "設為標籤圖" },
