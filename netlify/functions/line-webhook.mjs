@@ -882,7 +882,7 @@ export default async (req, context) => {
             return;
           }
         }
-        if (["打包", "打包下載", "打包狀態"].includes(rawText) && userId) {
+        if (["打包", "打包區", "打包下載", "打包狀態"].includes(rawText) && userId) {
           const db = getClient();
           const st = await getState(db, userId);
           const pack = st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null });
