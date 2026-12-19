@@ -764,7 +764,7 @@ export default async (req, context) => {
         try {
           const db = getClient();
           const st = await getState(db, uid);
-          if (st?.step === "awaiting_photo") {
+          if (true) { // 任何時候傳照片都直接當主角繼續，不因狀態遺失跳出重來
             const content = await fetch(
               `https://api-data.line.me/v2/bot/message/${event.message.id}/content`,
               { headers: { Authorization: `Bearer ${TOKEN}` } });
@@ -780,8 +780,6 @@ export default async (req, context) => {
               type: "text", text: `📸 收到照片！\n\n${GUIDED_STEPS[1].question}`,
               quickReply: guidedQuickReply(1),
             }], false);
-          } else {
-            await reply(event.replyToken, "📸 想用這張照片做貼圖嗎？點「🎨 做貼圖」→ 選「📸 用照片當主角」再傳一次。", true);
           }
         } catch (err) {
           console.error("photo sticker failed", err.message);
