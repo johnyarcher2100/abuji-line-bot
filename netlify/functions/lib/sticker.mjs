@@ -39,7 +39,7 @@ export function pickStickerExpressions(count = STICKERS_PER_SET, random = Math.r
 // 主角範例只示範「固定設定」的方法，不是把每個主角都套成同一個女孩；
 // 畫風跟著用戶選的風格走（可愛風才是 3D chibi，動漫/像素/簡約各走各的），
 // 不要在這裡再強制 3D，否則會跟用戶選的風格互相打架。
-const CHARACTER_BIBLE = "Fixed character rule: the user-chosen protagonist is the ONLY character identity. Invent a complete, consistent design for THAT protagonist (face shape, eyes, cheeks, hairstyle or fur, signature accessory or hat, outfit, main colors, age feel and proportions) and keep it identical in every sticker: never change hairstyle, face, outfit or accessory between stickers. Different protagonists each have their own fixed design; do not turn every protagonist into the same girl. Example only: if the protagonist is a cute little girl, fix her with round face, big eyes, pink cheeks, fluffy curly brown hair, straw sun hat with pink ribbon and flowers, pink floral summer outfit, rendered in the selected style.";
+const CHARACTER_BIBLE = "CRITICAL: the protagonist is EXACTLY what the user subject says and nothing else. If the subject is a small robot, draw a small robot; if a cat, a cat; never substitute a human girl or any other character. Invent one complete consistent design for THAT protagonist (face, hairstyle or fur or metal body, signature accessory, outfit, main colors, proportions) and keep it identical in every sticker. Rendered in the selected style.";
 
 // ── Supabase（沿用 coupon 的 client 介面：select/insert/upsert/update）──
 export async function ensureStickerUser(db, userId) {
@@ -102,10 +102,10 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   const promptFor = (e) => [
     `Create one LINE sticker with strong emotional expression, humorous and instantly readable at small size.`,
     CHARACTER_BIBLE,
-    `User subject/theme: ${subject}. Style: ${s.prompt}. Rich expressive character design.`,
+    `PROTAGONIST (must be exactly this): ${subject}. Style: ${s.prompt}. Rich expressive character design.`,
     `Funny everyday scenario: ${e.scene}. Emotion: ${e.emotion}. Facial expression: ${e.face}. Body action: ${e.body}. The pose must clearly convey the emotion; never reuse the same pose.`,
     `Special effects: ${e.effect}.`,
-    `Sticker text: write exactly the Taiwan Traditional Chinese text 「${e.text}」 in bold, round, cute, clearly readable font, placed below or beside the character without covering the character. The text must match the action. No wrong characters, no garbled text, no other text.`,
+    `Sticker text: write ONLY the short Taiwan Traditional Chinese text 「${e.text}」 in VERY LARGE bold round cute font (at least 15% of image height), beside the character. Absolutely no other text: no numbers, no scene descriptions, no captions, no small text anywhere. No wrong or garbled characters.`,
     `Rules: exactly one character, no other people, never change hairstyle, face shape, outfit or hat, exaggerated easily-recognizable expression, full character visible, never crop head, hands, feet or important props, character and text fully inside the frame.`,
     `Background: plain pure white background only (will be made transparent later), no scenery, no frame.`,
     `Composition: centered, character occupies about 70% of the square canvas, generous padding, designed for LINE sticker maximum 370x320 with safe margins, expression clear at small size.`,
@@ -459,11 +459,11 @@ export async function generateStickerSheet({ style, subject, fetchImpl = fetch }
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
   const s = STYLES[style] || STYLES.cute;
   const prompt = `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white background. ` +
-    `${CHARACTER_BIBLE} User subject/theme: ${subject}. Style: ${s.prompt}. Rich expressive character design. ` +
+    `PROTAGONIST (must be exactly this): ${subject}. ${CHARACTER_BIBLE} Subject again: ${subject}. Style: ${s.prompt}. Rich expressive character design. ` +
     `Keep the exact same character identity in every cell: identical face outline, eyes, mouth style, body proportions, clothing, accessories, main colors and line style. Change only the facial expression and body pose per cell. ` +
     `Each cell contains exactly one complete character, centered, with generous white space around it, never touching neighboring cells, never cropped. ` +
     `No grid lines, no borders, no shadows, no background scenery, no extra characters, no merged characters. ` +
-    `The 12 cells are funny everyday chat scenarios with meme energy, each with exaggerated facial expression, different body pose and a simple prop clearly telling the joke, matching special effects (stars, hearts, sweat drops, flames, tears, lightning), and exactly this Taiwan Traditional Chinese text in bold round cute readable font beside or below the character without covering it, no wrong or garbled characters: 1 慶祝好消息跳起來「太好了！」, 2 躲在棉被裡躺平只露頭腳「我只想躺平」, 3 抱膝盯手機焦急等待「在線等，急！！」, 4 星星眼雙手比讚「超有料！！」, 5 眨眼比OK手勢「OK的啦！」, 6 坐地上捧著一碗土哭窮「吃土吧」, 7 躲棉被下只露眼睛「躲好躲滿」, 8 拿筆記本點頭頭上燈泡「懂了」, 9 笑到流淚抱肚子「太好笑了」, 10 捏鼻子翻白眼「別逼我出手」, 11 抱愛心撒花「愛心攻擊」, 12 揮手告別「掰掰」. ` +
+    `The 12 cells are funny everyday chat scenarios with meme energy, each with exaggerated facial expression, different body pose and a simple prop clearly telling the joke, matching special effects (stars, hearts, sweat drops, flames, tears, lightning), and in each cell ONLY the quoted short text in VERY LARGE bold round cute font (at least 15% of cell height). NEVER draw the numbers or the scene descriptions as text, no captions, no small text anywhere, no wrong or garbled characters. The 12 cells: 1 慶祝好消息跳起來「太好了！」, 2 躲在棉被裡躺平只露頭腳「我只想躺平」, 3 抱膝盯手機焦急等待「在線等，急！！」, 4 星星眼雙手比讚「超有料！！」, 5 眨眼比OK手勢「OK的啦！」, 6 坐地上捧著一碗土哭窮「吃土吧」, 7 躲棉被下只露眼睛「躲好躲滿」, 8 拿筆記本點頭頭上燈泡「懂了」, 9 笑到流淚抱肚子「太好笑了」, 10 捏鼻子翻白眼「別逼我出手」, 11 抱愛心撒花「愛心攻擊」, 12 揮手告別「掰掰」. ` +
     `Composition: each character centered in its cell, full body visible, no cropping, occupying about 70% of the cell with generous padding. Lighting: soft even lighting, no shadows outside the character. Details: bold clean outlines, highly detailed, professional quality, consistent character size in all cells, suitable for cropping each cell to LINE sticker size (maximum 370x320). Constraints: no text other than the specified sticker text in each cell, no watermark, humorous and useful for everyday chat.`;
   try { return await minimaxImage(prompt, "4:3"); }
   catch (e) { console.log("[sticker] sheet MiniMax failed, fallback relay:", e.message); }
