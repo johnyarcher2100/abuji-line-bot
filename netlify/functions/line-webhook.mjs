@@ -336,7 +336,16 @@ async function handlePackPreview(replyToken, userId, stage = null) {
     await reply(replyToken, "📦 還沒選任何貼圖。在「🖼️ 我的貼圖」按「✅ 選入」開始挑選。", true);
     return;
   }
-  const signed = await signStickerImages(pack.selected);
+  let signed = await signStickerImages(pack.selected);
+  // 簽不出連結的（原圖已被刪等）從清單清掉，數量才不會跟呈現對不起來
+  const alive = pack.selected.filter((p, i) => signed[i]);
+  if (alive.length !== pack.selected.length) {
+    pack.selected = alive;
+    if (!alive.includes(pack.main)) pack.main = null;
+    if (!alive.includes(pack.tab)) pack.tab = null;
+    await setState(db, userId, st?.step || "pack", { ...(st?.data || {}), pack }).catch(() => {});
+    signed = await signStickerImages(pack.selected);
+  }
   const bubbles = [];
   for (let i = 0; i < pack.selected.length; i++) {
     const path = pack.selected[i];
@@ -347,7 +356,7 @@ async function handlePackPreview(replyToken, userId, stage = null) {
       hero: { type: "image", url, size: "full", aspectRatio: "1:1", aspectMode: "fit",
         backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: url } },
       body: { type: "box", layout: "vertical", contents: [
-        { type: "text", text: `已選 ${i + 1}${tags ? " " + tags : ""}`, weight: "bold", size: "md" } ]},
+        { type: "text", text: `已選 ${bubbles.length + 1}${tags ? " " + tags : ""}`, weight: "bold", size: "md" } ]},
       footer: { type: "box", layout: "horizontal", spacing: "sm", contents: [
         stage === "main"
           ? { type: "button", style: "primary", height: "sm", flex: 1,
