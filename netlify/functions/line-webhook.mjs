@@ -39,6 +39,7 @@ import {
 import { findParking, parkingFlex } from "./lib/parking.mjs";
 import { findFood, foodFlex } from "./lib/food.mjs";
 import { findScenic, scenicFlex } from "./lib/scenic.mjs";
+import { findConvenience, convenienceFlex } from "./lib/convenience.mjs";
 
 const SECRET = process.env.LINE_CHANNEL_SECRET;
 const TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
@@ -876,19 +877,21 @@ export default async (req, context) => {
           }
           return;
         }
-        try {
-          const list = await findParking(event.message.latitude, event.message.longitude);
-          if (!list.length) {
-            await reply(event.replyToken, "🅿️ 附近目前查不到有空位的停車場，換個位置再試試。", true);
-          } else {
-            await replyMessages(event.replyToken, [
-              { type: "text", text: `🅿️ 找到附近 ${list.length} 個有空位的停車場（即時剩餘車位）：` },
-              parkingFlex(list),
-            ], true);
-          }
-        } catch (err) {
-          console.error("parking failed", err.message);
-          await reply(event.replyToken, "🅿️ 停車查詢暫時無法使用，請稍後再傳一次位置。", true);
+        const [parkingR, convR] = await Promise.allSettled([
+          findParking(event.message.latitude, event.message.longitude),
+          findConvenience(event.message.latitude, event.message.longitude),
+        ]);
+        const parkingList = parkingR.status === "fulfilled" ? parkingR.value : [];
+        const convList = convR.status === "fulfilled" ? convR.value : [];
+        if (parkingR.status === "rejected") console.error("parking failed", parkingR.reason?.message);
+        if (convR.status === "rejected") console.error("convenience failed", convR.reason?.message);
+        if (!parkingList.length && !convList.length) {
+          await reply(event.replyToken, "🅿️ 附近目前查不到有空位的停車場與便利商店，換個位置再試試。", true);
+        } else {
+          const msgs = [{ type: "text", text: `🅿️ 附近停車場 ${parkingList.length} 個（即時空位）＋便利商店 ${convList.length} 間（依距離排序）：` }];
+          if (parkingList.length) msgs.push(parkingFlex(parkingList));
+          if (convList.length) msgs.push(convenienceFlex(convList));
+          await replyMessages(event.replyToken, msgs, true);
         }
       } else if (event.type === "message" && event.message?.type === "text") {
         const userId = event.source?.userId || "";
@@ -924,7 +927,7 @@ export default async (req, context) => {
             await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"parking"}); } catch {}
           await replyMessages(event.replyToken, [{
             type: "text",
-            text: "🅿️ 點下方「📍 傳送位置」，我幫你找附近最近 10 個有空位的停車場（含費用與導航）：",
+            text: "🅿️ 點下方「📍 傳送位置」，我幫你找附近最近 10 個有空位的停車場＋10 間便利商店（含費用與導航）：",
             quickReply: { items: [{ type: "action", action: { type: "location", label: "📍 傳送位置" } }] },
           }], false);
           return;
