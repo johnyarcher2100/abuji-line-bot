@@ -90,7 +90,7 @@ export async function consumeQuota() { /* 不扣額度 */ }
 // MiniMax-H3-Image 生圖（Token Plan 含此模型，用 MINIMAX_API_KEY）
 // 官方端點是 POST /v1/images/generations（複數）；/v1/image_generation 是舊 image-01 的，
 // 用 H3-Image 打那邊會回 unsupported model。模型名 MiniMax-H3-Image 本身沒錯。
-async function minimaxImage(prompt, aspectRatio = "1:1") {
+async function minimaxImage(prompt, aspectRatio = "1:1", referenceUrl = null) {
   const apiKey = process.env.MINIMAX_API_KEY;
   if (!apiKey) throw new Error("MINIMAX_API_KEY 未設定");
   const res = await fetch("https://api.minimax.io/v1/images/generations", {
@@ -100,6 +100,7 @@ async function minimaxImage(prompt, aspectRatio = "1:1") {
       aspect_ratio: aspectRatio,
       area: aspectRatio === "1:1" ? "1K" : "2K", // 預設 4K 太慢太貴；12 張素材圖用 2K 切格夠用
       response_format: "url", n: 1,
+      ...(referenceUrl ? { image_urls: [referenceUrl] } : {}),
       disable_prompt_enhanced: true }), // 關閉提示詞增強，保住角色一致與 4×3 格線要求
   });
   const data = await res.json().catch(() => ({}));
@@ -108,7 +109,7 @@ async function minimaxImage(prompt, aspectRatio = "1:1") {
   throw new Error(`MiniMax-H3-Image failed: ${JSON.stringify(data).slice(0, 300)}`);
 }
 
-export async function generateStickers({ style, subject, fetchImpl = fetch }) {
+export async function generateStickers({ style, subject, photoUrl = null, fetchImpl = fetch }) {
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
@@ -141,7 +142,7 @@ export async function generateStickers({ style, subject, fetchImpl = fetch }) {
   const picked = pickStickerExpressions();
   console.log("[sticker] calling MiniMax-H3-Image");
   let settled = await Promise.allSettled(
-    picked.map((expr) => minimaxImage(promptFor(expr))));
+    picked.map((expr) => minimaxImage(promptFor(expr), "1:1", photoUrl)));
   if (!settled.some((r) => r.status === "fulfilled")) {
     console.log("[sticker] MiniMax failed, fallback relay gpt-image-2:", settled[0].reason?.message);
     settled = await Promise.allSettled(
@@ -229,7 +230,7 @@ export function styleQuickReply() {
 // ── 引導式選擇（少打字）：主角 → 裝扮 → 場景 ──
 export const GUIDED_STEPS = [
   { key: "subject", question: "選一個主角（也可以自己打字輸入）：",
-    options: ["一隻橘貓", "一隻柴犬", "上班族大叔", "可愛女孩", "小機器人", "一隻熊貓"] },
+    options: ["厭世打工人", "傲嬌喵星人", "戲精柴犬", "軟爛水獺", "暴走小恐龍", "百變小幽靈", "珍奶小萌物", "天使惡魔雙面人", "📸 用照片當主角"] },
   { key: "outfit", question: "加什麼裝扮？",
     options: ["戴墨鏡", "穿西裝打領帶", "戴聖誕帽", "圍著圍巾", "穿運動服", "不加裝扮"] },
   { key: "scene", question: "最後選場景氛圍：",
@@ -245,7 +246,18 @@ export function guidedQuickReply(stepIdx) {
       data: `sticker:custom:${stepIdx}`, displayText: "自己輸入" } },
   ]};
 }
+export const PROTAGONISTS = {
+  "厭世打工人": "厭世打工人（黑眼圈、疲憊社畜、生活共鳴）",
+  "傲嬌喵星人": "傲嬌喵星人（可愛貓咪、撒嬌又傲嬌）",
+  "戲精柴犬": "戲精柴犬（誇張表情、戲很多的柴犬）",
+  "軟爛水獺": "軟爛水獺（躺平幽默、軟爛放鬆）",
+  "暴走小恐龍": "暴走小恐龍（搞笑反差、暴走可愛）",
+  "百變小幽靈": "百變小幽靈（創意變形、百變造型）",
+  "珍奶小萌物": "珍奶小萌物（台灣珍珠奶茶擬人、台灣特色）",
+  "天使惡魔雙面人": "天使惡魔雙面人（一半天使一半惡魔、人際吐槽）",
+};
 export function buildSubject(data) {
+  if (data.subject && PROTAGONISTS[data.subject]) data = { ...data, subject: PROTAGONISTS[data.subject] };
   return [data.subject, data.outfit && data.outfit !== "不加裝扮" ? data.outfit : "",
           data.scene && data.scene !== "純白背景" ? `在${data.scene}` : ""]
     .filter(Boolean).join("，");
@@ -467,7 +479,7 @@ export async function toLineTabImage(stickerPng) {
 
 // ── 一組 12 張：生成一張 4×3 素材圖再裁切 ──
 export const SET_EXPRESSIONS = ["開心笑","大笑","比讚OK","謝謝鞠躬","驚訝","想睡","加油歡呼","愛心眼","哭哭","生氣","害羞","揮手掰掰"];
-export async function generateStickerSheet({ style, subject, fetchImpl = fetch }) {
+export async function generateStickerSheet({ style, subject, photoUrl = null, fetchImpl = fetch }) {
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
@@ -479,7 +491,7 @@ export async function generateStickerSheet({ style, subject, fetchImpl = fetch }
     `No grid lines, no borders, no shadows, no background scenery, no extra characters, no merged characters. ` +
     `Design like a best-selling LINE sticker set: emotional resonance (this is so me), chat practicality, humor and contrast, relationship warmth, huge readable expressions, short text only, one consistent character with varied poses/props/framing, and memorable signature gags. Mix strong and mild emotions, positive and negative. Not every cell has text. The 12 cells are funny everyday chat scenarios with meme energy. Each cell: exaggerated expression, different body pose, a simple prop, matching effects, and ONLY the quoted short text in VERY LARGE bold round cute font. NEVER draw any numbers, scene descriptions, captions or small text. Vary the camera angle and framing in every cell so they do not all look the same: mix close-up face shots, full-body shots, side views, top-down views, low-angle views, character peeking from an edge, character lying down, back view turning around. Cells in reading order: celebrating with jump, text 「太好了！」; hiding under blanket lying flat, text 「我只想躺平」; hugging knees staring at phone close-up, text 「在線等，急！！」; starry eyes double thumbs up low angle, text 「超有料！！」; winking OK hand sign close to camera, text 「OK的啦！」; sitting on ground holding bowl of dirt top-down, text 「吃土吧」; peeking from under blanket edge, text 「躲好躲滿」; holding notebook nodding side view, text 「懂了」; laughing with tears holding belly, text 「太好笑了」; pinching nose rolling eyes close-up, text 「別逼我出手」; throwing hearts and flowers, text 「愛心攻擊」; waving goodbye walking away back view, text 「掰掰」. ` +
     `Composition: each character centered in its cell, full body visible, no cropping, occupying about 70% of the cell with generous padding. Lighting: soft even lighting, no shadows outside the character. Details: bold clean outlines, highly detailed, professional quality, consistent character size in all cells, suitable for cropping each cell to LINE sticker size (maximum 370x320). Constraints: no text other than the specified sticker text in each cell, no watermark, humorous and useful for everyday chat.`;
-  try { return await minimaxImage(prompt, "4:3"); }
+  try { return await minimaxImage(prompt, "4:3", photoUrl); }
   catch (e) { console.log("[sticker] sheet MiniMax failed, fallback relay:", e.message); }
   const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },

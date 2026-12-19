@@ -305,6 +305,11 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
     const db = getClient();
     const st = await getState(db, userId);
     const data = { ...(st?.data || {}) };
+    if (value === "📸 用照片當主角") {
+      await setState(db, userId, "awaiting_photo", { ...data });
+      await reply(replyToken, "📸 好！直接傳一張照片給我（拍照或上傳都可以），我會用照片裡的主角做貼圖。", true);
+      return;
+    }
     data[GUIDED_STEPS[stepIdx].key] = value;
     const next = stepIdx + 1;
     if (next < GUIDED_STEPS.length) {
@@ -449,7 +454,7 @@ async function handleMyStickers(replyToken, userId) {
   }
 }
 
-async function handleStickerSubject(replyToken, userId, subject, style, context, mode = "single") {
+async function handleStickerSubject(replyToken, userId, subject, style, context, mode = "single", photoUrl = null) {
   // 流程：先在 Supabase 建一筆 generating 紀錄 → 立即回覆「生成中」（避開 reply token 逾時）
   // → 觸發 Netlify Background Function 生圖並存檔（最長 15 分鐘，不會被同步函式 30 秒切斷）
   // → 用戶自己點「🖼️ 我的貼圖」取回，完全不用推播、不浪費推播額度。
@@ -485,7 +490,7 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
       method: "POST",
       headers: { "Content-Type": "application/json",
                  "x-internal-key": process.env.ADMIN_PASSWORD || "" },
-      body: JSON.stringify({ setId, userId, style, subject, mode }),
+      body: JSON.stringify({ setId, userId, style, subject, mode, photoUrl }),
     });
     if (res.status !== 202 && !res.ok) throw new Error(`background trigger ${res.status}`);
   } catch (err) {
@@ -742,6 +747,30 @@ export default async (req, context) => {
       if (!event.replyToken) return;
       if (event.type === "follow") {
         await reply(event.replyToken, replies.greeting, true);
+      } else if (event.type === "message" && event.message?.type === "image") {
+        const uid = event.source?.userId || "";
+        try {
+          const db = getClient();
+          const st = await getState(db, uid);
+          if (st?.step === "awaiting_photo") {
+            const content = await fetch(
+              `https://api-data.line.me/v2/bot/message/${event.message.id}/content`,
+              { headers: { Authorization: `Bearer ${TOKEN}` } });
+            if (!content.ok) throw new Error(`line content ${content.status}`);
+            const buf = Buffer.from(await content.arrayBuffer());
+            const photoUrl = await storeStickerImage(
+              `data:image/jpeg;base64,${buf.toString("base64")}`,
+              `${uid}/photo-${Date.now()}.png`, true);
+            await handleStickerSubject(event.replyToken, uid,
+              "照片裡的主角（照參考照片的長相、髮型、服裝固定設計）",
+              st.data?.style || "korean", context, st.data?.mode || "single", photoUrl);
+          } else {
+            await reply(event.replyToken, "📸 想用這張照片做貼圖嗎？點「🎨 做貼圖」→ 選「📸 用照片當主角」再傳一次。", true);
+          }
+        } catch (err) {
+          console.error("photo sticker failed", err.message);
+          await reply(event.replyToken, "📸 照片讀取失敗，請再傳一次。", true);
+        }
       } else if (event.type === "message" && event.message?.type === "text") {
         const userId = event.source?.userId || "";
         const rawText = normalize(event.message.text);

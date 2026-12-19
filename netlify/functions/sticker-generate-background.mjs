@@ -51,12 +51,12 @@ export default async (req) => {
       console.log("[sticker-bg] apng made", apng.length, "bytes");
       urls = [`data:image/png;base64,${apng.toString("base64")}`];
     } else if (mode === "set") {
-      const sheet = await generateStickerSheet({ style: style || set.style || "cute", subject });
+      const sheet = await generateStickerSheet({ style: style || set.style || "korean", subject, photoUrl: body.photoUrl || null });
       console.log("[sticker-bg] sheet generated, slicing 12");
       const cells = await sliceStickerSheet(sheet);
       urls = cells.map((c) => `data:image/png;base64,${c.toString("base64")}`);
     } else {
-      urls = await generateStickers({ style: style || set.style || "cute", subject });
+      urls = await generateStickers({ style: style || set.style || "korean", subject, photoUrl: body.photoUrl || null });
     }
     console.log("[sticker-bg] generated", urls.length);
     const stamp = Date.now();
