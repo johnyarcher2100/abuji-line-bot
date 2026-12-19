@@ -231,8 +231,8 @@ export function styleQuickReply() {
 export const GUIDED_STEPS = [
   { key: "subject", question: "選一個主角（也可以自己打字輸入）：",
     options: ["厭世打工人", "傲嬌喵星人", "戲精柴犬", "軟爛水獺", "暴走小恐龍", "百變小幽靈", "珍奶小萌物", "天使惡魔雙面人", "📸 用照片當主角"] },
-  { key: "outfit", question: "加什麼裝扮？",
-    options: ["戴墨鏡", "穿西裝打領帶", "戴聖誕帽", "圍著圍巾", "穿運動服", "不加裝扮"] },
+  { key: "outfit", question: "選裝扮風格：",
+    options: ["日常潮流裝", "上班職場裝", "居家睡衣裝", "學院青春裝", "運動活力裝", "奇幻變身裝", "潮流街頭裝", "節慶限定裝", "不加裝扮"] },
   { key: "scene", question: "最後選場景氛圍：",
     options: ["辦公室", "海邊度假", "咖啡廳", "星空下", "櫻花樹下", "純白背景"] },
 ];
@@ -256,7 +256,18 @@ export const PROTAGONISTS = {
   "珍奶小萌物": "珍奶小萌物（台灣珍珠奶茶擬人、台灣特色）",
   "天使惡魔雙面人": "天使惡魔雙面人（一半天使一半惡魔、人際吐槽）",
 };
+export const OUTFITS = {
+  "日常潮流裝": "日常潮流裝（連帽衣、T恤、牛仔褲、運動鞋、棒球帽、背包耳機）",
+  "上班職場裝": "上班職場裝（西裝襯衫領帶、識別證眼鏡、咖啡杯筆電）",
+  "居家睡衣裝": "居家睡衣裝（睡衣浴袍拖鞋、睡帽抱枕、眼罩毛毯）",
+  "學院青春裝": "學院青春裝（制服百褶裙領結、書包眼鏡、書本耳機）",
+  "運動活力裝": "運動活力裝（運動服球衣、球鞋護腕、籃球足球毛巾）",
+  "奇幻變身裝": "奇幻變身裝（魔法師騎士天使惡魔精靈、魔法棒翅膀皇冠）",
+  "潮流街頭裝": "潮流街頭裝（Oversize衣服、墨鏡金項鍊、帽子潮鞋）",
+  "節慶限定裝": "節慶限定裝（新年聖誕萬聖節情人節生日、節慶帽禮物燈籠）",
+};
 export function buildSubject(data) {
+  if (data.outfit && OUTFITS[data.outfit]) data = { ...data, outfit: OUTFITS[data.outfit] };
   if (data.subject && PROTAGONISTS[data.subject]) data = { ...data, subject: PROTAGONISTS[data.subject] };
   return [data.subject, data.outfit && data.outfit !== "不加裝扮" ? data.outfit : "",
           data.scene && data.scene !== "純白背景" ? `在${data.scene}` : ""]
