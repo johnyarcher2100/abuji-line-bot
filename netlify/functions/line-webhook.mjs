@@ -319,7 +319,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
         quickReply: guidedQuickReply(next),
       }], false);
     } else {
-      await handleStickerSubject(replyToken, userId, buildSubject(data), data.style || "cute", context, data.mode || "single");
+      await handleStickerSubject(replyToken, userId, buildSubject(data), data.style || "korean", context, data.mode || "single", data.photoUrl || null);
     }
   } catch (err) {
     console.error("sticker pick failed", err.message);
@@ -761,9 +761,13 @@ export default async (req, context) => {
             const photoUrl = await storeStickerImage(
               `data:image/jpeg;base64,${buf.toString("base64")}`,
               `${uid}/photo-${Date.now()}.png`, true);
-            await handleStickerSubject(event.replyToken, uid,
-              "照片裡的主角（照參考照片的長相、髮型、服裝固定設計）",
-              st.data?.style || "korean", context, st.data?.mode || "single", photoUrl);
+            // 照片主角也走完整流程：先收照片，再選裝扮、場景，最後才生成
+            await setState(db, uid, "guided", { ...(st.data || {}), step: 1,
+              subject: "照片裡的主角（照參考照片的長相、髮型固定設計）", photoUrl });
+            await replyMessages(event.replyToken, [{
+              type: "text", text: `📸 收到照片！\n\n${GUIDED_STEPS[1].question}`,
+              quickReply: guidedQuickReply(1),
+            }], false);
           } else {
             await reply(event.replyToken, "📸 想用這張照片做貼圖嗎？點「🎨 做貼圖」→ 選「📸 用照片當主角」再傳一次。", true);
           }

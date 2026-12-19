@@ -109,6 +109,25 @@ async function minimaxImage(prompt, aspectRatio = "1:1", referenceUrl = null) {
   throw new Error(`MiniMax-H3-Image failed: ${JSON.stringify(data).slice(0, 300)}`);
 }
 
+
+// 中轉站參考圖走 /v1/images/edits（multipart 帶 image 檔），generations 不吃參考圖；
+// 照片主角若退回 generations 會生出完全不像照片的人，所以有 photoUrl 時只走 edits，
+// 失敗就拋錯讓這組標 failed，不要默默生錯主角。
+async function relayEditImage(base, apiKey, prompt, size, photoUrl, fetchImpl) {
+  const photo = await fetchImpl(photoUrl);
+  if (!photo.ok) throw new Error(`reference photo download ${photo.status}`);
+  const buf = Buffer.from(await photo.arrayBuffer());
+  const form = new FormData();
+  form.append("model", "gpt-image-2");
+  form.append("prompt", prompt);
+  form.append("size", size);
+  form.append("n", "1");
+  form.append("image", new Blob([buf], { type: "image/png" }), "reference.png");
+  const res = await fetchImpl(`${base}/v1/images/edits`, {
+    method: "POST", headers: { Authorization: `Bearer ${apiKey}` }, body: form });
+  return parseImageResponse(res);
+}
+
 export async function generateStickers({ style, subject, photoUrl = null, fetchImpl = fetch }) {
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
@@ -131,6 +150,7 @@ export async function generateStickers({ style, subject, photoUrl = null, fetchI
   // 避免每一輪都要重新部署測試。
   const attempts = [
     { name: "images gpt-image-2", run: async (expr) => {
+        if (photoUrl) return relayEditImage(base, apiKey, promptFor(expr), "1024x1024", photoUrl, fetchImpl);
         const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
           body: JSON.stringify({ model: "gpt-image-2", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
         return parseImageResponse(res);
@@ -281,7 +301,7 @@ export function buildSubject(data) {
   if (data.outfit && OUTFITS[data.outfit]) data = { ...data, outfit: OUTFITS[data.outfit] };
   if (data.subject && PROTAGONISTS[data.subject]) data = { ...data, subject: PROTAGONISTS[data.subject] };
   return [data.subject, data.outfit && data.outfit !== "不加裝扮" ? data.outfit : "",
-          data.scene && data.scene !== "純白背景" ? `在${data.scene}` : ""]
+          data.scene && data.scene !== "純白背景" ? `場景氛圍元素：${data.scene}（只做角色周圍的裝飾特效與小道具，背景仍是純白，不要整張場景背景、不要地平線或房間牆面，否則去背會失敗）` : ""]
     .filter(Boolean).join("，");
 }
 
@@ -515,6 +535,7 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, fe
     `Composition: each character centered in its cell, full body visible, no cropping, occupying about 70% of the cell with generous padding. Lighting: soft even lighting, no shadows outside the character. Details: bold clean outlines, highly detailed, professional quality, consistent character size in all cells, suitable for cropping each cell to LINE sticker size (maximum 370x320). Constraints: no text other than the specified sticker text in each cell, no watermark, humorous and useful for everyday chat.`;
   try { return await minimaxImage(prompt, "4:3", photoUrl); }
   catch (e) { console.log("[sticker] sheet MiniMax failed, fallback relay:", e.message); }
+  if (photoUrl) return relayEditImage(base, apiKey, prompt, "1536x1024", photoUrl, fetchImpl);
   const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({ model: "gpt-image-2", prompt, size: "1536x1024", n: 1 }) });
