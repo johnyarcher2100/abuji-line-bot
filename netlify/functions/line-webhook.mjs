@@ -369,15 +369,8 @@ async function handlePackPreview(replyToken, userId, stage = null) {
     return;
   }
   let signed = await signStickerImages(pack.selected);
-  // 簽不出連結的（原圖已被刪等）從清單清掉，數量才不會跟呈現對不起來
-  const alive = pack.selected.filter((p, i) => signed[i]);
-  if (alive.length !== pack.selected.length) {
-    pack.selected = alive;
-    if (!alive.includes(pack.main)) pack.main = null;
-    if (!alive.includes(pack.tab)) pack.tab = null;
-    await setState(db, userId, st?.step || "pack", { ...(st?.data || {}), pack }).catch(() => {});
-    signed = await signStickerImages(pack.selected);
-  }
+  // 簽連結偶爾失敗不代表圖不見了，絕不自動從打包清單扣除（主圖/標籤只是另外做格式，40 張不變）
+  if (signed.some((u) => !u)) signed = await signStickerImages(pack.selected);
   const bubbles = [];
   for (let i = 0; i < pack.selected.length; i++) {
     const path = pack.selected[i];
