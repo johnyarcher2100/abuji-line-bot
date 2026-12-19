@@ -426,14 +426,26 @@ async function handlePackPreview(replyToken, userId, stage = null) {
   for (let i = 0; i < bubbles.length; i += 12)
     carousels.push({ type: "flex", altText: "打包預覽",
       contents: { type: "carousel", contents: bubbles.slice(i, i + 12) } });
-  await replyMessages(replyToken, [
-    ...([{ type: "text",
+  const full = pack.selected.length >= 40;
+  const nextLabel = !pack.main ? "➡️ 下一步：選主圖" : !pack.tab ? "➡️ 下一步：選標籤" : "➡️ 下一步：打包下載";
+  const msgs = [
+    { type: "text",
       text: stage === "main" ? "📦 已滿 40 張！第一步：左右滑，選一張當主圖（商店主視覺 240×240）。"
         : stage === "tab" ? "⭐ 主圖確定！第二步：選一張當標籤圖（聊天室標籤 96×74）。"
         : `📦 打包預覽：已選 ${pack.selected.length}/40 張。左右滑確認，⬅️➡️ 調順序，不喜歡按「❌ 移除」。` +
-          (pack.selected.length >= 40 ? "已滿 40 張，輸入「打包」選主圖標籤。" : `還差 ${40 - pack.selected.length} 張。`) }]),
+          (full ? `已滿 40 張！點下方「${nextLabel}」進到下個階段。` : `還差 ${40 - pack.selected.length} 張。`) },
     ...carousels.slice(0, 4),
-  ], "sticker");
+  ];
+  if (full && !stage) {
+    // 滿 40 明確下一步按鈕放 Quick Reply 第一顆，不用打字
+    msgs[msgs.length - 1] = { ...msgs[msgs.length - 1], quickReply: { items: [
+      { type: "action", action: { type: "postback", label: nextLabel, data: "sticker:packnext", displayText: nextLabel } },
+      ...quickReplyItems("sticker"),
+    ] } };
+    await replyMessages(replyToken, msgs, false);
+  } else {
+    await replyMessages(replyToken, msgs, "sticker");
+  }
 }
 
 async function handleMyStickers(replyToken, userId) {
@@ -999,11 +1011,7 @@ export default async (req, context) => {
                 await reply(event.replyToken, "📦 打包失敗，請稍後再輸入「打包下載」試一次。", "sticker");
               }
             }
-          } else if (pack.selected.length >= 40 && !pack.main) {
-            await handlePackPreview(event.replyToken, userId, "main");
-          } else if (pack.selected.length >= 40 && !pack.tab) {
-            await handlePackPreview(event.replyToken, userId, "tab");
-          } else {
+          } else { // 滿 40 也先呈現預覽＋「➡️ 下一步」按鈕，由用戶點進下階段
             await handlePackPreview(event.replyToken, userId);
           }
           return;
@@ -1064,6 +1072,26 @@ export default async (req, context) => {
             event.source?.userId || "",
             data
           );
+          return;
+        }
+        if (data === "sticker:packnext") {
+          try {
+            const db = getClient();
+            const uidN = event.source?.userId || "";
+            const stN = await getState(db, uidN);
+            const packN = stN?.data?.pack || (stN?.step === "pack" ? stN.data : { selected: [], main: null, tab: null });
+            if (packN.selected.length < 40) await handlePackPreview(event.replyToken, uidN);
+            else if (!packN.main) await handlePackPreview(event.replyToken, uidN, "main");
+            else if (!packN.tab) await handlePackPreview(event.replyToken, uidN, "tab");
+            else {
+              const url = await buildPackZip(uidN, packN.selected.slice(0, 40), packN.main, packN.tab);
+              await reply(event.replyToken,
+                `📦 打包完成！40 張貼圖＋ main.png 主圖＋ tab.png 標籤圖，可直接上傳 LINE Creators Market。\n下載 zip（7 天有效）：${url}\n\n不會自行下載/上架嗎？把這個網址傳給 LINE ID: johnyarcher，由 johnyarcher 協助上架，之後就能在 LINE Store 購買自己做的貼圖～`, "sticker");
+            }
+          } catch (err) {
+            console.error("packnext failed", err.message);
+            await reply(event.replyToken, "📦 進到下一步失敗，請點「📦 打包區」再試一次。", "sticker");
+          }
           return;
         }
         if (data.startsWith("sticker:packmove:")) {
