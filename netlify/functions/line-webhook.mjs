@@ -51,7 +51,21 @@ function verifySignature(rawBody, signature) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-function quickReplyItems() {
+const TUTORIAL_URL = "https://muse.ai/s/a-bu-ji-zuo-tie-tu-jiao-xue-xnxa6xpf0aixakxx/fwkLFIOYedeU_ZGxKTZAGOEz5Wb09MrcVht803JhuAI";
+function quickReplyItems(context = "default") {
+  const sets = {
+    sticker: [
+      { label: "🎨 做貼圖", text: "做貼圖" }, { label: "🖼️ 我的貼圖", text: "我的貼圖" },
+      { label: "📦 打包區", text: "打包區" }, { label: "📖 貼圖教學", text: "貼圖教學" },
+    ],
+    video: [
+      { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "📚 小教室", text: "小教室" },
+      { label: "🏠 居家改造", text: "居家改造" }, { label: "🍳 學料理", text: "學料理" },
+      { label: "🏕️ 露營趣", text: "露營趣" }, { label: "🔥 熱門影片", text: "熱門影片" },
+    ],
+  };
+  if (sets[context]) return sets[context].map((q) => ({
+    type: "action", action: { type: "message", label: q.label, text: q.text } }));
   return (replies.quickReplies || []).map((q) => {
     // 支援兩種形狀：
     //   {"label":"...","action":{"type":"uri","uri":"..."}}  → 點了直接開連結
@@ -80,7 +94,7 @@ async function reply(replyToken, text, withQuickReply = false) {
           type: "text",
           text,
           ...(withQuickReply
-            ? { quickReply: { items: quickReplyItems() } }
+            ? { quickReply: { items: quickReplyItems(typeof withQuickReply === "string" ? withQuickReply : "default") } }
             : {}),
         },
       ],
@@ -92,7 +106,7 @@ async function reply(replyToken, text, withQuickReply = false) {
 }
 
 // 回覆 Flex Message（Carousel）
-async function replyFlex(replyToken, flex, introText = null) {
+async function replyFlex(replyToken, flex, introText = null, context = "video") {
   const res = await fetch("https://api.line.me/v2/bot/message/reply", {
     method: "POST",
     headers: {
@@ -104,7 +118,7 @@ async function replyFlex(replyToken, flex, introText = null) {
       messages: [
         ...(introText ? [{ type: "text", text: introText }] : []),
         // 輪播卡下方也附 Quick Reply，讓沒興趣的人有其他選項
-        { ...flex, quickReply: { items: quickReplyItems() } },
+        { ...flex, quickReply: { items: quickReplyItems(context) } },
       ],
     }),
   });
@@ -117,7 +131,7 @@ async function replyFlex(replyToken, flex, introText = null) {
 async function replyMessages(replyToken, messages, withQuickReply = true) {
   const msgs = messages.map((m, i) =>
     withQuickReply && i === messages.length - 1
-      ? { ...m, quickReply: { items: quickReplyItems() } }
+      ? { ...m, quickReply: { items: quickReplyItems(typeof withQuickReply === "string" ? withQuickReply : "default") } }
       : m
   );
   const res = await fetch("https://api.line.me/v2/bot/message/reply", {
@@ -277,7 +291,7 @@ async function handleStickerEntry(replyToken, userId) {
     }], false);
   } catch (err) {
     console.error("sticker entry failed", err.message);
-    await reply(replyToken, "🎨 貼圖大亨暫時無法開啟，請稍後再試。", true);
+    await reply(replyToken, "🎨 貼圖大亨暫時無法開啟，請稍後再試。", "sticker");
   }
 }
 
@@ -305,7 +319,7 @@ async function handleStickerStyle(replyToken, userId, style) {
     }], false);
   } catch (err) {
     console.error("sticker style failed", err.message);
-    await reply(replyToken, "🎨 貼圖大亨暫時無法開啟，請稍後再試。", true);
+    await reply(replyToken, "🎨 貼圖大亨暫時無法開啟，請稍後再試。", "sticker");
   }
 }
 
@@ -334,12 +348,12 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
             { type: "text", text: "📸 你之前上傳過照片，左右滑直接挑一張，或點下方「＋」上傳新照片：" },
             { type: "flex", altText: "挑選之前上傳的照片",
               contents: { type: "carousel", contents: bubbles },
-              quickReply: { items: quickReplyItems() } },
+              quickReply: { items: quickReplyItems("sticker") } },
           ], false);
           return;
         }
       }
-      await reply(replyToken, "📸 請上傳一張主角照片：\n點下方「＋」→ 選「照片」從相簿上傳，或選「相機」直接拍照傳給我。\n收到照片後，我會接著讓你選裝扮和場景，再用照片裡的主角做貼圖。", true);
+      await reply(replyToken, "📸 請上傳一張主角照片：\n點下方「＋」→ 選「照片」從相簿上傳，或選「相機」直接拍照傳給我。\n收到照片後，我會接著讓你選裝扮和場景，再用照片裡的主角做貼圖。", "sticker");
       return;
     }
     data[GUIDED_STEPS[stepIdx].key] = value;
@@ -355,7 +369,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
     }
   } catch (err) {
     console.error("sticker pick failed", err.message);
-    await reply(replyToken, "🎨 貼圖大亨暫時無法開啟，請稍後再試。", true);
+    await reply(replyToken, "🎨 貼圖大亨暫時無法開啟，請稍後再試。", "sticker");
   }
 }
 
@@ -365,7 +379,7 @@ async function handlePackPreview(replyToken, userId, stage = null) {
   const st = await getState(db, userId);
   const pack = st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null });
   if (!pack.selected.length) {
-    await reply(replyToken, "📦 打包區還是空的。在「🖼️ 我的貼圖」按「✅ 入選」，貼圖就會搬進打包區，集中滿 40 張再下載。", true);
+    await reply(replyToken, "📦 打包區還是空的。在「🖼️ 我的貼圖」按「✅ 入選」，貼圖就會搬進打包區，集中滿 40 張再下載。", "sticker");
     return;
   }
   let signed = await signStickerImages(pack.selected);
@@ -411,7 +425,7 @@ async function handlePackPreview(replyToken, userId, stage = null) {
         : `📦 打包預覽：已選 ${pack.selected.length}/40 張。左右滑確認，⬅️➡️ 調順序，不喜歡按「❌ 移除」。` +
           (pack.selected.length >= 40 ? "已滿 40 張，輸入「打包」選主圖標籤。" : `還差 ${40 - pack.selected.length} 張。`) }]),
     ...carousels.slice(0, 4),
-  ], true);
+  ], "sticker");
 }
 
 async function handleMyStickers(replyToken, userId) {
@@ -420,20 +434,20 @@ async function handleMyStickers(replyToken, userId) {
     const sets = await db.select("sticker_sets",
       `line_user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=60`);
     if (!sets?.length) {
-      await reply(replyToken, "🖼️ 你還沒有生成過貼圖，點「🎨 做貼圖」做第一組吧！", true);
+      await reply(replyToken, "🖼️ 你還沒有生成過貼圖，點「🎨 做貼圖」做第一組吧！", "sticker");
       return;
     }
     if ((sets[0].status === "pending" || sets[0].status === "generating") && !sets.some((x) => x.status === "done")) {
       const ageMs = Date.now() - new Date(sets[0].created_at).getTime();
       if (ageMs > 10 * 60 * 1000) {
-        await reply(replyToken, "🎨 上次貼圖生成逾時了，請點「🎨 做貼圖」再試一次。", true);
+        await reply(replyToken, "🎨 上次貼圖生成逾時了，請點「🎨 做貼圖」再試一次。", "sticker");
       } else {
-        await reply(replyToken, "🎨 貼圖還在生成中，約 1 分鐘後再點「🖼️ 我的貼圖」取得。", true);
+        await reply(replyToken, "🎨 貼圖還在生成中，約 1 分鐘後再點「🖼️ 我的貼圖」取得。", "sticker");
       }
       return;
     }
     if (sets[0].status === "failed" && !sets.some((x) => x.status === "done")) {
-      await reply(replyToken, "🎨 上次貼圖生成失敗，請點「🎨 做貼圖」再試一次。", true);
+      await reply(replyToken, "🎨 上次貼圖生成失敗，請點「🎨 做貼圖」再試一次。", "sticker");
       return;
     }
     // 呈現所有做過的貼圖（最新在前），不只最近一組
@@ -454,7 +468,7 @@ async function handleMyStickers(replyToken, userId) {
       } catch {}
     }
     if (!urls.length) {
-      await reply(replyToken, "🖼️ 我的貼圖目前是空的（0/48）。點下方「🎨 做貼圖」做第一組吧！", true);
+      await reply(replyToken, "🖼️ 我的貼圖目前是空的（0/48）。點下方「🎨 做貼圖」做第一組吧！", "sticker");
       return;
     }
     const bubbles = urls.slice(0, 48).map(({ url: u, prompt, path }, i) => ({
@@ -489,11 +503,11 @@ async function handleMyStickers(replyToken, userId) {
     await replyMessages(replyToken, [
       ...(bubbles.length <= 48 ? [{ type: "text", text: `🖼️ 你做過的貼圖都在這裡（共 ${bubbles.length} 張），左右滑看，點圖片看大圖。` }] : []),
       ...carousels.map((c, i) => i === carousels.length - 1
-        ? { ...c, quickReply: { items: quickReplyItems() } } : c),
+        ? { ...c, quickReply: { items: quickReplyItems("sticker") } } : c),
     ]);
   } catch (err) {
     console.error("my stickers failed", err.message);
-    await reply(replyToken, "🖼️ 貼圖讀取失敗，請稍後再試。", true).catch(() => {});
+    await reply(replyToken, "🖼️ 貼圖讀取失敗，請稍後再試。", "sticker").catch(() => {});
   }
 }
 
@@ -865,7 +879,7 @@ export default async (req, context) => {
             await clearAwaitingAdmin(getClient(), userId).catch(() => {});
             await reply(event.replyToken, ok
               ? "✅ 驗證成功！點連結進入優惠券管理後台，登入時再輸入一次管理密碼：\nhttps://abuji-line-bot.netlify.app/admin.html"
-              : "❌ 管理者密碼不正確。", true);
+              : "❌ 管理者密碼不正確。", "sticker");
             return;
           }
         }
@@ -888,15 +902,15 @@ export default async (req, context) => {
           const pack = st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null });
           if (rawText === "打包下載") {
             if (pack.selected.length < 40) {
-              await reply(event.replyToken, `📦 打包區目前 ${pack.selected.length}/40 張，還差 ${40 - pack.selected.length} 張。在「🖼️ 我的貼圖」按「✅ 入選」集中滿 40 張。`, true);
+              await reply(event.replyToken, `📦 打包區目前 ${pack.selected.length}/40 張，還差 ${40 - pack.selected.length} 張。在「🖼️ 我的貼圖」按「✅ 入選」集中滿 40 張。`, "sticker");
             } else {
               try {
                 const url = await buildPackZip(userId, pack.selected.slice(0, 40), pack.main, pack.tab);
                 await reply(event.replyToken,
-                  `📦 打包完成！40 張貼圖（370×320）＋ main.png 主圖（240×240）＋ tab.png 標籤圖（96×74），全部 PNG 去背 1MB 以下，可直接上傳 LINE Creators Market。\n下載 zip（7 天有效）：${url}\n\n不會自行下載/上架嗎？把這個網址傳給 LINE ID: johnyarcher，由 johnyarcher 協助上架，之後就能在 LINE Store 購買自己做的貼圖～`, true);
+                  `📦 打包完成！40 張貼圖（370×320）＋ main.png 主圖（240×240）＋ tab.png 標籤圖（96×74），全部 PNG 去背 1MB 以下，可直接上傳 LINE Creators Market。\n下載 zip（7 天有效）：${url}\n\n不會自行下載/上架嗎？把這個網址傳給 LINE ID: johnyarcher，由 johnyarcher 協助上架，之後就能在 LINE Store 購買自己做的貼圖～`, "sticker");
               } catch (err) {
                 console.error("pack failed", err.message);
-                await reply(event.replyToken, "📦 打包失敗，請稍後再輸入「打包下載」試一次。", true);
+                await reply(event.replyToken, "📦 打包失敗，請稍後再輸入「打包下載」試一次。", "sticker");
               }
             }
           } else if (pack.selected.length >= 40 && !pack.main) {
@@ -910,6 +924,10 @@ export default async (req, context) => {
         }
         if (["我的貼圖"].includes(rawText) && userId) {
           await handleMyStickers(event.replyToken, userId);
+          return;
+        }
+        if (["貼圖教學", "教學"].includes(rawText)) {
+          await reply(event.replyToken, `📖 阿布吉做貼圖教學（手機/電腦都可看）：\n${TUTORIAL_URL}\n\n照著做：做貼圖 → 入選集中 40 張 → 打包區選主圖標籤 → 自動下載 zip。`, "sticker");
           return;
         }
         if (["做貼圖", "貼圖", "貼圖大亨"].includes(rawText) && userId) {
@@ -965,7 +983,7 @@ export default async (req, context) => {
             await handlePackPreview(event.replyToken, uid3);
           } catch (err) {
             console.error("packmove failed", err.message);
-            await reply(event.replyToken, "📦 移動失敗，請輸入「打包」再試。", true);
+            await reply(event.replyToken, "📦 移動失敗，請輸入「打包」再試。", "sticker");
           }
           return;
         }
@@ -984,7 +1002,7 @@ export default async (req, context) => {
             }], false);
           } catch (err) {
             console.error("usephoto failed", err.message);
-            await reply(event.replyToken, "📸 照片讀取失敗，請重新上傳。", true);
+            await reply(event.replyToken, "📸 照片讀取失敗，請重新上傳。", "sticker");
           }
           return;
         }
@@ -1000,7 +1018,7 @@ export default async (req, context) => {
             const st = await getState(db, event.source?.userId || "");
             await setState(db, event.source?.userId || "", "awaiting_custom", { ...(st?.data || {}), step: idx });
           } catch {}
-          await reply(event.replyToken, "✏️ 請打字輸入你的想法：", true);
+          await reply(event.replyToken, "✏️ 請打字輸入你的想法：", "sticker");
           return;
         }
         if (data.startsWith("sticker:delete:")) {
@@ -1024,10 +1042,10 @@ export default async (req, context) => {
               remain = Math.min(imgsDel?.length || 0, 48);
             }
             const barDel = "🟩".repeat(Math.round(remain / 48 * 10)) + "⬜".repeat(10 - Math.round(remain / 48 * 10));
-            await reply(event.replyToken, `🗑️ 已剔除。我的貼圖 ${remain}/48 張 ${barDel}\n點「🖼️ 我的貼圖」繼續整理。`, true);
+            await reply(event.replyToken, `🗑️ 已剔除。我的貼圖 ${remain}/48 張 ${barDel}\n點「🖼️ 我的貼圖」繼續整理。`, "sticker");
           } catch (err) {
             console.error("sticker delete failed", err.message);
-            await reply(event.replyToken, "🗑️ 剔除失敗，請稍後再試。", true);
+            await reply(event.replyToken, "🗑️ 剔除失敗，請稍後再試。", "sticker");
           }
           return;
         }
@@ -1051,10 +1069,10 @@ export default async (req, context) => {
               // （原圖已刪，移出就等於遺失）。已在打包區就只回確認，數量不變。
               const n0 = pack.selected.length;
               const bar0 = "🟩".repeat(Math.round(n0 / 4)) + "⬜".repeat(10 - Math.round(n0 / 4));
-              await reply(event.replyToken, `✅ 這張已經在打包區了。打包區 ${n0}/40 張 ${bar0}\n點「📦 打包區」隨時看。`, true);
+              await reply(event.replyToken, `✅ 這張已經在打包區了。打包區 ${n0}/40 張 ${bar0}\n點「📦 打包區」隨時看。`, "sticker");
               return;
             }
-            else if (pack.selected.length >= 40) { await reply(event.replyToken, "📦 已選滿 40 張，先取消一張再選。輸入「打包」看狀態。", true); return; }
+            else if (pack.selected.length >= 40) { await reply(event.replyToken, "📦 已選滿 40 張，先取消一張再選。輸入「打包」看狀態。", "sticker"); return; }
             else {
               // 選入即複製一份到打包區，之後在我的貼圖刪除原圖也不影響打包
               const supaBase = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
@@ -1074,7 +1092,7 @@ export default async (req, context) => {
               }
             }
           } else if (!pack.selected.includes(path) && pack.selected.length >= 40) {
-            await reply(event.replyToken, "📦 已選滿 40 張，先在「打包」預覽移除一張，再設主圖/標籤圖。", true); return;
+            await reply(event.replyToken, "📦 已選滿 40 張，先在「打包」預覽移除一張，再設主圖/標籤圖。", "sticker"); return;
           } else if (kind === "main") { pack.main = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           else { pack.tab = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           await setState(db, event.source?.userId || "", "pack", { pack });
@@ -1084,10 +1102,10 @@ export default async (req, context) => {
             try {
               const url = await buildPackZip(event.source?.userId || "", pack.selected.slice(0, 40), pack.main, pack.tab);
               await reply(event.replyToken,
-                `🏷️ 標籤圖確定！主圖＋標籤＋40 張都齊了，已自動打包完成 📦\n40 張貼圖（370×320）＋ main.png 主圖（240×240）＋ tab.png 標籤圖（96×74），全部 PNG 去背 1MB 以下，可直接上傳 LINE Creators Market 申請自製貼圖。\n下載 zip（7 天有效）：${url}\n\n不會自行下載/上架嗎？把這個網址傳給 LINE ID: johnyarcher，由 johnyarcher 協助上架，之後就能在 LINE Store 購買自己做的貼圖～`, true);
+                `🏷️ 標籤圖確定！主圖＋標籤＋40 張都齊了，已自動打包完成 📦\n40 張貼圖（370×320）＋ main.png 主圖（240×240）＋ tab.png 標籤圖（96×74），全部 PNG 去背 1MB 以下，可直接上傳 LINE Creators Market 申請自製貼圖。\n下載 zip（7 天有效）：${url}\n\n不會自行下載/上架嗎？把這個網址傳給 LINE ID: johnyarcher，由 johnyarcher 協助上架，之後就能在 LINE Store 購買自己做的貼圖～`, "sticker");
             } catch (err) {
               console.error("auto pack failed", err.message);
-              await reply(event.replyToken, "🏷️ 標籤圖確定！但自動打包失敗，請點「📦 打包區」再試一次。", true);
+              await reply(event.replyToken, "🏷️ 標籤圖確定！但自動打包失敗，請點「📦 打包區」再試一次。", "sticker");
             }
             return;
           }
@@ -1097,7 +1115,7 @@ export default async (req, context) => {
           const bar = "🟩".repeat(Math.round(n / 4)) + "⬜".repeat(10 - Math.round(n / 4));
           await reply(event.replyToken, n >= 40
             ? `📦 已選滿 40 張！${bar}\n輸入「打包」看預覽，或「打包下載」取得 zip。`
-            : `✅ 已入選，打包區 ${n}/40 張 ${bar}\n繼續點「🖼️ 我的貼圖」入選，點「📦 打包區」隨時看。`, true);
+            : `✅ 已入選，打包區 ${n}/40 張 ${bar}\n繼續點「🖼️ 我的貼圖」入選，點「📦 打包區」隨時看。`, "sticker");
           return;
         }
         if (data.startsWith("sticker:animate:")) {
@@ -1108,7 +1126,7 @@ export default async (req, context) => {
               `line_user_id=eq.${encodeURIComponent(event.source?.userId || "")}&style=eq.animate&order=created_at.desc&limit=1`).catch(() => []);
             if (recentA?.[0] && Date.now() - new Date(recentA[0].created_at).getTime() < 3 * 60 * 1000
                 && recentA[0].status !== "failed") {
-              await reply(event.replyToken, "🎬 動態貼圖已經在製作中了，完成後在「🖼️ 我的貼圖」就能看到。", true);
+              await reply(event.replyToken, "🎬 動態貼圖已經在製作中了，完成後在「🖼️ 我的貼圖」就能看到。", "sticker");
               return;
             }
             const rows = await db.insert("sticker_sets", {
@@ -1123,10 +1141,10 @@ export default async (req, context) => {
               body: JSON.stringify({ setId: rows[0].id, userId: event.source?.userId || "",
                                      style: "animate", subject: "animate", mode: "animate", path }),
             }).catch(() => {});
-            await reply(event.replyToken, "🎬 正在幫你做成動態貼圖，約 1 分鐘後點「🖼️ 我的貼圖」就能看到！", true);
+            await reply(event.replyToken, "🎬 正在幫你做成動態貼圖，約 1 分鐘後點「🖼️ 我的貼圖」就能看到！", "sticker");
           } catch (err) {
             console.error("animate queue failed", err.message);
-            await reply(event.replyToken, "🎬 排入失敗，請稍後再試。", true);
+            await reply(event.replyToken, "🎬 排入失敗，請稍後再試。", "sticker");
           }
           return;
         }
