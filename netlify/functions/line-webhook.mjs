@@ -288,6 +288,17 @@ async function handleStickerStyle(replyToken, userId, style) {
     const db = getClient();
     await ensureStickerUser(db, userId);
     const prev = await getState(db, userId).catch(() => null);
+    // 照片先傳、還沒選風格的：選完風格直接接裝扮，不跳回選主角把照片弄丟
+    if (prev?.step === "awaiting_photo_style" && prev?.data?.photoUrl) {
+      await setState(db, userId, "guided",
+        { ...prev.data, style, step: 1, mode: prev.data.mode || "single" });
+      await replyMessages(replyToken, [{
+        type: "text",
+        text: `${STYLES[style]?.label || ""} 好選擇！\n\n${GUIDED_STEPS[1].question}`,
+        quickReply: guidedQuickReply(1),
+      }], false);
+      return;
+    }
     await setState(db, userId, "guided", { style, step: 0, mode: prev?.data?.mode || "single" });
     await replyMessages(replyToken, [{
       type: "text",
@@ -763,19 +774,35 @@ export default async (req, context) => {
         const uid = event.source?.userId || "";
         try {
           const db = getClient();
-          const st = await getState(db, uid);
-          if (true) { // 任何時候傳照片都直接當主角繼續，不因狀態遺失跳出重來
-            const content = await fetch(
-              `https://api-data.line.me/v2/bot/message/${event.message.id}/content`,
-              { headers: { Authorization: `Bearer ${TOKEN}` } });
-            if (!content.ok) throw new Error(`line content ${content.status}`);
-            const buf = Buffer.from(await content.arrayBuffer());
-            const photoUrl = await storeStickerImage(
-              `data:image/jpeg;base64,${buf.toString("base64")}`,
-              `${uid}/photo-${Date.now()}.png`, true);
+          const st = await getState(db, uid).catch(() => null);
+          const prevData = st?.data || {}; // 狀態整列不存在（新用戶/被洗掉）也不能在這裡爆掉
+          // webhook 重送同一張照片：不要重存、也不要把已選到一半的步驟打回裝扮
+          if (prevData.photoMessageId === event.message.id && prevData.photoUrl) return;
+          await ensureStickerUser(db, uid);
+          const content = await fetch(
+            `https://api-data.line.me/v2/bot/message/${event.message.id}/content`,
+            { headers: { Authorization: `Bearer ${TOKEN}` } });
+          if (!content.ok) throw new Error(`line content ${content.status}`);
+          const buf = Buffer.from(await content.arrayBuffer());
+          const photoUrl = await storeStickerImage(
+            `data:image/jpeg;base64,${buf.toString("base64")}`,
+            `${uid}/photo-${event.message.id}.png`, true);
+          const baseData = { ...prevData,
+            subject: "照片裡的主角（照參考照片的長相、髮型固定設計）",
+            photoUrl, photoMessageId: event.message.id };
+          if (!prevData.style) {
+            // 狀態被洗掉或直接傳照片進來：先補選風格（模式沒記錄就明說用單張 2 張），
+            // 不要默默用預設風格生成，用戶會以為選的風格被吃掉
+            await setState(db, uid, "awaiting_photo_style",
+              { ...baseData, mode: prevData.mode || "single" });
+            await replyMessages(event.replyToken, [{
+              type: "text",
+              text: `📸 收到照片！先選一個風格（${prevData.mode === "set" ? "一組 12 張" : "單張 2 張"}）：`,
+              quickReply: styleQuickReply(),
+            }], false);
+          } else {
             // 照片主角也走完整流程：先收照片，再選裝扮、場景，最後才生成
-            await setState(db, uid, "guided", { ...(st.data || {}), step: 1,
-              subject: "照片裡的主角（照參考照片的長相、髮型固定設計）", photoUrl });
+            await setState(db, uid, "guided", { ...baseData, step: 1 });
             await replyMessages(event.replyToken, [{
               type: "text", text: `📸 收到照片！\n\n${GUIDED_STEPS[1].question}`,
               quickReply: guidedQuickReply(1),
