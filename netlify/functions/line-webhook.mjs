@@ -307,7 +307,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
     const data = { ...(st?.data || {}) };
     if (value === "📸 用照片當主角") {
       await setState(db, userId, "awaiting_photo", { ...data });
-      await reply(replyToken, "📸 好！直接傳一張照片給我（拍照或上傳都可以），我會用照片裡的主角做貼圖。", true);
+      await reply(replyToken, "📸 請上傳一張主角照片：\n點下方「＋」→ 選「照片」從相簿上傳，或選「相機」直接拍照傳給我。\n收到照片後，我會接著讓你選裝扮和場景，再用照片裡的主角做貼圖。", true);
       return;
     }
     data[GUIDED_STEPS[stepIdx].key] = value;
