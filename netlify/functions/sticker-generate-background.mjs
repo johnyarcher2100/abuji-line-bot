@@ -65,13 +65,17 @@ export default async (req) => {
       const prevState = await getState(db, userId).catch(() => null);
       const recentTexts = prevState?.data?.recentMemeTexts || [];
       const recentPoses = prevState?.data?.recentPoseIds || [];
-      let usedTexts = [], usedPoses = [];
+      const recentFingerprints = prevState?.data?.recentCellFingerprints || [];
+      let usedTexts = [], usedPoses = [], usedFingerprints = [];
       const sheet = await generateStickerSheet({ style: style || set.style || "korean", subject, photoUrl: body.photoUrl || null,
-        recentTexts, onTexts: (t) => { usedTexts = t; }, recentPoses, onPoses: (x) => { usedPoses = x; } });
-      // 跨組避開近期梗話：存最近 120 個（約 10 組），setState 會保留其他欄位
+        recentTexts, onTexts: (t) => { usedTexts = t; }, recentPoses, onPoses: (x) => { usedPoses = x; },
+        recentFingerprints, onFingerprints: (x) => { usedFingerprints = x; } });
+      // 跨組避重：梗話最近 120 個（約 10 組）、動作最近 48 個（約 4 組）、
+      // 整格組合指紋最近 240 格（約 20 組），setState 會保留其他欄位
       await setState(db, userId, prevState?.step ?? null,
         { ...(prevState?.data || {}), recentMemeTexts: [...usedTexts, ...recentTexts].slice(0, 120),
-          recentPoseIds: [...usedPoses, ...recentPoses].slice(0, 24) }, prevState).catch(() => {});
+          recentPoseIds: [...usedPoses, ...recentPoses].slice(0, 48),
+          recentCellFingerprints: [...usedFingerprints, ...recentFingerprints].slice(0, 240) }, prevState).catch(() => {});
       console.log("[sticker-bg] sheet generated, slicing 12");
       const cells = await sliceStickerSheet(sheet);
       urls = cells.map((c) => `data:image/png;base64,${c.toString("base64")}`);

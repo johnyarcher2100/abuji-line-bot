@@ -8,6 +8,10 @@
 // 3) 含動物/生物字眼的 subject/style 片段整段丟棄，固定真人主角。
 // 4) 參考圖必帶真 PNG 走 edits；usage image_tokens=0 明示失敗，不交付錯主角。
 // 5) 交版前逐字檢查照片 prompt：動物字眼=0、身分在最前、閘門存在，mock 全過才 push。
+// 6) 照片模式風格只准影響顏色/氛圍/特效/服裝，臉型髮型膚質身材比例一律真人；
+//    玩偶化字眼（黏土公仔/figure/chibi/大眼圓臉等）全文零出現，連否定詞都不寫。
+// 7) 裝扮/場景/動作/情境同樣稽核：遮臉配件（墨鏡/眼罩/帽子）與變形動作
+//    （星星眼/融化/靈魂出竅/四肢著地）照片模式一律換真人版，交版前全組合攔截驗證。
 
 export const STYLES = {
   korean: { label: "🥰 韓系療癒", prompt: "Korean healing sticker style, soft pastel colors, round chubby character, warm gentle expression, hand-drawn texture, cozy and comforting" },
@@ -62,7 +66,21 @@ export function pickMemeTexts(count = 12, recent = [], random = Math.random) {
     const j = Math.floor(random() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
-  return pool.slice(0, count);
+  // 獨特性：同一情緒類別每組最多 2 張，避免整組都是睡覺/吃喝看起來同一模態；
+  // 分類器定義在檔案後段，呼叫時模組已載入完成，可安全引用。
+  const picked = [], catCount = {};
+  for (const t of pool) {
+    if (picked.length >= count) break;
+    const cat = classifyMemeText(t);
+    if ((catCount[cat] || 0) >= 2) continue;
+    catCount[cat] = (catCount[cat] || 0) + 1;
+    picked.push(t);
+  }
+  for (const t of pool) { // 保底：類別上限湊不滿才放寬，仍不重複
+    if (picked.length >= count) break;
+    if (!picked.includes(t)) picked.push(t);
+  }
+  return picked;
 }
 // 單張模式每次從情境池抽不同組合，不要永遠只出池裡前兩張。
 export function pickStickerExpressions(count = STICKERS_PER_SET, random = Math.random) {
@@ -80,10 +98,10 @@ export function pickStickerExpressions(count = STICKERS_PER_SET, random = Math.r
 // 照片 prompt 只用正向描述、絕不出現任何動物字眼：否定詞（never animal/dog/cat…）
 // 會把動物概念種進模型（negation priming），2026-12-20 實測照片仍生出動物即與此有關。
 const PHOTO_BIBLE = "CRITICAL PHOTO IDENTITY: the protagonist in every sticker is the real human person in the attached reference photo, and only that person. " +
-  "Preserve their face faithfully and realistically: same face shape, eyes, nose, mouth, hairstyle, age impression and skin tone, clearly recognizable as that exact person. " +
-  "The character has a human head with human hair, a human body, human arms and hands, and wears human clothing. " +
-  "Only the body proportions, outfit, pose, expression and sticker rendering follow the selected style; the human face stays faithful to the reference photo.";
-const CHARACTER_BIBLE = "CRITICAL: the protagonist is EXACTLY what the user subject says and nothing else. If the subject is a small robot, draw a small robot; if a cat, a cat; never substitute a human or any other character. If the protagonist is an animal or creature (dinosaur, cat, dog, otter, ghost, bubble tea), the body must clearly be that creature with its species features (for a dinosaur: dinosaur head, tail, spikes, claws), never a human child with ears. Outfit and accessories are worn BY that creature, they never change its species. Invent one complete consistent design for THAT protagonist (face, hairstyle or fur or metal body, signature accessory, outfit, main colors, proportions) and keep it identical in every sticker. Rendered in the selected style.";
+  "Render that person photorealistically: same face shape, same eye size and spacing, same nose, mouth, jawline, hairstyle with individual real hair strands, same age impression, real human skin texture and skin tone, clearly recognizable as that exact person. " +
+  "Natural adult human head-to-body proportions, a real human head, human body, human arms and hands with natural fingers, wearing real human clothing with real fabric texture. " +
+  "The selected style may only change the colors, lighting mood, the chosen outfit, pose, expression intensity and decorative effects around the person; the head, face, hair, skin and body proportions always stay faithful to the reference photo.";
+const CHARACTER_BIBLE = "CRITICAL: the protagonist is EXACTLY what the user subject says and nothing else. If the subject is a small robot, draw a small robot; if a cat, a cat; never substitute a human or any other character. If the protagonist is an animal or creature (dinosaur, cat, dog, otter, ghost, bubble tea), the body must clearly be that creature with its species features (for a dinosaur: dinosaur head, tail, spikes, claws), never a human child with ears. Outfit and accessories are worn BY that creature, they never change its species. Invent one complete consistent design for THAT protagonist (face, hairstyle or fur or metal body, signature accessory, outfit, main colors, proportions) and keep that identity and base outfit identical in every sticker; only the assigned action, expression, framing, props and text design vary. Style changes rendering and mood only, never the species or body plan.";
 
 // ── Supabase（沿用 coupon 的 client 介面：select/insert/upsert/update）──
 export async function ensureStickerUser(db, userId) {
@@ -104,7 +122,7 @@ export async function getState(db, userId) {
 // 否則刪掉的貼圖會整批復活（2026-12-20 實測 bug：setState 只保留 pack/photos/garbage）。
 // data 沒帶的保留欄位一律從 prev 補回；data 帶了舊 trash（併發/舊卡 spread）則與最新 trash 取聯集，
 // 只有清舊回收區/入選清原圖才帶 __trashReplace:true。
-const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack", "recentMemeTexts", "recentPoseIds"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
+const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack", "recentMemeTexts", "recentPoseIds", "recentCellFingerprints"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
 export async function setState(db, userId, step, data = {}, prevOpt = undefined) {
   const trashReplace = data?.__trashReplace === true;
   data = { ...data }; delete data.__trashReplace;
@@ -154,18 +172,70 @@ export async function consumeQuota() { /* 不扣額度 */ }
 // 失敗就拋錯讓這組標 failed，不要默默生錯主角。
 // 照片模式主角鎖定：subject 混入舊動物主角（柴犬/喵星人等）一律換成真人照片主角，
 // 風格若是擬人動物也中和掉，避免 prompt 互相打架生出動物。
-const ANIMAL_SUBJECT_RE = /戲精柴犬|傲嬌喵星人|軟爛水獺|暴走小恐龍|百變小幽靈|珍奶小萌物|柴犬|喵星人|水獺|恐龍|貓|狗|犬|兔|熊|豬|狐|狼|虎|獅|猴|鼠|鳥|魚|幽靈|珍奶|精靈|翅膀|尾巴|獸|animal|dog|cat|shiba|rabbit|bear|fox|wolf|tiger|monkey|ghost|creature|pet/i;
+const ANIMAL_SUBJECT_RE = /戲精柴犬|傲嬌喵星人|軟爛水獺|暴走小恐龍|百變小幽靈|珍奶小萌物|厭世打工人|天使惡魔|雙面人|柴犬|喵星人|水獺|恐龍|貓|狗|犬|兔|熊|豬|狐|狼|虎|獅|猴|鼠|鳥|魚|鹿|羊|牛|馬|雞|鴨|鵝|蛇|龍|象|蛙|蝶|蜂|幽靈|珍奶|精靈|翅膀|尾巴|獸|機器人|外星人|殭屍|吸血鬼|狼人|美人魚|蘿莉|正太|animal|dog|cat|shiba|rabbit|bear|fox|wolf|tiger|monkey|ghost|creature|pet|deer|sheep|cow|horse|chicken|duck|snake|dragon|elephant|panda|penguin|owl|frog|butterfly|robot|alien|zombie|vampire|mermaid/i;
+// 照片模式換臉/變形字眼：主角片段含這些整段丟棄（連否定詞都不進 prompt，避免種概念）
+const IDENTITY_CHANGE_RE = /玩偶|公仔|娃娃|黏土|手辦|模型|Q版|卡通|動漫|漫畫臉|大頭|小女孩|小男孩|小孩|兒童|幼兒|寶寶|變年輕|年輕版|換臉|變臉|金髮|染髮|長髮|短髮|捲髮|禿頭|鬍子|化妝|美顏|濾鏡|瘦臉|大眼|圓臉|尖下巴|整形|女僕|公主|王子|doll|toy|plush|clay|figure|chibi|sculpted|collectible|cartoon|anime|manga|kawaii|big eyes|round face|young girl|young boy|child|baby|mascot|figurine/i;
+// 照片模式裝扮對照表：只保留服裝本體，拿掉遮臉遮髮配件（墨鏡/眼罩/眼鏡/帽子），
+// 奇幻裝拿掉精靈翅膀等生物元素、保留魔法師騎士造型，避免整段被過濾或蓋過真人臉。
+const PHOTO_OUTFIT_PROMPTS = {
+  "日常潮流裝": "日常潮流裝（連帽衣、T恤、牛仔褲、運動鞋、背包耳機）",
+  "上班職場裝": "上班職場裝（西裝襯衫領帶、識別證、咖啡杯筆電）",
+  "居家睡衣裝": "居家睡衣裝（睡衣浴袍拖鞋、抱枕毛毯）",
+  "學院青春裝": "學院青春裝（學院制服領結、書包、書本耳機）",
+  "運動活力裝": "運動活力裝（運動服球衣、球鞋護腕、籃球足球毛巾）",
+  "奇幻變身裝": "奇幻變身裝（魔法師長袍、騎士披風、皇冠、魔法棒）",
+  "潮流街頭裝": "潮流街頭裝（Oversize衣服、金項鍊、潮鞋）",
+  "節慶限定裝": "節慶限定裝（節慶服飾、禮物燈籠）",
+};
 export function photoSafeSubject(subject) {
   // 照片模式一律以固定真人主角開頭；其餘片段（裝扮/場景）逐段過濾，
-  // 含任何動物/生物字眼的片段整段丟棄，不讓它進 prompt。
-  const rest = String(subject || "").split("，")
-    .filter((x) => x && !ANIMAL_SUBJECT_RE.test(x) && !/照片|真人主角|參考照片/.test(x));
+  // 含任何動物/生物/換臉變形字眼的片段整段丟棄，不讓它進 prompt。
+  // 已知裝扮先換成照片安全版（遮臉配件與生物元素已移除），不整段消失。
+  let raw = String(subject || "");
+  for (const [name, safe] of Object.entries(PHOTO_OUTFIT_PROMPTS))
+    raw = raw.replace(new RegExp(name + "（[^）]*）", "g"), safe);
+  const rest = raw.split(/[，；;。]/)
+    .filter((x) => x && !ANIMAL_SUBJECT_RE.test(x) && !IDENTITY_CHANGE_RE.test(x)
+      && !/照片|真人主角|參考照片/.test(x));
   return ["照片裡的真人主角（照參考照片的長相、髮型固定設計）", ...rest].join("，");
 }
+// 單張情境池的 face/body/effect 有星星眼、愛心眼、融化、靈魂出竅等變形描述，
+// 照片模式逐字換成真人表情動作，不讓變形字眼進 prompt。
+const PHOTO_EXPRESSION_FIXES = [
+  [/star-shaped sparkling eyes/g, "sparkling happy eyes"],
+  [/heart-shaped eyes/g, "warm loving eyes"],
+  [/big teary puppy eyes/g, "teary pleading eyes"],
+  [/dizzy spiral eyes/g, "dizzy unfocused eyes"],
+  [/ghost soul floating out of mouth/g, "long exhausted sigh"],
+  [/small ghost/g, "sigh cloud"],
+  [/exhausted soul leaving body/g, "totally exhausted"],
+  [/melted flat face on floor/g, "exhausted droopy expression"],
+  [/melted into a puddle on the ground/g, "slumped flat on the floor"],
+  [/melted from heat or tiredness/g, "wiped out from heat or tiredness"],
+  [/puddle splash/g, "sweat drops"],
+  [/eyes curved into happy crescents/g, "happy smiling eyes"],
+  [/\s*like a child\b/g, ""],
+];
+function photoSafeExpressionText(t) {
+  let out = String(t || "");
+  for (const [re, v] of PHOTO_EXPRESSION_FIXES) out = out.replace(re, v);
+  return out;
+}
+// 照片模式風格對照表：每個風格只保留顏色/氛圍/特效/情緒強度，
+// 角色本體描述（圓臉大眼、黏土公仔、Q版比例等）一律不進 prompt，
+// 否則風格會蓋過照片臉型，把真人做成玩偶（2026-12-20 立體黏土實測）。
+const PHOTO_STYLE_PROMPTS = {
+  korean: "soft pastel colors, warm gentle mood, cozy comforting atmosphere, soft decorative hearts and sparkles around the person",
+  worker: "everyday office humor mood, tired relatable expression intensity, muted colors with bold readable effects around the person",
+  meme: "bold comedic reaction energy, very expressive real human facial expression, strong motion lines and impact effects around the person",
+  clay: "soft studio lighting, warm pastel colors, smooth clean shading on the clothing, props and decorative effects around the person",
+  animal: "cute expressive sticker mood with human emotions and gestures, playful daily interaction energy and cheerful decorative effects around the person",
+  taiwan: "playful teasing humor mood, bold lively colors, energetic decorative effects around the person",
+  doodle: "playful decorative doodle marks and sketchy effects around the person, lively expressive mood",
+  anime: "bright cheerful colors, expressive emotion effects and sparkles around the person, lively expressive mood",
+};
 function photoSafeStylePrompt(styleKey, prompt) {
-  return styleKey === "animal"
-    ? "cute expressive sticker style with human emotions and gestures, playful daily interaction energy (the protagonist stays the human person in the reference photo)"
-    : prompt;
+  return PHOTO_STYLE_PROMPTS[styleKey] || PHOTO_STYLE_PROMPTS.korean;
 }
 async function relayEditImage(base, apiKey, prompt, size, photoUrl, fetchImpl) {
   const photo = await fetchImpl(photoUrl);
@@ -205,42 +275,47 @@ async function relayEditImage(base, apiKey, prompt, size, photoUrl, fetchImpl) {
 }
 
 export async function generateStickers({ style, subject, photoUrl = null, fetchImpl = fetch }) {
+  let companion = null;
   if (photoUrl) subject = photoSafeSubject(subject);
+  else { const d = defixSubjectAction(subject); subject = d.subject; companion = d.companion; }
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
   const s = STYLES[style] || STYLES.korean;
-  const promptFor = (e) => [
-    `Create one LINE sticker with strong emotional expression, humorous and instantly readable at small size.`,
-    photoUrl ? PHOTO_BIBLE : CHARACTER_BIBLE,
-    `PROTAGONIST (must be exactly this): ${subject}. Style: ${photoUrl ? photoSafeStylePrompt(style, s.prompt) : s.prompt}. Rich expressive character design.`,
-    `Funny everyday scenario: ${e.scene}. Emotion: ${e.emotion}. Facial expression: ${e.face}. Body action: ${e.body}. The pose must clearly convey the emotion; never reuse the same pose.`,
-    `Special effects: ${e.effect}.`,
-    e.text ? `Sticker text: write ONLY the short Taiwan Traditional Chinese text: ${e.text} in VERY LARGE bold round cute font (at least 15% of image height), in a varied playful layout that fits the scene: choose per sticker among text above the head, vertical text on the left or right side, horizontal text at the bottom, diagonal tilted text, text curved around the character, or inside a cute speech bubble; vary text color to match the emotion (red for excitement, pink for love, gray-blue for sadness). Never use the same fixed position every time. Do not draw quote marks or brackets around the text. Absolutely no other text: no numbers, no scene descriptions, no captions, no small text anywhere. No wrong or garbled characters.` : `No text at all in this sticker: the exaggerated expression and visual gag alone must convey the emotion. Absolutely no letters, numbers or captions anywhere.`,
-    `Rules: exactly one character, no other people, never change hairstyle, face shape, outfit or hat, exaggerated easily-recognizable expression, full character visible, never crop head, hands, feet or important props, character and text fully inside the frame.`,
-    `Background: plain pure white background only (will be made transparent later), no scenery, no frame.`,
-    `Camera: choose a varied angle and framing (close-up, full-body, side view, top-down, low-angle, peeking from edge) fitting the scenario, not always front centered. Composition: character occupies about 70% of the square canvas, generous padding, designed for LINE sticker maximum 370x320 with safe margins, expression clear at small size.`,
+  const picked = pickStickerExpressions();
+  // 兩張單圖各指派不同文字版式/顏色，不叫模型自己猜（猜的預設值每張都一樣）
+  const layouts = shuffleCopy(TEXT_LAYOUTS, Math.random);
+  const colors = shuffleCopy(TEXT_COLORS, Math.random);
+  const promptFor = (e, i) => [
+    ...(photoUrl ? [PHOTO_BIBLE] : []),
+    `Create one LINE sticker, humorous and instantly readable at small size.`,
+    ...(photoUrl ? [] : [CHARACTER_BIBLE]),
+    `PROTAGONIST (must be exactly this): ${subject}. Style: ${photoUrl ? photoSafeStylePrompt(style, s.prompt) : s.prompt}. Style changes rendering and mood only${photoUrl ? "" : ", never the protagonist species or body plan"}.`,
+    `Scenario: ${photoUrl ? photoSafeExpressionText(e.scene) : e.scene}. Emotion: ${e.emotion}. Facial expression: ${photoUrl ? photoSafeExpressionText(e.face) : e.face}. Body action: ${photoUrl ? photoSafeExpressionText(e.body) : e.body}. This action decides the pose; outfit, scene and companion never override it.` +
+      (companion ? ` The companion or prop "${companion}" may appear once as a secondary element; the protagonist stays the only main character.` : ` Exactly one protagonist, no other main character.`),
+    `Small decorative effects only: ${photoUrl ? photoSafeExpressionText(e.effect) : e.effect}.`,
+    e.text ? `Text: write ONLY "${e.text}" in very large bold round cute Traditional Chinese letters, ${layouts[i][1]}, ${colors[i][1]}, never covering the face. No quote marks, brackets, numbers, captions or any other text. No wrong or garbled characters.` : `No text at all: expression and visual gag alone convey the emotion. No letters, numbers or captions anywhere.`,
+    `Identity and base outfit stay fixed; expression is exaggerated and instantly recognizable. Framing follows the action: close-up or peeking may crop the body, full-body shows the whole body; face, text and key prop always fully inside the frame with safe margins (LINE maximum 370x320). Unless the action already specifies framing, use a varied angle instead of always front-centered.`,
+    `Background: plain pure white only (made transparent later), no scenery, no frame; only the small props the action needs and the decorative effects above.`,
   ].join(" ");
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
 
   // 中轉站各端點支援不一：先用第一張探測可用接法，再並行生成其餘 7 張，
   // 避免每一輪都要重新部署測試。
   const attempts = [
-    { name: "images gpt-image-2", run: async (expr) => {
-        if (photoUrl) return relayEditImage(base, apiKey, promptFor(expr), "1024x1024", photoUrl, fetchImpl);
+    { name: "images gpt-image-2", run: async (expr, idx) => {
+        if (photoUrl) return relayEditImage(base, apiKey, promptFor(expr, idx), "1024x1024", photoUrl, fetchImpl);
         const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
-          body: JSON.stringify({ model: "gpt-image-2", prompt: promptFor(expr), size: "1024x1024", n: 1 }) });
+          body: JSON.stringify({ model: "gpt-image-2", prompt: promptFor(expr, idx), size: "1024x1024", n: 1 }) });
         return parseImageResponse(res);
       } },
   ];
 
   // 2 張直接並行生成（不探測），趕在 Netlify 30 秒時限內存進 Supabase
-  // 情境每次隨機抽 2 個不同梗。
-  const picked = pickStickerExpressions();
   // 照片主角只走中轉站 /v1/images/edits 帶照片；非照片走 generations。
   // 失敗拋錯標 failed，不 fallback 其他模型、不默默文字生成。
   console.log(photoUrl ? "[sticker] photo mode: relay edits only" : "[sticker] relay gpt-image-2 generations");
-  const settled = await Promise.allSettled(picked.map((expr) => attempts[0].run(expr)));
+  const settled = await Promise.allSettled(picked.map((expr, idx) => attempts[0].run(expr, idx)));
   const urls = settled.filter((r) => r.status === "fulfilled").map((r) => r.value);
   if (!urls.length) throw settled[0].reason;
   return urls;
@@ -645,7 +720,7 @@ export const POSE_POOL = [
   ["closeup-hands","closeup","both hands reaching toward camera, face behind, forced perspective"],
   ["closeup-wink-ok","closeup","winking with OK hand sign next to face, close-up"],
   ["closeup-nose-pinch","closeup","pinching nose with eyes rolling, close-up"],
-  ["closeup-cheeks","closeup","squishing own cheeks with both hands, close-up"],
+  ["closeup-cheeks","closeup","hands gently on own cheeks, close-up"],
   ["closeup-peek-hands","closeup","face peeking between spread fingers, close-up"],
   ["back-wave","angle","back view walking away waving one hand high"],
   ["back-turn","angle","back view turning head over shoulder to look back"],
@@ -673,19 +748,19 @@ export const POSE_POOL = [
   ["umbrella-rain","prop","holding an umbrella, looking up at rain"],
   ["balloon-float","prop","holding a balloon string, feet lifting off ground"],
   ["gift-present","prop","presenting a gift box with both hands, bowing slightly"],
-  ["magnify-search","prop","looking through a magnifying glass, one huge eye"],
+  ["magnify-search","prop","looking through a magnifying glass, focused inspecting stare"],
   ["megaphone-shout","prop","shouting into a megaphone, leaning forward"],
   ["sleepy-yawn","emotion","yawning huge with one hand covering mouth, eyes shut"],
   ["laugh-belly","emotion","laughing holding belly, leaning back, tears flying"],
   ["cry-river","emotion","crying with waterfall tears, sitting on floor"],
   ["angry-stomp","emotion","stomping one foot, fists clenched, steam from head"],
   ["shy-hide","emotion","hiding blushing face behind both hands, peeking through fingers"],
-  ["star-eyes","emotion","star-shaped eyes, hands clasped under chin, leaning in"],
-  ["dizzy-spiral","emotion","dizzy with spiral eyes, body swaying, stars circling head"],
-  ["melt-puddle","emotion","melting into a puddle shape on the floor, only head and arms solid"],
-  ["soul-out","emotion","slumped sitting, small soul wisp floating out of mouth"],
+  ["star-eyes","emotion","sparkling admiring eyes, hands clasped under chin, leaning in"],
+  ["dizzy-spiral","emotion","dizzy with unfocused eyes, body swaying, stars circling head"],
+  ["melt-puddle","emotion","slumped flat on the floor, arms spread, totally wiped out"],
+  ["soul-out","emotion","slumped sitting, long sigh cloud, blank tired eyes"],
   ["freeze-statue","emotion","frozen stiff like a statue, blank stare, arms stuck mid-air"],
-  ["cat-stretch","move","on all fours stretching back in an arch, side view"],
+  ["cat-stretch","move","kneeling stretching both arms far forward, side view"],
   ["superman-fly","move","flying pose horizontal, one fist forward, cape-like motion"],
 ];
 const POSE_BY_ID = new Map(POSE_POOL.map(([id, cat, en]) => [id, { id, cat, en }]));
@@ -750,9 +825,9 @@ export const TEXT_ACTION_CATEGORIES = {
     "counting coins one by one on the floor, serious calculating expression",
     "holding a piggy bank upside down, patting its bottom hopefully",
     "throwing money bills in the air celebrating, arms wide, confetti falling",
-    "kneeling presenting an empty bowl, pleading puppy eyes, broke gag",
+    "kneeling presenting an empty bowl, pleading teary eyes, broke gag",
     "holding a receipt long as a scarf, shocked at the total",
-    "fanning out a few bills proudly, sunglasses on, rich pose",
+    "fanning out a few bills proudly, chin up, rich pose",
     "pushing a shopping cart overflowing with items, determined face",
     "staring at an empty fridge with one sad egg inside, broke gag"] },
   work: { label: "工作", match: /上班|下班|加班|會議|開會|報告|簡報|客戶|老闆|同事|業績|升職|面試|考試|趕工|忙碌|假裝忙|裝忙|摸魚|開工|打卡|星期一|週五|收假/, actions: [
@@ -792,8 +867,8 @@ export const TEXT_ACTION_CATEGORIES = {
     "sitting hugging knees in a corner, big teary eyes, small rain cloud above",
     "kneeling with head buried in both hands, total meltdown pose",
     "lying face down flat with arms spread, knocked down by life, top-down view",
-    "melting into a puddle shape on the floor, only head and arms solid",
-    "slumped sitting with a small soul wisp floating out of the mouth, blank eyes",
+    "slumped flat on the floor with arms spread, totally wiped out",
+    "slumped sitting with a long sigh cloud, blank tired eyes",
     "wiping tears with both fists like a child, trembling lip, close-up",
     "frozen stiff with blank stare and mouth slightly open, speechless statue pose",
     "facepalm with shoulders slumped, long sigh, sweat drop",
@@ -804,11 +879,11 @@ export const TEXT_ACTION_CATEGORIES = {
   love: { label: "愛心撒嬌", match: /愛你|愛心|想你|想我|抱抱|抱緊|親一個|拜託|黏著|摸摸頭|情人節|夢到你|需要抱抱/, actions: [
     "making a big heart shape with arms over the head, blushing sweet smile",
     "throwing hearts and petals with both hands toward the viewer",
-    "hugging a huge heart cushion, cheek pressed against it, heart-shaped eyes",
+    "hugging a huge heart cushion, cheek pressed against it, warm loving eyes",
     "hands clasped under the chin leaning in close, sparkling pleading eyes",
     "arms spread wide asking for a hug, leaning toward the viewer",
     "blowing a kiss with one hand, winking, small hearts floating",
-    "clinging to an invisible arm, looking up with puppy eyes",
+    "clinging to an invisible arm, looking up with pleading eyes",
     "patting an invisible head gently, warm comforting smile",
     "drawing a heart in the air with a sparkler, sweet smile",
     "holding a bouquet behind back, shy blushing surprise pose",
@@ -878,7 +953,7 @@ export const TEXT_ACTION_CATEGORIES = {
   question: { label: "疑問驚訝", match: /真的假的|哈囉|最好是|有事嗎|真的嗎|騙人|不可能|太扯|認真嗎|不會吧|天啊|喔買尬|好誇張|所以咧|然後呢|重點|長話短說|慢慢說|我聽著|繼續說|說重點/, actions: [
     "head tilted with one eyebrow raised, arms crossed, skeptical side-eye close-up",
     "both hands on cheeks, mouth in a big O, shocked surprised face close-up",
-    "leaning in with a magnifying glass, one huge eye inspecting closely",
+    "leaning in with a magnifying glass, inspecting closely with a focused stare",
     "shrugging with both palms up, confused head tilt, medium shot",
     "pointing at the viewer with a questioning stare, other hand on hip",
     "cupping one ear leaning in, listening intently, curious expression",
@@ -911,14 +986,14 @@ export const TEXT_ACTION_CATEGORIES = {
     "lying on floor staring at ceiling, thinking it over",
     "waving a white flag of surrender, fine-whatever smile"] },
   travel: { label: "旅遊外出", match: /出去玩|說走就走|約起來|旅行|環島|墾丁|花蓮|台南|台中|台北|九份|阿里山|日月潭|太魯閣|澎湖|金門|馬祖|綠島|蘭嶼|海邊|露營|爬山|度假|老街|台灣味|伴手禮|夜市人生|機車|捷運|公車|高鐵|塞車|迷路|等紅燈|找車位|停好了|寄出了|買好了/, actions: [
-    "wearing sunglasses holding a camera, taking a selfie with a peace sign",
+    "holding a camera, taking a selfie with a peace sign, big grin",
     "riding pose leaning forward gripping handlebars, wind in hair, speed lines",
     "holding a map upside down looking lost, scratching head, suitcase beside",
     "standing with arms spread wide facing a sunrise, backpack on, scenic pose",
     "sitting on a suitcase waving, travel-ready excited expression",
     "holding a local snack in one hand and a souvenir bag in the other, tourist grin",
     "looking through binoculars, explorer pose, one foot on a rock",
-    "floating on a swim ring with sunglasses, relaxed vacation pose",
+    "floating on a swim ring, relaxed vacation pose, eyes closed smiling",
     "holding a boarding pass and passport, rushing with rolling suitcase",
     "sitting on a train window seat watching scenery, relaxed smile",
     "wearing a straw hat holding a coconut drink, beach vacation pose",
@@ -938,7 +1013,7 @@ export const TEXT_ACTION_CATEGORIES = {
     "sitting in a gaming chair with headset, victory fist pump"] },
   weather: { label: "天氣身體", match: /下雨|熱爆|冷死|減肥|健身|運動|跑步|先洗澡|精神百倍|電力滿格|需要咖啡|需要珍奶|需要宵夜|需要放假|需要加薪|需要好運/, actions: [
     "holding an umbrella looking up at rain, puddle splashing at feet",
-    "fanning self with both hands, tongue out, melting from heat",
+    "fanning self with both hands, tongue out, wiped out from heat",
     "bundled in a thick scarf and coat shivering, teeth chattering",
     "running in place with sweatband, determined exercise expression",
     "lifting a dumbbell with one arm flexing, proud fitness pose",
@@ -949,12 +1024,12 @@ export const TEXT_ACTION_CATEGORIES = {
     "sweating with a towel around neck, giving a tired thumbs up"] },
   cool: { label: "耍帥可愛", match: /超有料|太強|佩服|大神|高手|學霸|天才|可愛|萌翻|帥翻|美翻|酷斃|潮爆|閃亮|主角光環|氣場|霸氣|新衣服|新髮型|變漂亮|變帥|減肥成功/, actions: [
     "low-angle hero shot looking down at the viewer, hands on hips, cape-like motion",
-    "wearing sunglasses arms crossed, chin up, cool side profile",
-    "squishing own cheeks with both hands, cute close-up, sparkling eyes",
+    "arms crossed, chin up, cool side profile, confident smirk",
+    "hands gently on own cheeks, cute close-up, sparkling eyes",
     "spinning showing off a new outfit, skirt or jacket flaring, runway pose",
     "pointing both finger guns at the viewer with a wink, confident grin",
     "standing in a spotlight pose with sparkles, one hand raised like a star",
-    "adjusting sunglasses with one finger, smirk, close-up",
+    "pointing a finger gun with a wink, smirk, close-up",
     "walking toward viewer in slow motion, jacket over shoulder",
     "posing with chin on fist, model expression, sparkles",
     "giving a thumbs up over shoulder, back view cool exit"] },
@@ -1002,6 +1077,118 @@ export function pickTextActions(texts, recent = [], random = Math.random) {
   });
 }
 
+// ── 每格獨特性計畫（2026-12-20 洗歌定版：各自獨特，不准千篇一律）──
+// 舊版文字位置/顏色/取景只在 prompt 裡叫模型「自己變化」，沒有逐格指定，
+// 模型預設值每格都一樣。定版：五個維度各 12 種以上逐格指派、同組零重複、
+// 相鄰格必不同；整格組合指紋存 recentCellFingerprints，跨組避開近期 240 格。
+export const TEXT_LAYOUTS = [
+  ["vertical-left","vertical text column along the left edge"],
+  ["vertical-right","vertical text column along the right edge"],
+  ["horizontal-top","horizontal text across the top"],
+  ["horizontal-bottom","horizontal text across the bottom"],
+  ["diagonal-up","diagonal text tilted upward from lower-left to upper-right"],
+  ["diagonal-down","diagonal text tilted downward from upper-left to lower-right"],
+  ["curved-top","text curved in an arc over the character head"],
+  ["curved-bottom","text curved in an arc under the character"],
+  ["bubble-left","text inside a round speech bubble at upper-left"],
+  ["bubble-right","text inside a round speech bubble at upper-right"],
+  ["badge-corner","text inside a starburst badge at one corner"],
+  ["banner-bottom","text on a ribbon banner across the lower third"],
+  ["side-stack","text stacked in two short lines beside the character"],
+];
+export const TEXT_COLORS = [
+  ["red-white","vivid red letters with thick white outline"],
+  ["pink-white","hot pink letters with thick white outline"],
+  ["orange-dark","bright orange letters with dark brown outline"],
+  ["yellow-dark","sunny yellow letters with dark outline"],
+  ["green-white","fresh green letters with thick white outline"],
+  ["teal-white","teal letters with thick white outline"],
+  ["blue-white","sky blue letters with thick white outline"],
+  ["navy-yellow","deep navy letters with yellow outline"],
+  ["purple-white","vivid purple letters with thick white outline"],
+  ["magenta-cream","magenta letters with cream outline"],
+  ["brown-cream","warm brown letters with cream outline"],
+  ["black-yellow","black letters with bright yellow outline"],
+  ["gradient-rainbow","rainbow gradient letters with white outline"],
+];
+export const TEXT_EFFECTS = [
+  ["thick-outline","extra thick rounded letter strokes, huge and bold"],
+  ["drop-shadow","bold letters with a soft drop shadow"],
+  ["double-outline","letters with a double outline, inner white and outer color"],
+  ["marker-highlight","letters over a translucent marker highlight swipe"],
+  ["sticker-border","letters with a clean white sticker border around the whole text block"],
+  ["glossy","glossy letters with a bright highlight shine on top"],
+  ["puffy","puffy inflated balloon-like letters"],
+  ["brush","energetic brush-stroke letter edges"],
+  ["outline-hollow","hollow outline letters filled with a lighter tint"],
+  ["sparkle-dots","letters decorated with tiny sparkle dots around them"],
+  ["shadow-offset","letters with a hard offset shadow in a contrasting color"],
+  ["rounded-soft","extra rounded soft letters with gentle pastel shading"],
+];
+export const CELL_FRAMINGS = [
+  ["extreme-closeup","extreme close-up, face fills most of the cell"],
+  ["closeup","close-up head and shoulders, large in frame"],
+  ["medium-waist","medium shot from the waist up"],
+  ["full-body","full body with generous padding around"],
+  ["full-body-small","smaller full body with lots of empty space for text"],
+  ["three-quarter","three-quarter body view, character offset to one side"],
+  ["side-view","side view composition, character facing sideways"],
+  ["low-angle","low camera angle looking up at the character"],
+  ["high-angle","high camera angle looking down at the character"],
+  ["diagonal-comp","dynamic diagonal composition, character tilted in frame"],
+  ["peek-edge","character peeking in from one edge of the cell"],
+  ["off-center","character placed off-center with text filling the empty side"],
+  ["foreground-hands","hands or prop large in the foreground, face behind"],
+];
+export const CELL_EFFECTS = [
+  ["sparkles","small sparkles floating around"],
+  ["hearts","small hearts floating around"],
+  ["sweat-drops","sweat drops flying off"],
+  ["speed-lines","short speed lines behind the movement"],
+  ["stars","tiny stars scattered around"],
+  ["petals","flower petals drifting around"],
+  ["confetti","colorful confetti pieces falling"],
+  ["music-notes","musical notes floating around"],
+  ["steam-puffs","small steam puffs rising"],
+  ["rain-cloud","a small rain cloud overhead"],
+  ["sun-rays","warm sun rays behind"],
+  ["bubbles","soap bubbles floating around"],
+  ["lightning","small lightning marks of energy"],
+  ["motion-arcs","curved motion arcs showing movement"],
+  ["zzz-marks","sleepy curved marks drifting up"],
+  ["exclaim-marks","bold exclamation-style accent marks"],
+];
+function shuffleCopy(arr, random) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+// 逐格指派五維度：同組每維度零重複；整格指紋避開近期，撞了就重抽配對（最多 200 次取最少撞）。
+export function pickCellDesigns(textActions, recentFingerprints = [], random = Math.random) {
+  const recentSet = new Set(recentFingerprints || []);
+  const count = (textActions || []).length;
+  let best = null, bestHits = Infinity;
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const layouts = shuffleCopy(TEXT_LAYOUTS, random).slice(0, count);
+    const colors = shuffleCopy(TEXT_COLORS, random).slice(0, count);
+    const effects = shuffleCopy(TEXT_EFFECTS, random).slice(0, count);
+    const framings = shuffleCopy(CELL_FRAMINGS, random).slice(0, count);
+    const deco = shuffleCopy(CELL_EFFECTS, random).slice(0, count);
+    const cells = textActions.map((x, i) => {
+      const design = { layout: layouts[i], color: colors[i], textEffect: effects[i], framing: framings[i], deco: deco[i] };
+      const fingerprint = [x.text, x.id, design.layout[0], design.color[0], design.textEffect[0], design.framing[0], design.deco[0]].join("|");
+      return { ...x, design, fingerprint };
+    });
+    const hits = cells.filter((c) => recentSet.has(c.fingerprint)).length;
+    if (hits < bestHits) { best = cells; bestHits = hits; }
+    if (hits === 0) break;
+  }
+  return best || [];
+}
+
 // 主角描述裡的固定動作/構圖（騎著X、坐在X上、抱著X…）不能套用到每一格：
 // 抽出夥伴/道具，改成「只在少數格出現、位置多變」，姿勢以每格清單為準。
 // 照片模式不呼叫此函式（照片 prompt 零動物字眼鐵則，photoSafeSubject 已整段丟棄）。
@@ -1018,7 +1205,7 @@ export function defixSubjectAction(subject) {
 
 // ── 一組 12 張：生成一張 4×3 素材圖再裁切 ──
 export const SET_EXPRESSIONS = ["開心笑","大笑","比讚OK","謝謝鞠躬","驚訝","想睡","加油歡呼","愛心眼","哭哭","生氣","害羞","揮手掰掰"];
-export async function generateStickerSheet({ style, subject, photoUrl = null, recentTexts = [], onTexts = null, recentPoses = [], onPoses = null, fetchImpl = fetch }) {
+export async function generateStickerSheet({ style, subject, photoUrl = null, recentTexts = [], onTexts = null, recentPoses = [], onPoses = null, recentFingerprints = [], onFingerprints = null, fetchImpl = fetch }) {
   let companion = null;
   if (photoUrl) subject = photoSafeSubject(subject);
   else { const d = defixSubjectAction(subject); subject = d.subject; companion = d.companion; }
@@ -1027,17 +1214,27 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, re
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
   const s = STYLES[style] || STYLES.korean;
   const sheetTexts = pickMemeTexts(12, recentTexts); onTexts?.(sheetTexts);
-  const sheetPoses = pickTextActions(sheetTexts, recentPoses); onPoses?.(sheetPoses.map((x) => x.id));
+  const sheetActions = pickTextActions(sheetTexts, recentPoses); onPoses?.(sheetActions.map((x) => x.id));
+  const sheetPoses = pickCellDesigns(sheetActions, recentFingerprints);
+  onFingerprints?.(sheetPoses.map((x) => x.fingerprint));
   console.log("[sticker] sheet text-actions", sheetPoses.map((x) => `${x.text}=${x.id}`).join(","));
-  const cellPlan = sheetPoses.map((x, i) => `Cell ${i + 1}: text "${x.text}" MUST be acted out as: ${x.en}; the facial expression, body action and prop must all express the meaning of "${x.text}"`).join(". ");
+  console.log("[sticker] sheet cell-designs", sheetPoses.map((x) => x.fingerprint).join(" ; "));
+  const cellPlan = sheetPoses.map((x, i) => `Cell ${i + 1}: text "${x.text}"; action: ${photoUrl ? photoSafeExpressionText(x.en) : x.en}; framing: ${x.design.framing[1]}; text design: ${x.design.layout[1]}, ${x.design.color[1]}, ${x.design.textEffect[1]}; deco: ${x.design.deco[1]}`).join(". ");
   const prompt = (photoUrl ? `${PHOTO_BIBLE} ` : "") +
     `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white background. ` +
-    `PROTAGONIST (must be exactly this): ${subject}. ${photoUrl ? "" : CHARACTER_BIBLE} Style: ${photoUrl ? photoSafeStylePrompt(style, s.prompt) : s.prompt}. Rich expressive character design. ` +
-    `Keep the exact same character identity in every cell: identical face outline, eyes, mouth style, body proportions, clothing, accessories, main colors and line style. Change only the facial expression and body pose per cell. ` +
-    `Each cell contains exactly one protagonist, never touching neighboring cells; framing follows that cell's action below (close-up cells show mainly the face, peeking cells show part of the body at an edge, full-body cells show the whole body), always fully inside its own cell. ` +
-    `No grid lines, no borders, no shadows, no background scenery, no merged characters. Outfit and scene elements are wardrobe and decoration only: they never decide the pose or composition; use only one or two scene props per cell and vary them. ` + (companion ? `The companion or prop "${companion}" appears in at most 3 of the 12 cells, each time in a different position (beside, behind, peeking in), and the protagonist action still follows that cell plan; the other cells show the protagonist alone. ` : "") +
-    `Design like a best-selling LINE sticker set: emotional resonance (this is so me), chat practicality, humor and contrast, relationship warmth, huge readable expressions, short text only, one consistent character with varied poses/props/framing, and memorable signature gags. Mix strong and mild emotions, positive and negative. Not every cell has text. The 12 cells are funny everyday chat scenarios with meme energy. Each cell: exaggerated expression, different body pose, a simple prop, matching effects, and ONLY the short text in VERY LARGE bold round cute font, with the text layout VARIED in every cell like a professional sticker set: mix vertical text on the left, vertical text on the right, horizontal text on top, horizontal text at the bottom, diagonal tilted text, text curved around the character, and speech-bubble text; vary text size and color per cell to match the emotion. No two neighboring cells should place text the same way. NEVER draw any numbers, scene descriptions, captions or small text. ACTION PLAN (mandatory, text drives the action): each cell action below was chosen from the meaning of that cell text, so the character must visibly act out its own text like a mime; never use a generic standing pose, never swap actions between cells, and no two cells may share the same body pose, camera angle or composition. The action plan overrides any pose implied by the outfit, scene or companion. ${cellPlan}. Write EXACTLY these 12 texts in order, one per cell, and no other text anywhere: ${sheetTexts.join(" / ")}. ` +
-    `Composition: follow each cell's action plan for size and position (close-ups large, full-body smaller with padding, peeking at edges); character scale varies by cell on purpose. Lighting: soft even lighting, no shadows outside the character. Details: bold clean outlines, highly detailed, professional quality, suitable for cropping each cell to LINE sticker size (maximum 370x320). Constraints: no text other than the specified sticker text in each cell, no watermark, humorous and useful for everyday chat.` +
+    `PROTAGONIST (must be exactly this): ${subject}. ${photoUrl ? "" : CHARACTER_BIBLE + " "}Style: ${photoUrl ? photoSafeStylePrompt(style, s.prompt) : s.prompt}. Style changes rendering and mood only${photoUrl ? "" : ", never the protagonist species or body plan"}. ` +
+    (photoUrl
+      ? `Identity is fixed in every cell: same real face, hair, skin, body proportions and base outfit. `
+      : `Identity is fixed in every cell: same face outline, eye and mouth style, body proportions, base outfit, accessories, main colors and line style. `) +
+    `What varies per cell is only what the plan below assigns: action, facial expression, framing, text position/color/effect, decorative effect and small action props. ` +
+    `Exactly one protagonist per cell, never crossing into neighboring cells` +
+    (companion ? `; the one exception is the companion or prop "${companion}", which appears in at most 3 cells, each time in a different position (beside, behind, peeking in), secondary to the protagonist, while the other cells show the protagonist alone` : "") +
+    `. Peeking and close-up cells may crop the body at the cell edge by design; every other cell keeps the character fully inside its own cell. ` +
+    `White cell background with no grid lines, no cell borders, no background scenery and no cast shadows; the only extras are one or two small props the assigned action needs plus the assigned deco, and a text bubble, badge, banner or letter shadow only where the assigned text design says so. Outfit and scene elements never decide the pose or composition. ` +
+    `Every cell has exactly its assigned text, in very large bold round cute Traditional Chinese letters that never cover the face, and no other text anywhere: no numbers, captions, scene descriptions or small text, no quote marks around the text. ` +
+    `UNIQUE CELL PLAN (mandatory): each action was chosen from the meaning of its cell text, so act that text out like a mime with a huge readable expression; never use a generic standing pose, never swap actions between cells, and no two cells share the same action, framing, text position, text color, letter effect or deco, so neighboring cells look clearly different at a glance. This plan overrides any pose implied by outfit, scene or companion. ${cellPlan}. ` +
+    `Texts in cell order, exactly these 12 and nothing else: ${sheetTexts.join(" / ")}. ` +
+    `Soft even lighting; ${photoUrl ? "photorealistic skin and fabric detail" : "bold clean outlines"}; safe margins in every cell for cropping to LINE sticker size (maximum 370x320); no watermark.` +
     (photoUrl ? ` FINAL REMINDER: all 12 cells show the same real human person from the attached reference photo, with that person's human face, hair and clothing in every cell.` : "");
   if (photoUrl) {
     console.log("[sticker] photo mode sheet: relay edits only");
