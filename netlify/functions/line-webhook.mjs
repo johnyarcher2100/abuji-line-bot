@@ -402,7 +402,7 @@ async function handleStickerStyle(replyToken, userId, style) {
   }
 }
 
-async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
+async function handleStickerPick(replyToken, userId, stepIdx, value, context, webhookEventId = null) {
   try {
     const db = getClient();
     const st = await getState(db, userId);
@@ -463,7 +463,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
           return;
         }
       }
-      await handleStickerSubject(replyToken, userId, buildSubject(data), data.style || "korean", context, "set", photoUrl);
+      await handleStickerSubject(replyToken, userId, buildSubject(data), data.style || "korean", context, "set", photoUrl, webhookEventId);
     }
   } catch (err) {
     console.error("sticker pick failed", err.message);
@@ -473,9 +473,9 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
 
 
 // 批次刪除/移除：勾選只回小計數不重載整列；我的貼圖先進回收區(軟刪除)可復原，7天後或超過48張才真刪。
-const pb = (label,data,text)=>({type:"action",action:{type:"postback",label,data,displayText:text||label}});
-function batchDelQR(n){return {items:[pb(`🗑️ 刪除已勾選(${n})`,"sticker:batchdelete","刪除已勾選"),pb("☑️ 全選","sticker:batchall","全選"),pb("🧹 清除勾選","sticker:batchclear","清除勾選"),pb("❌ 離開批次","sticker:batchoff","離開批次刪除"),...quickReplyItems("sticker")]};}
-function batchPackQR(n){return {items:[pb(`❌ 移除已勾選(${n})`,"sticker:packbatchremove","移除已勾選"),pb("☑️ 全選","sticker:packbatchall","全選打包區"),pb("🧹 清除勾選","sticker:packbatchclear","清除勾選"),pb("❌ 離開批次","sticker:packbatchoff","離開批次移除"),...quickReplyItems("sticker")]};}
+const pb = (label,data,text)=>({type:"action",action:{type:"postback",label,data,...(text?{displayText:text}:{})}}); // 無 displayText 就不產生用戶泡泡、不跳底
+function batchDelQR(n){return {items:[pb(`🗑️ 刪除已勾選(${n})`,"sticker:batchdelete"),pb("☑️ 全選","sticker:batchall"),pb("🧹 清除勾選","sticker:batchclear"),pb("❌ 離開批次","sticker:batchoff"),...quickReplyItems("sticker")]};}
+function batchPackQR(n){return {items:[pb(`❌ 移除已勾選(${n})`,"sticker:packbatchremove"),pb("☑️ 全選","sticker:packbatchall"),pb("🧹 清除勾選","sticker:packbatchclear"),pb("❌ 離開批次","sticker:packbatchoff"),...quickReplyItems("sticker")]};}
 async function purgeTrash(db,uid,trash){
   const now=Date.now(); const expired=(trash||[]).filter(t=>now-(t.at||0)>7*864e5);
   const over=(trash||[]).filter(t=>!expired.includes(t)).slice(0,Math.max(0,(trash||[]).length-expired.length-48));
@@ -497,12 +497,11 @@ async function replyPackLight(replyToken, pack, text, undo=false) {
   const full = n >= 40;
   const nextLabel = !pack.main ? "➡️ 下一步：選主圖" : !pack.tab ? "➡️ 下一步：選標籤" : "➡️ 下一步：打包下載";
   await replyMessages(replyToken, [{ type: "text",
-    text: `${text}\n📦 打包區 ${n}/40 張 ${bar}` +
-      (full ? `\n已滿 40 張！點下方「${nextLabel}」。` : n ? "\n可直接在上方舊卡繼續移除/排序，或點「📦 查看打包預覽」看最新順序。" : "\n打包區已清空，去「🖼️ 我的貼圖」入選吧。"),
+    text: `${text} 📦 ${n}/40 ${bar}` + (full ? ` 已滿，點「${nextLabel}」。` : ""),
     quickReply: { items: [
       ...(full ? [{ type: "action", action: { type: "postback", label: nextLabel, data: "sticker:packnext", displayText: nextLabel } }] : []),
-      ...(undo ? [pb("↩️ 復原移除","sticker:packundo","復原移除")] : []),
-      ...(n ? [pb("🗑️ 批次移除","sticker:packbatchmode","批次移除")] : []),
+      ...(undo ? [pb("↩️ 復原移除","sticker:packundo")] : []),
+      ...(n ? [pb("🗑️ 批次移除","sticker:packbatchmode")] : []),
       { type: "action", action: { type: "message", label: "📦 查看打包預覽", text: "打包區" } },
       ...quickReplyItems("sticker").filter((q) => q.action.label !== "📦 打包區"),
     ] } }], false);
@@ -539,13 +538,13 @@ async function handlePackPreview(replyToken, userId, stage = null, packOverride 
       footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
         ...(stage || batch ? [] : [{ type: "box", layout: "horizontal", spacing: "sm", contents: [
           { type: "button", style: "secondary", height: "sm", flex: 1,
-            action: { type: "postback", label: "⬅️ 左移", data: `sticker:packmove:${encodeURIComponent(path)}:-1`, displayText: "左移一位" } },
+            action: { type: "postback", label: "⬅️ 左移", data: `sticker:packmove:${encodeURIComponent(path)}:-1` } },
           { type: "button", style: "secondary", height: "sm", flex: 1,
-            action: { type: "postback", label: "右移 ➡️", data: `sticker:packmove:${encodeURIComponent(path)}:1`, displayText: "右移一位" } },
+            action: { type: "postback", label: "右移 ➡️", data: `sticker:packmove:${encodeURIComponent(path)}:1` } },
         ]}]),
         batch
           ? { type: "button", style: packBatchSel.includes(path) ? "primary" : "secondary", height: "sm", flex: 1,
-              action: { type: "postback", label: packBatchSel.includes(path) ? "✅ 已勾選(再點取消)" : "☑️ 勾選移除", data: `sticker:packbatchtoggle:${encodeURIComponent(path)}`, displayText: "勾選/取消" } }
+              action: { type: "postback", label: packBatchSel.includes(path) ? "✅ 已勾選(再點取消)" : "☑️ 勾選移除", data: `sticker:packbatchtoggle:${encodeURIComponent(path)}` } }
           : stage === "main"
           ? { type: "button", style: "primary", height: "sm", flex: 1,
               action: { type: "postback", label: "⭐ 選這張主圖", data: `sticker:main:${encodeURIComponent(path)}`, displayText: "這張當主圖" } }
@@ -553,7 +552,7 @@ async function handlePackPreview(replyToken, userId, stage = null, packOverride 
           ? { type: "button", style: "primary", height: "sm", flex: 1,
               action: { type: "postback", label: "🏷️ 選這張標籤", data: `sticker:tab:${encodeURIComponent(path)}`, displayText: "這張當標籤圖" } }
           : { type: "button", style: "secondary", height: "sm", flex: 1,
-              action: { type: "postback", label: "❌ 移除", data: `sticker:packremove:${encodeURIComponent(path)}`, displayText: "移除這張" } },
+              action: { type: "postback", label: "❌ 移除", data: `sticker:packremove:${encodeURIComponent(path)}` } },
       ]},
     });
   }
@@ -565,7 +564,7 @@ async function handlePackPreview(replyToken, userId, stage = null, packOverride 
   const nextLabel = !pack.main ? "➡️ 下一步：選主圖" : !pack.tab ? "➡️ 下一步：選標籤" : "➡️ 下一步：打包下載";
   const msgs = [
     { type: "text",
-      text: batch ? `🗑️ 批次移除模式：左右滑勾選不要的（已勾 ${packBatchSel.length} 張），勾完點下方「移除已勾選」，一次清掉。不用逐張等回覆。`
+      text: batch ? `🗑️ 批次移除模式：左右滑勾選不要的（已勾 ${packBatchSel.length} 張），勾完點下方「移除已勾選」，一次清掉。勾選不會跳訊息，安心連續勾。`
         : stage === "main" ? "📦 已滿 40 張！第一步：左右滑，選一張當主圖（商店主視覺 240×240）。"
         : stage === "tab" ? "⭐ 主圖確定！第二步：選一張當標籤圖（聊天室標籤 96×74）。"
         : `📦 打包預覽：已選 ${pack.selected.length}/40 張。左右滑確認，⬅️➡️ 調順序，不喜歡按「❌ 移除」。` +
@@ -583,7 +582,7 @@ async function handlePackPreview(replyToken, userId, stage = null, packOverride 
     ] } };
     await replyMessages(replyToken, msgs, false);
   } else {
-    if (!stage) msgs[msgs.length-1] = { ...msgs[msgs.length-1], quickReply: { items: [pb("🗑️ 批次移除","sticker:packbatchmode","批次移除"), ...quickReplyItems("sticker")] } };
+    if (!stage) msgs[msgs.length-1] = { ...msgs[msgs.length-1], quickReply: { items: [pb("🗑️ 批次移除","sticker:packbatchmode"), pb("↩️ 復原移除","sticker:packundo"), ...quickReplyItems("sticker")] } };
     await replyMessages(replyToken, msgs, stage ? "sticker" : false);
   }
 }
@@ -651,10 +650,10 @@ async function handleMyStickers(replyToken, userId, batch = false) {
       ]},
       footer: { type: "box", layout: "vertical", spacing: "sm", contents: (() => {
         const btns = path ? (batch ? [
-          { label: batchSel.includes(path) ? "✅ 已勾選(再點取消)" : "☑️ 勾選刪除", data: `sticker:batchtoggle:${encodeURIComponent(path)}`, text: "勾選/取消" },
+          { label: batchSel.includes(path) ? "✅ 已勾選(再點取消)" : "☑️ 勾選刪除", data: `sticker:batchtoggle:${encodeURIComponent(path)}` },
         ] : [
           { label: "✅ 入選", data: `sticker:packpick:${encodeURIComponent(path)}`, text: "入選打包" },
-          { label: "🗑️ 剔除", data: `sticker:delete:${encodeURIComponent(path)}`, text: "剔除這張貼圖" },
+          { label: "🗑️ 剔除", data: `sticker:delete:${encodeURIComponent(path)}` },
           ...(!isPhotoPrompt(prompt) && !donatedPaths.has(path)
             ? [{ label: "🎁 捐扭蛋獎品", data: `gacha:donate:${encodeURIComponent(path)}`, text: "捐出當扭蛋獎品" }] : []),
         ]) : [];
@@ -663,7 +662,7 @@ async function handleMyStickers(replyToken, userId, batch = false) {
           rows.push({ type: "box", layout: "horizontal", spacing: "sm",
             contents: btns.slice(j, j + 2).map((b) => ({ type: "button", style: "secondary",
               height: "sm", flex: 1,
-              action: { type: "postback", label: b.label, data: b.data, displayText: b.text } })) });
+              action: { type: "postback", label: b.label, data: b.data, ...(b.text ? { displayText: b.text } : {}) } })) });
         }
         return rows;
       })() },
@@ -676,11 +675,11 @@ async function handleMyStickers(replyToken, userId, batch = false) {
     }
     await replyMessages(replyToken, [
       { type: "text", text: batch
-        ? `🗑️ 批次刪除模式：左右滑勾選不要的（已勾 ${batchSel.length} 張），勾完點下方「刪除已勾選」一次清掉，刪錯可復原。`
-        : `🖼️ 你做過的貼圖都在這裡（共 ${bubbles.length} 張），左右滑看。要刪很多張點下方「🗑️ 批次刪除」一次勾選清理，不用逐張刪。` },
+        ? `🗑️ 批次刪除模式：左右滑勾選不要的（已勾 ${batchSel.length} 張），勾完點下方「刪除已勾選」一次清掉，刪錯可復原。勾選不會跳訊息，安心連續勾。`
+        : `🖼️ 你做過的貼圖都在這裡（共 ${bubbles.length} 張），左右滑看。要刪很多張點下方「🗑️ 批次刪除」一次勾選清理。按剔除不會跳訊息，可在同一列連續刪，刪錯按下方復原。` },
       ...carousels.map((c, i) => i === carousels.length - 1
         ? { ...c, quickReply: batch ? batchDelQR(batchSel.length)
-            : { items: [pb("🗑️ 批次刪除","sticker:batchmode","批次刪除"), ...quickReplyItems("sticker")] } } : c),
+            : { items: [pb("🗑️ 批次刪除","sticker:batchmode"), pb("↩️ 復原刪除","sticker:undodelete"), ...quickReplyItems("sticker")] } } : c),
     ]);
   } catch (err) {
     console.error("my stickers failed", err.message);
@@ -827,7 +826,7 @@ async function handleGachaPostback(replyToken, userId, data, webhookEventId = nu
       if (url) {
         await replyMessages(replyToken, [{ type: "flex", altText: "捐贈確認", contents: gachaCard(url, "🎁 捐這張當扭蛋獎品？", sub, buttons) }], "sticker");
       } else {
-        await replyMessages(replyToken, [{ type: "text", text: `🎁 捐這張當扭蛋獎品？${sub}`, quickReply: { items: buttons.map((b) => ({ type: "action", action: { type: "postback", label: b.label, data: b.data, displayText: b.text } })) } }], "sticker");
+        await replyMessages(replyToken, [{ type: "text", text: `🎁 捐這張當扭蛋獎品？${sub}`, quickReply: { items: buttons.map((b) => ({ type: "action", action: { type: "postback", label: b.label, data: b.data, ...(b.text ? { displayText: b.text } : {}) } })) } }], "sticker");
       }
       return;
     }
@@ -886,7 +885,13 @@ async function handleGachaPostback(replyToken, userId, data, webhookEventId = nu
   }
 }
 
-async function handleStickerSubject(replyToken, userId, subject, style, context, mode = "single", photoUrl = null) {
+// webhook 重送的 idempotency key：同一 LINE event 衍生同一 set id，第二次 insert 撞主鍵直接跳過
+function setIdFromEvent(webhookEventId) {
+  if (!webhookEventId) return null;
+  const h = crypto.createHash("sha256").update(`sticker-set:${webhookEventId}`).digest("hex");
+  return `${h.slice(0,8)}-${h.slice(8,12)}-4${h.slice(13,16)}-${((parseInt(h[16],16)&3)|8).toString(16)}${h.slice(17,20)}-${h.slice(20,32)}`;
+}
+async function handleStickerSubject(replyToken, userId, subject, style, context, mode = "single", photoUrl = null, webhookEventId = null) {
   // 流程：先在 Supabase 建一筆 generating 紀錄 → 立即回覆「生成中」（避開 reply token 逾時）
   // → 觸發 Netlify Background Function 生圖並存檔（最長 15 分鐘，不會被同步函式 30 秒切斷）
   // → 用戶自己點「🖼️ 我的貼圖」取回，完全不用推播、不浪費推播額度。
@@ -899,18 +904,48 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
       db.select("sticker_sets",
         `line_user_id=eq.${encodeURIComponent(userId)}&select=status,created_at&order=created_at.desc&limit=1`).catch(() => []),
     ]);
-    await clearState(db, userId, prev);
     // 同用戶 2 分鐘內已有生成中/剛完成的組就擋下（重送與連點都算），避免一次生很多組
     if (recent?.[0] && Date.now() - new Date(recent[0].created_at).getTime() < 2 * 60 * 1000
         && recent[0].status !== "failed") {
-      console.log("[sticker] duplicate trigger skipped", subject);
+      console.log("[sticker] duplicate trigger skipped (recent)", subject);
       await replyMessages(replyToken, [{ type: "text",
         text: "🎨 已經在生成中了，約 1–2 分鐘後點「🖼️ 我的貼圖」取得。" }]).catch(() => {});
       return;
     }
-    const rows = await db.insert("sticker_sets",
-      { line_user_id: userId, style, prompt: subject, image_count: 0, status: "generating" });
+    await clearState(db, userId, prev);
+    // 重送防護：同一 webhookEventId 用同一 set id insert，撞主鍵=已處理過，絕不重生
+    const fixedId = setIdFromEvent(webhookEventId);
+    let rows;
+    try {
+      rows = await db.insert("sticker_sets",
+        { ...(fixedId ? { id: fixedId } : {}), line_user_id: userId, style, prompt: subject, image_count: 0, status: "generating" });
+    } catch (e) {
+      if (fixedId && /409|duplicate|unique/i.test(e.message)) {
+        console.log("[sticker] duplicate trigger skipped (same webhook event)", webhookEventId);
+        return; // 重送事件 reply token 多半已用過，不回覆、不生成
+      }
+      throw e;
+    }
     setId = rows[0].id;
+    // 連點競態：兩個不同 event 同時通過上面的 recent 檢查時，插入後再比一次，
+    // 2 分鐘窗內最早插入的那組勝出，其餘把自己標 failed 且不觸發背景生成。
+    const windowSets = await db.select("sticker_sets",
+      `line_user_id=eq.${encodeURIComponent(userId)}&select=id,status,created_at&order=created_at.desc&limit=20`).catch(() => []);
+    const mine = (windowSets || []).find((x) => x.id === setId);
+    const myAt = mine ? new Date(mine.created_at).getTime() : Date.now();
+    const rival = (windowSets || []).find((x) => x.id !== setId && x.status !== "failed"
+      && Math.abs(new Date(x.created_at).getTime() - myAt) < 2 * 60 * 1000
+      && (new Date(x.created_at).getTime() < myAt
+        || (new Date(x.created_at).getTime() === myAt && String(x.id) < String(setId))));
+    if (rival) {
+      console.log("[sticker] duplicate trigger skipped (concurrent)", setId, "winner", rival.id);
+      await db.update("sticker_sets", `id=eq.${encodeURIComponent(setId)}`,
+        { status: "failed", error: "duplicate concurrent trigger", updated_at: new Date().toISOString() }).catch(() => {});
+      setId = null;
+      await replyMessages(replyToken, [{ type: "text",
+        text: "🎨 已經在生成中了，約 1–2 分鐘後點「🖼️ 我的貼圖」取得。" }]).catch(() => {});
+      return;
+    }
   } catch (err) {
     console.error("sticker set create failed", err.message);
   }
@@ -1628,7 +1663,7 @@ export default async (req, context) => {
           try {
             const stG = cachedState;
             if (stG?.step === "guided" && GUIDED_STEPS[stG.data?.step]?.options.includes(rawText)) {
-              await handleStickerPick(event.replyToken, userId, stG.data.step, rawText, context);
+              await handleStickerPick(event.replyToken, userId, stG.data.step, rawText, context, event.webhookEventId || null);
               return;
             }
             if (stG?.step === "awaiting_photo_style") {
@@ -1669,10 +1704,10 @@ export default async (req, context) => {
               // 問句不是自訂內容；過期等待也不再劫持文字，清掉往下走 AI 客服
               await setState(getClient(), userId, "idle", { ...(st.data || {}), locIntent: null, garbageAwait: false });
             } else if (st?.step === "awaiting_custom") {
-              await handleStickerPick(event.replyToken, userId, st.data?.step || 0, event.message.text.trim(), context);
+              await handleStickerPick(event.replyToken, userId, st.data?.step || 0, event.message.text.trim(), context, event.webhookEventId || null);
               return;
             } else if (st?.step === "awaiting_subject") {
-              await handleStickerSubject(event.replyToken, userId, event.message.text.trim(), st.data?.style || "cute", context);
+              await handleStickerSubject(event.replyToken, userId, event.message.text.trim(), st.data?.style || "cute", context, "single", null, event.webhookEventId || null);
               return;
             }
           } catch (err) { console.error("sticker state check failed", err.message); }
@@ -1792,13 +1827,10 @@ export default async (req, context) => {
             // 新卡帶 path（舊預覽卡可連續移動同一張）；舊卡帶數字 index 仍相容
             const idx = /^\d+$/.test(target3) ? Number(target3) : pack3.selected.indexOf(target3);
             const j = idx + dir3;
-            if (idx < 0 || j < 0 || idx >= pack3.selected.length || j >= pack3.selected.length) {
-              await replyPackLight(event.replyToken, pack3, idx < 0 ? "📦 這張已經不在打包區了。" : "📦 已經在最邊邊，移不動了。");
-              return;
-            }
+            if (idx < 0 || j < 0 || idx >= pack3.selected.length || j >= pack3.selected.length) return; // 靜默不跳底
             [pack3.selected[idx], pack3.selected[j]] = [pack3.selected[j], pack3.selected[idx]];
             await setState(db, uid3, st3?.step || "pack", { ...(st3?.data || {}), photos: st3?.data?.photos || [], pack: pack3 }, st3);
-            await replyPackLight(event.replyToken, pack3, `↔️ 已${dir3 < 0 ? "左" : "右"}移，現在第 ${j + 1} 張。`);
+            return; // 靜默移動不跳底，可連續移同一張，看順序點查看預覽
           } catch (err) {
             console.error("packmove failed", err.message);
             await reply(event.replyToken, "📦 移動失敗，請輸入「打包」再試。", "sticker");
@@ -1842,7 +1874,7 @@ export default async (req, context) => {
         }
         if (data.startsWith("sticker:pick:")) {
           const [, , idx, val] = data.split(":");
-          await handleStickerPick(event.replyToken, event.source?.userId || "", Number(idx), decodeURIComponent(val || ""), context);
+          await handleStickerPick(event.replyToken, event.source?.userId || "", Number(idx), decodeURIComponent(val || ""), context, event.webhookEventId || null);
           return;
         }
         if (data.startsWith("sticker:custom:")) {
@@ -1869,10 +1901,10 @@ export default async (req, context) => {
             if (data === "sticker:batchoff") { await save({ batchDel: [] }); await handleMyStickers(event.replyToken, uidB, false); return; }
             if (data.startsWith("sticker:batchtoggle:")) {
               const path = decodeURIComponent(data.slice(20));
-              if (!ownStickerPath(uidB, path)) { await light("這張貼圖無法勾選。", batchDelQR((d.batchDel||[]).length)); return; }
+              if (!ownStickerPath(uidB, path)) return;
               const sel = new Set(d.batchDel || []); sel.has(path) ? sel.delete(path) : sel.add(path);
               await save({ batchDel: [...sel] });
-              await light(`☑️ 已勾選 ${sel.size} 張。可直接在上方舊卡繼續勾選，勾完點下方刪除。`, batchDelQR(sel.size)); return;
+              return; // 靜默勾選：不回新訊息就不跳底，張數在按「刪除已勾選」確認時顯示
             }
             if (data === "sticker:batchall" || data === "sticker:batchclear") {
               let sel = [];
@@ -1896,14 +1928,14 @@ export default async (req, context) => {
               if (!paths.length) { await light("沒有可刪除的勾選貼圖。", batchDelQR(0)); return; }
               const trash = await purgeTrash(db, uidB, [...(d.trash||[]).filter(t=>!paths.includes(t.path)), ...paths.map(path=>({path,at:Date.now()}))]);
               await save({ batchDel: [], trash, lastTrashBatch: paths });
-              await light(`🗑️ 已一次刪除 ${paths.length} 張。刪錯點下方復原；想繼續清點批次刪除。`,
-                { items:[pb("↩️ 復原刪除","sticker:undodelete","復原刪除"),pb("🗑️ 批次刪除","sticker:batchmode","批次刪除"),...quickReplyItems("sticker")] }); return;
+              await light(`🗑️ 已刪除 ${paths.length} 張（可復原）。`,
+                { items:[pb("↩️ 復原刪除","sticker:undodelete"),pb("🗑️ 批次刪除","sticker:batchmode"),...quickReplyItems("sticker")] }); return;
             }
             if (data === "sticker:undodelete") {
               const back = d.lastTrashBatch || [];
               if (!back.length) { await reply(event.replyToken,"沒有可復原的刪除。","sticker"); return; }
               await save({ trash:(d.trash||[]).filter(t=>!back.includes(t.path)), lastTrashBatch: [] });
-              await light(`↩️ 已復原 ${back.length} 張貼圖，回到「我的貼圖」了。`,
+              await light(`↩️ 已復原 ${back.length} 張。`,
                 { items:[{type:"action",action:{type:"message",label:"🖼️ 我的貼圖",text:"我的貼圖"}},...quickReplyItems("sticker").filter(q=>q.action.label!=="🖼️ 我的貼圖")] }); return;
             }
             if (data === "sticker:packbatchmode") { await save({ batchPack: [] }); await handlePackPreview(event.replyToken, uidB, null, packB, true); return; }
@@ -1913,7 +1945,7 @@ export default async (req, context) => {
               const sel = new Set(d.batchPack || []);
               if (packB.selected.includes(path)) sel.has(path) ? sel.delete(path) : sel.add(path);
               await save({ batchPack: [...sel] });
-              await light(`☑️ 已勾選 ${sel.size} 張。可直接在上方舊卡繼續勾選，勾完點下方移除。`, batchPackQR(sel.size)); return;
+              return; // 靜默勾選不跳底，張數在確認移除時顯示
             }
             if (data === "sticker:packbatchall" || data === "sticker:packbatchclear") {
               const sel = data === "sticker:packbatchall" ? [...packB.selected] : [];
@@ -1927,7 +1959,7 @@ export default async (req, context) => {
               if (sel.includes(packB.main)) packB.main = null;
               if (sel.includes(packB.tab)) packB.tab = null;
               await save({ pack: packB, batchPack: [], lastPackRemoved: sel });
-              await replyPackLight(event.replyToken, packB, `❌ 已一次移除 ${sel.length} 張。`, true); return;
+              await replyPackLight(event.replyToken, packB, `❌ 已移除 ${sel.length} 張。`, true); return;
             }
             if (data === "sticker:packundo") {
               const back = (d.lastPackRemoved||[]).filter(x=>!packB.selected.includes(x));
@@ -1951,16 +1983,12 @@ export default async (req, context) => {
             const db = getClient();
             const st = await getState(db, uidDel).catch(() => null);
             const d = { ...(st?.data || {}) };
-            if ((d.trash||[]).some(t=>t.path===path)) {
-              await replyMessages(event.replyToken,[{type:"text",text:"🗑️ 這張已經刪除了。可直接在上方舊卡繼續入選/剔除，或點批次刪除一次清很多張。",
-                quickReply:{items:[pb("↩️ 復原刪除","sticker:undodelete","復原刪除"),pb("🗑️ 批次刪除","sticker:batchmode","批次刪除"),...quickReplyItems("sticker")]}}],false);
-              return;
-            }
+            if ((d.trash||[]).some(t=>t.path===path)) return; // 已刪：靜默，不跳底
             const trash = await purgeTrash(db, uidDel, [...(d.trash||[]), { path, at: Date.now() }]);
-            await setState(db, uidDel, st?.step || "idle", { ...d, trash, lastTrashBatch: [path] }, st);
-            await replyMessages(event.replyToken,[{type:"text",
-              text:"🗑️ 已剔除（可復原）。可直接在上方舊卡連續剔除下一張，不用重開清單；要刪很多張點「批次刪除」一次勾選清理。",
-              quickReply:{items:[pb("↩️ 復原刪除","sticker:undodelete","復原刪除"),pb("🗑️ 批次刪除","sticker:batchmode","批次刪除"),...quickReplyItems("sticker")]}}],false);
+            // 連續剔除累積成同一批，復原一次救回這輪刪的全部
+            const prevBatch = (d.lastTrashBatch || []).filter((x) => (d.trash || []).some((t) => t.path === x));
+            await setState(db, uidDel, st?.step || "idle", { ...d, trash, lastTrashBatch: [...new Set([...prevBatch, path])] }, st);
+            return; // 靜默剔除：不回新訊息就不跳底，復原鈕在清單下方 QR
           } catch (err) {
             console.error("sticker delete failed", err.message);
             await reply(event.replyToken, "🗑️ 剔除失敗，請稍後再試。", "sticker");
@@ -1977,11 +2005,7 @@ export default async (req, context) => {
           const packPath = path.includes("/pack/") ? path
             : `${uidPick}/pack/${path.split("/").pop()}`;
           if (kind === "packremove") {
-            if (!pack.selected.includes(packPath) && !pack.selected.includes(path)) {
-              // 連點/重送舊卡：已移除就只回確認，不寫狀態、不重載預覽
-              await replyPackLight(event.replyToken, pack, "❌ 這張已經移除了。");
-              return;
-            }
+            if (!pack.selected.includes(packPath) && !pack.selected.includes(path)) return; // 已移除：靜默不跳底
             // 只從打包清單移除，不刪檔案（原圖入選時已刪，留著複製份避免誤按就永久遺失）
             pack.selected = pack.selected.filter((p) => p !== packPath && p !== path);
             if (pack.main === packPath || pack.main === path) pack.main = null;
@@ -2021,7 +2045,7 @@ export default async (req, context) => {
           } else if (kind === "main") { pack.main = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           else { pack.tab = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           await setState(db, event.source?.userId || "", "pack", { ...keptStateData(st?.data || {}), photos: st?.data?.photos || [], pack,
-            ...(kind === "packremove" ? { lastPackRemoved: [pack.selected.includes(packPath) ? path : (st?.data?.pack?.selected||[]).includes(packPath) ? packPath : path] } : {}) }, st);
+            ...(kind === "packremove" ? { lastPackRemoved: [...new Set([...(st?.data?.lastPackRemoved || []).filter((x) => !(st?.data?.pack?.selected || []).includes(x) || x === path || x === packPath), (st?.data?.pack?.selected||[]).includes(packPath) ? packPath : path])] } : {}) }, st);
           if (kind === "main") { await handlePackPreview(event.replyToken, event.source?.userId || "", "tab", pack); return; }
           if (kind === "tab") {
             // 主圖＋標籤＋40 張齊了就自動打包，不用用戶再輸入
@@ -2035,7 +2059,7 @@ export default async (req, context) => {
             }
             return;
           }
-          if (kind === "packremove") { await replyPackLight(event.replyToken, pack, "❌ 已移除這張。", true); return; }
+          if (kind === "packremove") return; // 靜默移除不跳底，復原鈕在預覽下方 QR；連續移除累積見 lastPackRemoved
           if (pack.selected.length >= 40) { await handlePackPreview(event.replyToken, event.source?.userId || "", "main", pack); return; }
           const n = pack.selected.length;
           const bar = "🟩".repeat(Math.round(n / 4)) + "⬜".repeat(10 - Math.round(n / 4));

@@ -36,6 +36,23 @@ export default async (req) => {
     if (set.status === "done" || set.status === "failed") {
       return new Response("already finished", { status: 200 });
     }
+    // 原子 claim：同一 set 被重複觸發/Netlify 重試時，只有搶到 claim 的那次能生圖。
+    // 用 error 欄位當 claim 標記（完成時清掉）；條件式 PATCH 只有一個請求會成功。
+    // claim 超過 13 分鐘（背景上限 15 分鐘、疑似已死）才允許接手，避免永久卡住。
+    const claim = `claim:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
+    let claimed = await db.update("sticker_sets",
+      `id=eq.${encodeURIComponent(setId)}&status=eq.generating&error=is.null`,
+      { error: claim, updated_at: new Date().toISOString() }).catch(() => []);
+    if (!claimed?.length && /^claim:\d+:/.test(set.error || "")
+        && Date.now() - Number(set.error.split(":")[1]) > 13 * 60 * 1000) {
+      claimed = await db.update("sticker_sets",
+        `id=eq.${encodeURIComponent(setId)}&status=eq.generating&error=eq.${encodeURIComponent(set.error)}`,
+        { error: claim, updated_at: new Date().toISOString() }).catch(() => []);
+    }
+    if (!claimed?.length) {
+      console.log("[sticker-bg] duplicate trigger skipped (already claimed)", setId);
+      return new Response("already claimed", { status: 200 });
+    }
 
     console.log("[sticker-bg] start", setId, style, subject, mode || "single");
     let urls;
@@ -70,7 +87,7 @@ export default async (req) => {
       await db.insert("sticker_images", { set_id: setId, idx: p.idx, storage_path: p.storage_path });
     }
     await db.update("sticker_sets", `id=eq.${encodeURIComponent(setId)}`,
-      { status: "done", image_count: storedPaths.length, updated_at: new Date().toISOString() });
+      { status: "done", image_count: storedPaths.length, error: null, updated_at: new Date().toISOString() });
     console.log("[sticker-bg] done", subject, storedPaths.length);
     // 超過 48 張自動刪除最舊的（檔案+紀錄）
     try {
