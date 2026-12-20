@@ -2055,38 +2055,72 @@ export default async (req, context) => {
             if (pack.main === packPath || pack.main === path) pack.main = null;
             if (pack.tab === packPath || pack.tab === path) pack.tab = null;
           } else if (kind === "packpick") {
-            if (pack.selected.includes(packPath) || pack.selected.includes(path)) {
-              // 入選是搬移不是開關：LINE 重送或連點舊卡都不能把已入選的移出打包區
-              // （原圖已刪，移出就等於遺失）。已在打包區就只回確認，數量不變。
-              await replyPackLight(event.replyToken, pack, "✅ 這張已在打包區。");
-              return;
-            }
-            else if (pack.selected.length >= 40) { await replyPackLight(event.replyToken, pack, "📦 已滿，先移除一張。"); return; }
-            else {
-              // 選入即複製一份到打包區，之後在我的貼圖刪除原圖也不影響打包
-              const supaBase = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
-              const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-              const headers = key.startsWith("sb_") ? { apikey: key, "Content-Type": "application/json" }
-                : { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
+            // 原則（洗歌定案）：入選＝搬到打包區，我的貼圖那張刪掉不要留。
+            // 打包區只留複製份；已在打包區又按入選，一樣把我的貼圖原圖刪掉。
+            // 原圖真刪（不進回收區），復原刪除也不能把它救回來造成兩邊都有。
+            const supaBase = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+            const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+            const headers = key.startsWith("sb_") ? { apikey: key, "Content-Type": "application/json" }
+              : { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
+            const copyToPack = async () => {
               const cp = await lineFetch(`${supaBase}/storage/v1/object/copy`, {
                 method: "POST", headers,
                 body: JSON.stringify({ bucketId: "sticker-images", sourceKey: path, destinationKey: packPath }),
               }).catch(() => null);
-              pack.selected.push(cp && (cp.ok || cp.status === 409) ? packPath : path);
-              // 入選後從我的貼圖區刪掉原圖，打包區的複製份保留等滿 40 下載
-              if (cp && (cp.ok || cp.status === 409)) {
-                await Promise.all([
-                  lineFetch(`${supaBase}/storage/v1/object/sticker-images/${path}`,
-                    { method: "DELETE", headers }).catch(() => {}),
-                  db.rest(`sticker_images?storage_path=eq.${encodeURIComponent(path)}`, { method: "DELETE" }).catch(() => {}),
-                ]);
+              return !!(cp && (cp.ok || cp.status === 409));
+            };
+            const deleteOriginal = async () => {
+              if (!ownStickerPath(uidPick, path) || path === packPath) return false;
+              await Promise.all([
+                lineFetch(`${supaBase}/storage/v1/object/sticker-images/${path}`,
+                  { method: "DELETE", headers }).catch(() => {}),
+                db.rest(`sticker_images?storage_path=eq.${encodeURIComponent(path)}`, { method: "DELETE" }).catch(() => {}),
+              ]);
+              return true;
+            };
+            const cleanState = () => {
+              const d0 = st?.data || {};
+              return { ...keptStateData(d0), photos: d0.photos || [], pack,
+                trash: (d0.trash || []).filter((t) => t.path !== path),
+                batchDel: (d0.batchDel || []).filter((x) => x !== path),
+                lastTrashBatch: (d0.lastTrashBatch || []).filter((x) => x !== path) };
+            };
+            if (pack.selected.includes(packPath) || pack.selected.includes(path)) {
+              // 入選是搬移不是開關：重送/連點不能把已入選的移出打包區。
+              if (!pack.selected.includes(packPath)) {
+                // 舊版複製失敗留下的原圖路徑：先補複製成打包複製份，成功才刪原圖，避免遺失
+                if (!(await copyToPack())) {
+                  await replyPackLight(event.replyToken, pack, "⚠️ 入選複製失敗，請再按一次入選。");
+                  return;
+                }
+                pack.selected = pack.selected.map((x) => x === path ? packPath : x);
+                if (pack.main === path) pack.main = packPath;
+                if (pack.tab === path) pack.tab = packPath;
               }
+              const deleted = await deleteOriginal();
+              await setState(db, uidPick, "pack", cleanState(), st);
+              console.log(`[sticker] packpick already selected=${pack.selected.length} originalDeleted=${deleted}`);
+              await replyPackLight(event.replyToken, pack, "✅ 這張已在打包區，我的貼圖那張已刪掉。");
+              return;
+            }
+            else if (pack.selected.length >= 40) { await replyPackLight(event.replyToken, pack, "📦 已滿，先移除一張。"); return; }
+            else {
+              // 複製失敗就不入選（原圖留著可重按），絕不把原圖路徑放進打包區兩邊都留
+              if (!(await copyToPack())) {
+                await replyPackLight(event.replyToken, pack, "⚠️ 入選複製失敗，請再按一次入選。");
+                return;
+              }
+              pack.selected.push(packPath);
+              await deleteOriginal();
             }
           } else if (!pack.selected.includes(path) && pack.selected.length >= 40) {
             await reply(event.replyToken, "📦 已選滿 40 張，先在「打包」預覽移除一張，再設主圖/標籤圖。", "sticker"); return;
           } else if (kind === "main") { pack.main = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           else { pack.tab = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           await setState(db, event.source?.userId || "", "pack", { ...keptStateData(st?.data || {}), photos: st?.data?.photos || [], pack,
+            ...(kind === "packpick" ? { trash: (st?.data?.trash || []).filter((t) => t.path !== path),
+              batchDel: (st?.data?.batchDel || []).filter((x) => x !== path),
+              lastTrashBatch: (st?.data?.lastTrashBatch || []).filter((x) => x !== path) } : {}),
             ...(kind === "packremove" ? { lastPackRemoved: [...new Set([...(st?.data?.lastPackRemoved || []).filter((x) => !(st?.data?.pack?.selected || []).includes(x) || x === path || x === packPath), (st?.data?.pack?.selected||[]).includes(packPath) ? packPath : path])] } : {}) }, st);
           if (kind === "main") { await handlePackPreview(event.replyToken, event.source?.userId || "", "tab", pack); return; }
           if (kind === "tab") {
