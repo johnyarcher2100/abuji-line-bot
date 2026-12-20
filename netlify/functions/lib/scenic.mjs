@@ -7,8 +7,10 @@ const ALLOW=new Set(["museum","attraction","viewpoint","place_of_worship","zoo",
  "castle","fort","monument","memorial","ruins","archaeological_site","heritage","gallery","artwork"]);
 const BLOCK=/里民|活動中心|社區中心|鄰里公園|兒童公園|小公園|籃球場|停車場|公車站|派出所|消防|學校|國小|國中|高中|大學(?!.*博物)/;
 export async function findScenic(lat,lng){
- const viewbox=`${lng-0.08},${lat+0.06},${lng+0.08},${lat-0.06}`;
  const seen=new Map();
+ // 寧缺勿濫：至少2項名氣/完整度訊號，或 importance 高；不足10才擴大範圍補
+ for(const scale of [1,1.4,2]){
+ const viewbox=`${lng-0.08*scale},${lat+0.06*scale},${lng+0.08*scale},${lat-0.06*scale}`;
  for(const q of QUERIES){
   try{
    for(const e of await nominatimSearch(q,viewbox,30)){
@@ -19,6 +21,8 @@ export async function findScenic(lat,lng){
     const key=`${e.osm_type||""}${e.osm_id||name}`;
     if(seen.has(key))continue;
     const tags=e.extratags||{};
+    const signals=[tags.wikidata||tags.wikipedia,tags.website||tags["contact:website"],tags.image||tags.wikimedia_commons,tags.opening_hours,tags.phone||tags["contact:phone"],tags.facebook||tags["contact:facebook"]].filter(Boolean).length;
+    if(signals<2&&(Number(e.importance)||0)<0.05)continue;
     let quality=0;
     if(tags.wikidata||tags.wikipedia)quality+=3;
     if(tags.image||tags.wikimedia_commons)quality+=2;
@@ -33,8 +37,10 @@ export async function findScenic(lat,lng){
    }
   }catch{}
  }
+ if(seen.size>=10)break;
+ }
  const all=[...seen.values()].filter(p=>p.quality>=2);
- const featured=[...all].sort((a,b)=>(b.quality+b.importance*10000)-(a.quality+a.importance*10000)||a.d-b.d).slice(0,2)
+ const featured=[...all].sort((a,b)=>(b.quality+Math.min(b.importance,0.1)*20)-(a.quality+Math.min(a.importance,0.1)*20)||a.d-b.d).slice(0,2)
   .map(p=>({...p,featured:true,stars:p.quality>=8?5:p.quality>=6?4.5:p.quality>=4?4:p.quality>=2?3.5:3}));
  const rest=all.filter(p=>!featured.some(x=>x.name===p.name&&x.lat===p.lat)).sort((a,b)=>a.score-b.score).slice(0,8).sort((a,b)=>a.d-b.d);
  const list=[...featured,...rest];

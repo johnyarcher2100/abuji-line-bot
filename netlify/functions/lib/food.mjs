@@ -37,9 +37,11 @@ export function nominatimSearch(query,viewbox,limit){
 const BLOCK=/7-?ELEVEN|統一超商|全家|FamilyMart|萊爾富|OK超商|麥當勞|McDonald|肯德基|KFC|摩斯|MOS Burger|漢堡王|Burger King|必勝客|Pizza Hut|達美樂|Domino|subway|星巴克|Starbucks|路易莎|Louisa|85度C|清心|五十嵐|CoCo|迷客夏|大苑子|50嵐|喫茶小舖|春水堂|八方雲集|四海遊龍|三媽|爭鮮|藏壽司|壽司郎/i;
 const GENERIC=/^(餐廳|小吃|小吃店|飲食店|美食|咖啡|咖啡店|早餐|早餐店|麵店|飯店|restaurant|cafe|food)$/i;
 export async function findFood(lat,lng){
- const viewbox=`${lng-0.05},${lat+0.04},${lng+0.05},${lat-0.04}`;
  const seen=new Map();
- try{
+ // 寧缺勿濫：至少2項名氣/完整度訊號，或 importance 高；不足10才擴大範圍補
+ for(const scale of [1,1.8,2.8]){
+  const viewbox=`${lng-0.05*scale},${lat+0.04*scale},${lng+0.05*scale},${lat-0.04*scale}`;
+  try{
    for(const e of await nominatimSearch("restaurant",viewbox,50)){
     const la=parseFloat(e.lat),lo=parseFloat(e.lon);
     const name=(e.name||String(e.display_name||"").split(",")[0]).trim();
@@ -49,6 +51,8 @@ export async function findFood(lat,lng){
     const key=`${e.osm_type||""}${e.osm_id||name}`;
     if(seen.has(key))continue;
     const tags=e.extratags||{};
+    const signals=[tags.wikidata||tags.wikipedia||tags["brand:wikidata"],tags.website||tags["contact:website"],tags.image||tags.wikimedia_commons,tags.opening_hours,tags.cuisine,tags.phone||tags["contact:phone"],tags.facebook||tags["contact:facebook"]].filter(Boolean).length;
+    if(signals<2&&(Number(e.importance)||0)<0.01)continue;
     // 品質分：資料越完整越像認真經營的店
     let quality=0;
     if(tags.cuisine)quality+=2;
@@ -67,10 +71,12 @@ export async function findFood(lat,lng){
     seen.set(key,{name,lat:la,lng:lo,address,phone:tags.phone||tags["contact:phone"]||"",
      open:tags.opening_hours||"",img:heroImage(e,la,lo),cls:tags.cuisine||(e.type!=="restaurant"?e.type:""),d,quality,score,importance});
    }
- }catch{}
+  }catch{}
+  if(seen.size>=10)break;
+ }
  const all=[...seen.values()];
  // 前2名優選：不以距離，依品質分+importance 選在地口碑
- const featured=[...all].sort((a,b)=>(b.quality+b.importance*10000)-(a.quality+a.importance*10000)||a.d-b.d).slice(0,2)
+ const featured=[...all].sort((a,b)=>(b.quality+Math.min(b.importance,0.1)*20)-(a.quality+Math.min(a.importance,0.1)*20)||a.d-b.d).slice(0,2)
   .map(p=>({...p,featured:true,stars:p.quality>=8?5:p.quality>=6?4.5:p.quality>=4?4:p.quality>=2?3.5:3}));
  const rest=all.filter(p=>!featured.some(x=>x.name===p.name&&x.lat===p.lat)).sort((a,b)=>a.score-b.score).slice(0,8).sort((a,b)=>a.d-b.d);
  const list=[...featured,...rest];
