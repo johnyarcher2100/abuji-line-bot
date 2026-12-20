@@ -6,7 +6,7 @@
 // 絕不 throw——Netlify 對失敗的 background function 會自動重試，throw 會造成重複生圖、重複扣費。
 import crypto from "node:crypto";
 import { getClient } from "./lib/coupon.mjs";
-import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage, photoSafeSubject } from "./lib/sticker.mjs";
+import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage, photoSafeSubject, getState, setState } from "./lib/sticker.mjs";
 
 function keyOk(given) {
   const expected = process.env.ADMIN_PASSWORD || "";
@@ -62,7 +62,14 @@ export default async (req) => {
       // 洗歌規則：做貼圖不用 MiniMax；動態暫停，舊卡觸發也明示失敗，不默默生成。
       throw new Error("動態貼圖暫停中（做貼圖不使用 MiniMax），請改做靜態貼圖");
     } else if (mode === "set") {
-      const sheet = await generateStickerSheet({ style: style || set.style || "korean", subject, photoUrl: body.photoUrl || null });
+      const prevState = await getState(db, userId).catch(() => null);
+      const recentTexts = prevState?.data?.recentMemeTexts || [];
+      let usedTexts = [];
+      const sheet = await generateStickerSheet({ style: style || set.style || "korean", subject, photoUrl: body.photoUrl || null,
+        recentTexts, onTexts: (t) => { usedTexts = t; } });
+      // 跨組避開近期梗話：存最近 120 個（約 10 組），setState 會保留其他欄位
+      await setState(db, userId, prevState?.step ?? null,
+        { ...(prevState?.data || {}), recentMemeTexts: [...usedTexts, ...recentTexts].slice(0, 120) }, prevState).catch(() => {});
       console.log("[sticker-bg] sheet generated, slicing 12");
       const cells = await sliceStickerSheet(sheet);
       urls = cells.map((c) => `data:image/png;base64,${c.toString("base64")}`);

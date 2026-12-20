@@ -2,6 +2,12 @@
 // 洗歌規則（2026-12-20）：做貼圖完全不用 MiniMax，MiniMax 只給 AI 助理（lib/ai.mjs）。
 // 環境變數：NEW_API_KEY（Netlify 後台）、SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY
 // 原則：本模組任何錯誤都只影響貼圖功能，不影響分類/coupon/貴賓等既有路徑。
+// 【照片生圖鐵則 2026-12-20 洗歌定版，永遠不再犯】
+// 1) 照片 prompt 全文零動物字眼，連「不要動物/柴犬/貓」否定詞都不准寫（會種概念）。
+// 2) 身分鎖定放 prompt 最前＋結尾重申，不埋在長文中央。
+// 3) 含動物/生物字眼的 subject/style 片段整段丟棄，固定真人主角。
+// 4) 參考圖必帶真 PNG 走 edits；usage image_tokens=0 明示失敗，不交付錯主角。
+// 5) 交版前逐字檢查照片 prompt：動物字眼=0、身分在最前、閘門存在，mock 全過才 push。
 
 export const STYLES = {
   korean: { label: "🥰 韓系療癒", prompt: "Korean healing sticker style, soft pastel colors, round chubby character, warm gentle expression, hand-drawn texture, cozy and comforting" },
@@ -43,8 +49,21 @@ const EXPRESSIONS = [
   { emotion: "撒嬌", face: "blushing, sparkling pleading eyes", body: "hands clasped under chin, leaning in close-up", effect: "hearts", text: "拜託嘛", scene: "begging cutely" },
 ];
 export const MEME_TEXTS = [
-"太好了！","哈哈哈","笑死","真的假的","是在哈囉","最好是","懂了","收到！","OK的啦！","謝謝你","抱歉啦","等我一下","早安","晚安","加油！","愛你","想你了","抱抱","拜託嘛","委屈","傻眼","崩潰了","心累","躺平了","我只想躺平","吃土吧","躲好躲滿","在線等，急！！","超有料！！","別逼我出手","愛心攻擊","掰掰","太好笑了","我融化了","靈魂出竅","被打趴了","救命啊","不行了","放過我","別鬧了","有事嗎","沒事了","穩了","衝啊","先睡了","餓了","想吃東西","沒錢了","月底了","發薪日","星期一","下班了","放假了","出去玩","在家耍廢","追劇中","打電動","健身去","減肥明天","再吃一口","咖啡續命","珍奶萬歲","夜市走起","下雨了","熱爆了","冷死了","塞車中","遲到了","快到了","迷路了","手機沒電","網路斷了","訊息已讀","不回訊息","已讀亂回","貼圖支援","表情包來了","截圖存證","八卦時間","吃瓜中","看戲中","鼓掌","撒花","恭喜發財","生日快樂","新年快樂","聖誕快樂","情人節快樂","母親節快樂","父親節快樂","中秋快樂","端午快樂","萬聖節快樂","考試加油","面試順利","升職加薪","業績達標","老闆英明","同事救我","會議中","加班中","趕工中","交報告","被罵了","裝沒事","強顏歡笑","表面淡定","內心崩潰","無奈","翻白眼","不想說話","讓我靜靜","別吵我","走開啦","黏著你","不理你了","生氣了","哄我","親一個","晚安好夢","早安呀","午安","吃飯了嗎","睡了嗎","在幹嘛","想我沒","好久不見","約起來","說走就走","下次一定","改天再說","再考慮","我再想想","隨便啦","都可以","你決定","聽你的","我沒意見","真的嗎","騙人的吧","不可能","絕對是","沒錯","就是這樣","原來如此","長知識了","學到了","筆記一下","收藏了","分享給你","傳給朋友","群組熱鬧","大家晚安","大家早安","辛苦了","謝謝大家","感恩","珍惜","幸福","快樂","開心","滿足","療癒","放鬆","深呼吸","慢慢來","沒關係","會好的","一切順利","好運來","福氣滿滿","財源滾滾","平安健康","心想事成","夢想成真","勇敢一點","相信自己","你可以的","我陪你","別怕","有我在","靠我","交給我","包在我身上","小事一樁","輕鬆啦","沒問題","搞定了","完成了","成功了","勝利","冠軍","第一名","太強了","佩服","大神","高手","學霸","天才","可愛爆了","萌翻了","帥翻了","美翻了","酷斃了","潮爆了","閃亮登場","主角光環","氣場全開","霸氣外露","溫柔體貼","暖男","暖女","貼心","細心","用心","真心","誠意滿滿","驚喜","禮物來了","紅包拿來","請客","我請客","下次你請","AA制","記帳中","省錢中","剁手了","買買買","購物車滿了","快遞到了","拆包裹","新衣服","新髮型","變漂亮了","變帥了","減肥成功","運動打卡","跑步去","爬山去","露營去","海邊走起","旅行中","拍照打卡","美食獵人","吃貨日常","甜點時間","下午茶","宵夜時間","火鍋萬歲","燒烤走起","壽司控","拉麵控","雞排加珍奶","滷肉飯","牛肉麵","小籠包","蔥油餅","蚵仔煎","芒果冰","鳳梨酥","太陽餅","伴手禮","台灣味","夜市人生","機車族","捷運人生","公車遲到","高鐵衝刺","台鐵便當","環島中","墾丁度假","花蓮好美","台南美食","台中太陽餅","台北101","九份老街","阿里山日出","日月潭","太魯閣","澎湖花火","金門高粱","馬祖藍眼淚","綠島潛水","蘭嶼飛魚",
+"太好了！","哈哈哈","笑死","真的假的","是在哈囉","最好是","懂了","收到！","OK的啦！","謝謝你","抱歉啦","等我一下","早安","晚安","加油！","愛你","想你了","抱抱","拜託嘛","委屈","傻眼","崩潰了","心累","躺平了","我只想躺平","吃土吧","躲好躲滿","在線等，急！！","超有料！！","別逼我出手","愛心攻擊","掰掰","太好笑了","我融化了","靈魂出竅","被打趴了","救命啊","不行了","放過我","別鬧了","有事嗎","沒事了","穩了","衝啊","先睡了","餓了","想吃東西","沒錢了","月底了","發薪日","星期一","下班了","放假了","出去玩","在家耍廢","追劇中","打電動","健身去","減肥明天","再吃一口","咖啡續命","珍奶萬歲","夜市走起","下雨了","熱爆了","冷死了","塞車中","遲到了","快到了","迷路了","手機沒電","網路斷了","訊息已讀","不回訊息","已讀亂回","貼圖支援","表情包來了","截圖存證","八卦時間","吃瓜中","看戲中","鼓掌","撒花","恭喜發財","生日快樂","新年快樂","聖誕快樂","情人節快樂","母親節快樂","父親節快樂","中秋快樂","端午快樂","萬聖節快樂","考試加油","面試順利","升職加薪","業績達標","老闆英明","同事救我","會議中","加班中","趕工中","交報告","被罵了","裝沒事","強顏歡笑","表面淡定","內心崩潰","無奈","翻白眼","不想說話","讓我靜靜","別吵我","走開啦","黏著你","不理你了","生氣了","哄我","親一個","晚安好夢","早安呀","午安","吃飯了嗎","睡了嗎","在幹嘛","想我沒","好久不見","約起來","說走就走","下次一定","改天再說","再考慮","我再想想","隨便啦","都可以","你決定","聽你的","我沒意見","真的嗎","騙人的吧","不可能","絕對是","沒錯","就是這樣","原來如此","長知識了","學到了","筆記一下","收藏了","分享給你","傳給朋友","群組熱鬧","大家晚安","大家早安","辛苦了","謝謝大家","感恩","珍惜","幸福","快樂","開心","滿足","療癒","放鬆","深呼吸","慢慢來","沒關係","會好的","一切順利","好運來","福氣滿滿","財源滾滾","平安健康","心想事成","夢想成真","勇敢一點","相信自己","你可以的","我陪你","別怕","有我在","靠我","交給我","包在我身上","小事一樁","輕鬆啦","沒問題","搞定了","完成了","成功了","勝利","冠軍","第一名","太強了","佩服","大神","高手","學霸","天才","可愛爆了","萌翻了","帥翻了","美翻了","酷斃了","潮爆了","閃亮登場","主角光環","氣場全開","霸氣外露","溫柔體貼","暖男","暖女","貼心","細心","用心","真心","誠意滿滿","驚喜","禮物來了","紅包拿來","請客","我請客","下次你請","AA制","記帳中","省錢中","剁手了","買買買","購物車滿了","快遞到了","拆包裹","新衣服","新髮型","變漂亮了","變帥了","減肥成功","運動打卡","跑步去","爬山去","露營去","海邊走起","旅行中","拍照打卡","美食獵人","吃貨日常","甜點時間","下午茶","宵夜時間","火鍋萬歲","燒烤走起","壽司控","拉麵控","雞排加珍奶","滷肉飯","牛肉麵","小籠包","蔥油餅","蚵仔煎","芒果冰","鳳梨酥","太陽餅","伴手禮","台灣味","夜市人生","機車族","捷運人生","公車遲到","高鐵衝刺","台鐵便當","環島中","墾丁度假","花蓮好美","台南美食","台中太陽餅","台北101","九份老街","阿里山日出","日月潭","太魯閣","澎湖花火","金門高粱","馬祖藍眼淚","綠島潛水","蘭嶼飛魚","笑瘋了","我先笑","太扯了","認真嗎","不會吧","天啊","喔買尬","好誇張","冷靜點","深呼吸一下","先別急","慢慢說","我聽著","繼續說","然後呢","所以咧","重點是","說重點","長話短說","一言難盡","無話可說","我也是","同感","懂你","抱緊處理","摸摸頭","不哭不哭","眼淚擦擦","振作起來","明天會更好","先吃飯","先睡覺","先洗澡","出門了","到家了","在路上","等紅燈","找車位","停好了","買好了","寄出了","收到了嗎","看到了","回覆我","打給我","傳訊息","開會勿擾","忙碌中","請稍候","馬上好","快好了","差不多了","完美","剛剛好","就是它","選這個","不要這個","換一個","再來一次","重來","先這樣","就這樣吧","算了啦","隨緣吧","佛系","躺著贏","站著睡","坐著發呆","腦袋空空","靈魂放假","身體在上班","心在放假","週五了","週末愉快","連假來了","收假了","開工大吉","下班衝刺","打卡下班","準時下班","拒絕加班","薪水小偷","摸魚中","假裝忙碌","會議好長","報告好難","簡報救我","客戶來了","老闆來了","快跑","裝忙","低頭族","滑手機","電量告急","充電中","訊號不好","WiFi救我","更新中","當機了","重開機","存檔了嗎","備份一下","截圖了","錄影中","直播中","上線了","下線了","隱身中","勿擾模式","飛航模式","靜音中","震動中","鈴聲大作","鬧鐘響了","賴床中","起不來","再睡五分鐘","夢醒了","做夢中","夢到你","好夢","惡夢退散","睡飽了","精神百倍","電力滿格","需要咖啡","需要珍奶","需要宵夜","需要抱抱","需要放假","需要加薪","需要好運","好運連連","抽中了","中獎了","撿到寶","賺到了","省到了","划算","超值","必買","已下單","出貨了","到貨了","取貨去","退貨中","換貨中","評價五星","推薦給你","私藏名單","口袋名單","必吃清單","踩雷了","避雷","推推","大推","真心推","回購中",
 ];
+// 梗話抽選鐵則：Fisher-Yates 洗牌（不用 sort 隨機，分布偏）、同組不重複、
+// 跨組避開近期用過（recent 由呼叫端從 sticker_state.data.recentMemeTexts 傳入並存回）。
+// prompt 不准寫固定範例字讓模型照抄（舊版 12 個範例字每組都出現=重複主因）。
+export function pickMemeTexts(count = 12, recent = [], random = Math.random) {
+  const recentSet = new Set(recent || []);
+  const fresh = MEME_TEXTS.filter((t) => !recentSet.has(t));
+  const pool = [...(fresh.length >= count ? fresh : MEME_TEXTS)];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, count);
+}
 // 單張模式每次從情境池抽不同組合，不要永遠只出池裡前兩張。
 export function pickStickerExpressions(count = STICKERS_PER_SET, random = Math.random) {
   const pool = [...EXPRESSIONS];
@@ -52,8 +71,9 @@ export function pickStickerExpressions(count = STICKERS_PER_SET, random = Math.r
     const j = Math.floor(random() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
-  return pool.slice(0, count).map((e) => e.text && random() < 0.75
-    ? { ...e, text: MEME_TEXTS[Math.floor(random() * MEME_TEXTS.length)] } : e);
+  const texts = pickMemeTexts(count, [], random);
+  return pool.slice(0, count).map((e, i) => e.text && random() < 0.75
+    ? { ...e, text: texts[i] } : e);
 }
 // 主角範例只示範「固定設定」的方法，不是把每個主角都套成同一個女孩；
 // 畫風跟著用戶選的風格走（可愛風才是 3D chibi，動漫/像素/簡約各走各的），
@@ -85,7 +105,7 @@ export async function getState(db, userId) {
 // 否則刪掉的貼圖會整批復活（2026-12-20 實測 bug：setState 只保留 pack/photos/garbage）。
 // data 沒帶的保留欄位一律從 prev 補回；data 帶了舊 trash（併發/舊卡 spread）則與最新 trash 取聯集，
 // 只有清舊回收區/入選清原圖才帶 __trashReplace:true。
-const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
+const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack", "recentMemeTexts"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
 export async function setState(db, userId, step, data = {}, prevOpt = undefined) {
   const trashReplace = data?.__trashReplace === true;
   data = { ...data }; delete data.__trashReplace;
@@ -589,20 +609,20 @@ export async function toLineTabImage(stickerPng) {
 
 // ── 一組 12 張：生成一張 4×3 素材圖再裁切 ──
 export const SET_EXPRESSIONS = ["開心笑","大笑","比讚OK","謝謝鞠躬","驚訝","想睡","加油歡呼","愛心眼","哭哭","生氣","害羞","揮手掰掰"];
-export async function generateStickerSheet({ style, subject, photoUrl = null, fetchImpl = fetch }) {
+export async function generateStickerSheet({ style, subject, photoUrl = null, recentTexts = [], onTexts = null, fetchImpl = fetch }) {
   if (photoUrl) subject = photoSafeSubject(subject);
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
   const s = STYLES[style] || STYLES.korean;
-  const sheetTexts = [...MEME_TEXTS].sort(() => Math.random() - 0.5).slice(0, 12);
+  const sheetTexts = pickMemeTexts(12, recentTexts); onTexts?.(sheetTexts);
   const prompt = (photoUrl ? `${PHOTO_BIBLE} ` : "") +
     `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white background. ` +
     `PROTAGONIST (must be exactly this): ${subject}. ${photoUrl ? "" : CHARACTER_BIBLE} Subject again: ${subject}. Style: ${photoUrl ? photoSafeStylePrompt(style, s.prompt) : s.prompt}. Rich expressive character design. ` +
     `Keep the exact same character identity in every cell: identical face outline, eyes, mouth style, body proportions, clothing, accessories, main colors and line style. Change only the facial expression and body pose per cell. ` +
     `Each cell contains exactly one complete character, centered, with generous white space around it, never touching neighboring cells, never cropped. ` +
     `No grid lines, no borders, no shadows, no background scenery, no extra characters, no merged characters. ` +
-    `Design like a best-selling LINE sticker set: emotional resonance (this is so me), chat practicality, humor and contrast, relationship warmth, huge readable expressions, short text only, one consistent character with varied poses/props/framing, and memorable signature gags. Mix strong and mild emotions, positive and negative. Not every cell has text. The 12 cells are funny everyday chat scenarios with meme energy. Each cell: exaggerated expression, different body pose, a simple prop, matching effects, and ONLY the short text in VERY LARGE bold round cute font, with the text layout VARIED in every cell like a professional sticker set: mix vertical text on the left, vertical text on the right, horizontal text on top, horizontal text at the bottom, diagonal tilted text, text curved around the character, and speech-bubble text; vary text size and color per cell to match the emotion. No two neighboring cells should place text the same way. NEVER draw any numbers, scene descriptions, captions or small text. Vary the camera angle and framing in every cell so they do not all look the same: mix close-up face shots, full-body shots, side views, top-down views, low-angle views, character peeking from an edge, character lying down, back view turning around. Cells in reading order: celebrating with jump, text: 太好了！; hiding under blanket lying flat, text: 我只想躺平; hugging knees staring at phone close-up, text: 在線等，急！！; starry eyes double thumbs up low angle, text: 超有料！！; winking OK hand sign close to camera, text: OK的啦！; sitting on ground holding bowl of dirt top-down, text: 吃土吧; peeking from under blanket edge, text: 躲好躲滿; holding notebook nodding side view, text: 懂了; laughing with tears holding belly, text: 太好笑了; pinching nose rolling eyes close-up, text: 別逼我出手; throwing hearts and flowers, text: 愛心攻擊; waving goodbye walking away back view, text: 掰掰. IMPORTANT: replace those example texts with these 12 varied meme texts in order, one per cell, never repeat the same text across sets: ${sheetTexts.join(" / ")}. ` +
+    `Design like a best-selling LINE sticker set: emotional resonance (this is so me), chat practicality, humor and contrast, relationship warmth, huge readable expressions, short text only, one consistent character with varied poses/props/framing, and memorable signature gags. Mix strong and mild emotions, positive and negative. Not every cell has text. The 12 cells are funny everyday chat scenarios with meme energy. Each cell: exaggerated expression, different body pose, a simple prop, matching effects, and ONLY the short text in VERY LARGE bold round cute font, with the text layout VARIED in every cell like a professional sticker set: mix vertical text on the left, vertical text on the right, horizontal text on top, horizontal text at the bottom, diagonal tilted text, text curved around the character, and speech-bubble text; vary text size and color per cell to match the emotion. No two neighboring cells should place text the same way. NEVER draw any numbers, scene descriptions, captions or small text. Vary the camera angle and framing in every cell so they do not all look the same: mix close-up face shots, full-body shots, side views, top-down views, low-angle views, character peeking from an edge, character lying down, back view turning around. Cells in reading order (pose only): celebrating with jump; hiding under blanket lying flat; hugging knees staring at phone close-up; starry eyes double thumbs up low angle; winking OK hand sign close to camera; sitting on ground holding bowl of dirt top-down; peeking from under blanket edge; holding notebook nodding side view; laughing with tears holding belly; pinching nose rolling eyes close-up; throwing hearts and flowers; waving goodbye walking away back view. Write EXACTLY these 12 texts in order, one per cell, and no other text anywhere: ${sheetTexts.join(" / ")}. ` +
     `Composition: each character centered in its cell, full body visible, no cropping, occupying about 70% of the cell with generous padding. Lighting: soft even lighting, no shadows outside the character. Details: bold clean outlines, highly detailed, professional quality, consistent character size in all cells, suitable for cropping each cell to LINE sticker size (maximum 370x320). Constraints: no text other than the specified sticker text in each cell, no watermark, humorous and useful for everyday chat.` +
     (photoUrl ? ` FINAL REMINDER: all 12 cells show the same real human person from the attached reference photo, with that person's human face, hair and clothing in every cell.` : "");
   if (photoUrl) {
