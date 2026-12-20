@@ -1244,10 +1244,12 @@ export default async (req, context) => {
             if (!up.length && !sold.length) {
               await reply(event.replyToken, `🏠 ${r.county}目前查不到符合條件的法拍屋（2-4拍、點交、全部產權），可到司法院官方查詢：\n${JUDICIAL_URL}`, "life");
             } else {
-              const soldLabel = (r.sold?.auctionMarkedCount || 0) >= 3
-                ? "近期透天成交（備註含法拍標記）" : "近期透天成交參考（法拍標記不足，非法拍成交證明）";
+              const shownMarked = sold.filter((x) => x.auctionMarked).length;
+              const soldLabel = shownMarked
+                ? `近期透天成交參考（本列 ${shownMarked} 筆備註含法拍標記，其餘未標）`
+                : "近期透天成交參考（本列未標法拍，非法拍成交證明）";
               const msgs = [{ type: "text", text:
-                `🏠 ${r.county}${r.district}法拍屋：\n🔨 預計開拍 ${up.length} 間（2-4拍、點交、全部產權，已排除公告提到非自然死亡者；資料每日同步司法院公告${r.upcoming?.dataAsOf ? "，更新至 " + r.upcoming.dataAsOf : ""}，底價請看官方公告）\n🏘️ ${soldLabel} ${sold.length} 筆（實價登錄透天、非親友已篩、同區優先；事故屋無官方欄位無法確認）` }];
+                `${r.countyApprox ? "⚠️ 位置反查失敗，以下縣市為最近中心估算，請確認\n" : ""}🏠 ${r.county}${r.district}法拍屋：\n🔨 預計開拍 ${up.length} 間（2-4拍、點交、全部產權，含該拍底價與坪數，來源 ToEstate 整理司法院公告${r.upcoming?.dataAsOf ? "，更新至 " + r.upcoming.dataAsOf : ""}）\n🏘️ ${soldLabel} ${sold.length} 筆（實價登錄透天成屋房地、備註未標親友/特殊關係、同區優先${r.sold?.period ? "；資料期別：" + r.sold.period : ""}）` }];
               if (up.length) msgs.push(upcomingFlex(up));
               if (sold.length) msgs.push(soldFlex(sold));
               await replyMessages(event.replyToken, msgs, "life");
@@ -1362,7 +1364,7 @@ export default async (req, context) => {
             await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"auction"},prev); } catch {}
           await replyMessages(event.replyToken, [{
             type: "text",
-            text: "🏠 傳位置，給你該縣市預計開拍法拍屋 10 間（2-4拍、點交、全部產權）＋近期透天成交參考 10 筆（實價登錄、非親友已篩）：",
+            text: "🏠 傳位置，給你該縣市預計開拍法拍屋 10 間（2-4拍、點交、全部產權）＋近期透天成交參考 10 筆（實價登錄、備註未標親友/特殊關係）：",
             quickReply: { items: [{ type: "action", action: { type: "location", label: "📍 傳送位置" } }] },
           }], false);
           return;

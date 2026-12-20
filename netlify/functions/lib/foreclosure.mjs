@@ -1,25 +1,20 @@
-// 阿布吉法拍屋：預計開拍（2-4 拍、點交、全部產權）＋近期透天成交參考
-// 資料源與限制（2026-12-20 實測，誠實標示、不假裝）：
-// 1) 司法院法拍查詢 aomp109.judicial.gov.tw 無公開 API，且從雲端主機連線被空回應
-//    （curl 52 Empty reply），Netlify 上同樣不可靠，故預計開拍改用免費 MCP
-//    「AI法拍雷達」https://foreclosure-radar.com/mcp（每日 07:00/19:00 同步司法院
-//    公告、免金鑰唯讀）。它不提供底價/拍定價，卡片明示「底價看官方公告」，
-//    並連案件頁；一切以法院公告為準。事故屋：以 exclude_risks=death 排除公告
-//    提到非自然死亡者，但沒標示不代表沒有，卡片如實註明。
-//    透天判斷：公告無建物型態欄位，以「全部產權＋門牌無樓層後綴」推估整棟，
-//    卡片標「整棟推估（無法確認透天）」；有樓層後綴者標「無法確認透天」。
-// 2) 已成交：內政部實價登錄開放資料本期 zip（每旬更新，免金鑰）
-//    https://plvr.land.moi.gov.tw/opendata/lvr_landAcsv.zip
-//    篩建物型態=透天厝、排除備註親友/親屬/特殊關係。實測台中本期透天 127 筆、
-//    備註含法拍/拍賣 0 筆——實價登錄多半不標法拍，故標題如實用
-//    「近期透天成交參考（法拍標記不足）」，不可假裝法拍成交。
-//    事故屋在實價登錄無欄位，卡片標「事故無法確認」。
+// 阿布吉法拍屋：預計開拍（2-4 拍、點交、全部產權，含該拍底價與坪數）＋近期透天成交參考
+// 資料源（2026-12-20 實測，誠實標示）：
+// 1) 待開拍：ToEstate MCP https://toestate.tw/mcp（免費免註冊免金鑰，每IP每日200次）
+//    get_foreclosures 直接回 floor_price 底價、main_area_ping 主建物坪數、
+//    house_area_ping 換算含公設坪數、拍次、點交、開拍日；來源為司法院公告整理，
+//    不含台灣金服案件，一切以法院公告為準。司法院 aomp109 雲端連線空回應不可靠。
+//    透天無型態欄位：門牌無樓層＋全部產權＋可比案件標整棟推估，其餘標無法確認透天，
+//    整棟優先排前；無底價或無坪數者一律不呈現。
+// 2) 已成交：內政部實價登錄本期 zip 篩透天成屋房地、備註未標親友/特殊關係；
+//    法院法拍成交多不進實價登錄，標題如實用成交參考，非法拍成交證明。
+//    無事故屋官方欄位，故成交列不呈現事故相關文字（洗歌定案）。
 // 快取：預計開拍 1 小時、實價 zip 6 小時、反查縣市 10 分鐘；全部 timeout，
 // 失敗由呼叫端友善提示，不影響其他功能。無外部套件（zip 用 node:zlib 解）。
 import { inflateRawSync } from "node:zlib";
 import { dist } from "./parking.mjs";
 
-const MCP_URL = "https://foreclosure-radar.com/mcp";
+const MCP_URL = "https://toestate.tw/mcp"; // ToEstate MCP：免費免金鑰，每IP每日200次，引用註明來源
 const PLVR_ZIP_URL = "https://plvr.land.moi.gov.tw/opendata/lvr_landAcsv.zip";
 export const JUDICIAL_URL = "https://aomp109.judicial.gov.tw/judbp/wkw/WHD1A02.htm";
 
@@ -55,96 +50,103 @@ export async function reverseCounty(lat, lng) {
       const a = j.address || {};
       const county = normCounty(a.city || a.county || a.state || "");
       const district = String(a.suburb || a.town || a.village || a.city_district || "").trim();
-      if (COUNTIES[county]) data = { county, district };
+      if (COUNTIES[county]) data = { county, district, countyApprox: false };
     }
   } catch {}
   if (!data) { // 反查失敗：最近縣市中心備援（區未知，成交列改全縣市近期）
     const county = Object.entries(COUNTIES)
       .map(([n, [, la, lo]]) => [n, dist(lat, lng, la, lo)])
       .sort((x, y) => x[1] - y[1])[0][0];
-    data = { county, district: "" };
+    data = { county, district: "", countyApprox: true }; // 估算，呼叫端必須明示，不可裝成定位縣市
   }
   geoCache.set(key, { at: Date.now(), data });
   if (geoCache.size > 100) geoCache.delete(geoCache.keys().next().value);
   return data;
 }
 
-// ---------- 預計開拍（MCP search_auctions） ----------
+// ---------- 預計開拍（ToEstate MCP get_foreclosures，含底價/坪數） ----------
 const upcomingCache = new Map();
 async function mcpSearch(args) {
   const r = await fetch(MCP_URL, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "User-Agent": "abuji-line-bot" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call",
-      params: { name: "search_auctions", arguments: args } }),
-    signal: AbortSignal.timeout(10000),
+      params: { name: "get_foreclosures", arguments: args } }),
+    signal: AbortSignal.timeout(12000),
   });
-  if (!r.ok) throw new Error("foreclosure MCP " + r.status);
-  const j = await r.json();
-  const text = j.result?.content?.[0]?.text;
-  if (!text) throw new Error("foreclosure MCP empty");
-  return JSON.parse(text);
+  if (!r.ok) throw new Error("ToEstate MCP " + r.status);
+  const text = await r.text();
+  const line = text.split("\n").find((l) => l.startsWith("data:"));
+  const j = JSON.parse(line ? line.slice(5) : text);
+  const inner = j.result?.content?.[0]?.text;
+  if (!inner) throw new Error("ToEstate MCP empty");
+  return JSON.parse(inner);
 }
 
-// 整棟推估：全部產權且門牌無「X樓」後綴（公告無型態欄位，不能確認是透天）
 export function looksWholeBuilding(title) {
   return !/[0-9一二三四五六七八九十百]+樓|地下一樓|地下[0-9一二三四五六七八九十]+層/.test(String(title || ""));
+}
+
+// 逐筆驗證：必須有該拍底價與坪數，拍次2-4、未開標、點交、全部產權
+export function isVerifiedUpcoming(x, todayStr) {
+  const roundNum = parseInt(String(x?.sale_round || x?.round || "").match(/[0-9]+/)?.[0] || "0", 10);
+  if (roundNum < 2 || roundNum > 4) return false;
+  if (!x.sale_date || String(x.sale_date) < todayStr) return false;
+  if (x.check_yn !== "Y") return false;
+  if (x.is_full === false) return false;
+  if (!(Number(x.floor_price) > 0)) return false;
+  if (!(Number(x.main_area_ping) > 0)) return false;
+  if (x.stop_yn === "Y") return false;
+  return true;
 }
 
 export async function fetchUpcoming(county, district = "") {
   const hit = upcomingCache.get(county);
   if (hit && Date.now() - hit.at < 3600000) return orderUpcoming(hit.data, district);
-  // 拍次只能單選：2/3/4 拍各查一次合併；點交＋全部產權＋排除公告提到非自然死亡
-  const settled = await Promise.allSettled(["2", "3", "4"].map((round) =>
-    mcpSearch({ county, kind: "house", handover: "Y", round,
-      whole_ownership_only: true, exclude_risks: "death", limit: 10, sort: "sale_date" })));
-  const byId = new Map();
-  let dataAsOf = "";
-  for (const s of settled) {
-    if (s.status !== "fulfilled") continue;
-    dataAsOf = s.value.data_as_of || dataAsOf;
-    for (const x of s.value.results || []) {
-      if (!x?.id || byId.has(x.id)) continue;
-      const roundNum = parseInt(String(x.round || "").match(/[0-9]+/)?.[0] || "0", 10);
-      byId.set(x.id, {
-        id: x.id, title: x.title || "", district: x.district || "",
-        court: x.court || "", caseNo: x.case_no || "",
-        round: x.round || "", roundNum, saleDate: x.sale_date || "",
-        handover: x.handover || "", vacant: !!x.vacant_noted,
-        whole: x.ownership === "whole",
-        wholeBuilding: looksWholeBuilding(x.title),
-        risks: x.risk_wording?.tags || [],
-        zoning: (x.zoning_stated || []).join("、"),
-        url: x.case_url || JUDICIAL_URL,
-      });
-    }
+  const d = await mcpSearch({ county: county.replace(/臺/g, "台"), status: "selling", kind: "house",
+    rounds: "2,3,4", deliverable: true, exclude_share: true, limit: 50, sort: "upcoming" });
+  const todayStr = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  const list = [];
+  for (const x of d.items || []) {
+    if (!isVerifiedUpcoming(x, todayStr)) continue;
+    const roundNum = parseInt(String(x.sale_round).match(/[0-9]+/)[0], 10);
+    const wholeBuilding = looksWholeBuilding(x.address_raw) && !x.floor_num && x.comparable_lot !== false;
+    list.push({
+      id: x.lot_key, title: x.address_raw || "", district: x.town || "",
+      court: x.court || "", caseNo: `${x.case_year || ""} ${x.case_word || ""} ${x.case_no || ""}`.trim(),
+      round: x.sale_round, roundNum, saleDate: x.sale_date,
+      floorPrice: Number(x.floor_price), mainPing: Number(x.main_area_ping),
+      housePing: Number(x.house_area_ping) || 0,
+      pricePerPingWan: x.house_area_ping ? Math.round(x.floor_price / x.house_area_ping / 1000) / 10 : 0,
+      discount: typeof x.discount === "number" ? x.discount : null,
+      handover: x.check_label || "點交", vacant: x.empty_yn === "Y",
+      whole: x.is_full !== false, wholeBuilding,
+      notComparable: x.not_comparable_reason || "",
+      url: x.photo_url || JUDICIAL_URL,
+    });
   }
-  if (!byId.size && settled.every((s) => s.status === "rejected"))
-    throw new Error("foreclosure MCP all rounds failed");
-  const data = { list: [...byId.values()], dataAsOf };
+  const data = { list, dataAsOf: "", sources: d.sources || [] };
   upcomingCache.set(county, { at: Date.now(), data });
   return orderUpcoming(data, district);
 }
 
-// 優選前2：拍次高（折價深）＋開標近＋同區＋空屋＋風險字樣少；其餘整棟推估優先、開標日近優先
+// 優選前2：整棟推估優先，底價坪單價低/折價深＋拍次後＋同區＋空屋；其餘整棟優先、開標近
 export function orderUpcoming(data, district = "") {
-  const today = Date.now();
-  const days = (x) => Math.max(0, (Date.parse(x.saleDate) - today) / 864e5 || 999);
-  const score = (x) =>
-    x.roundNum * 30 - Math.min(days(x), 60) + (district && x.district === district ? 25 : 0) +
-    (x.vacant ? 10 : 0) - x.risks.length * 5 + (x.wholeBuilding ? 15 : 0);
   const pool = [...data.list].sort((a, b) =>
     (b.wholeBuilding - a.wholeBuilding) || String(a.saleDate).localeCompare(String(b.saleDate)));
   const top = pool.slice(0, 10).map((x) => ({ ...x }));
+  const score = (x) => (x.wholeBuilding ? 100 : 0) + x.roundNum * 10 +
+    (x.discount != null ? -x.discount * 50 : 0) +
+    (district && x.district === district ? 25 : 0) + (x.vacant ? 10 : 0);
   const featured = [...top].sort((a, b) => score(b) - score(a)).slice(0, 2);
   for (const f of featured) {
     f.featured = true;
     const reasons = [];
-    if (f.roundNum >= 3) reasons.push(`第${f.roundNum}拍折價深`);
-    if (days(f) <= 14) reasons.push("開標日近");
+    if (f.wholeBuilding) reasons.push("整棟推估");
+    if (f.discount != null && f.discount < -0.1) reasons.push(`底價較行情低約 ${Math.round(-f.discount * 100)}%`);
+    if (f.roundNum >= 3) reasons.push(`第${f.roundNum}拍`);
     if (district && f.district === district) reasons.push("就在你這區");
     if (f.vacant) reasons.push("公告標示空屋");
-    if (!f.risks.length) reasons.push("無風險字樣");
     f.featureReason = reasons.slice(0, 3).join("・") || "點交＋全部產權";
   }
   const rest = top.filter((x) => !featured.includes(x));
@@ -229,6 +231,20 @@ async function fetchPlvrZip() {
   return plvrCache;
 }
 
+// 成交參考只留可比的成屋房地：預售/分件、地上權、持分、含車位或僅建物、
+// 含傢俱稅費仲介費者價格不可比，一律排除；親友只能依備註判斷，不宣稱保證非親友
+export function soldRowEligible(r) {
+  const note = r["備註"] || "";
+  const area = parseFloat(r["建物移轉總面積平方公尺"]) || 0;
+  const price = parseFloat(r["總價元"]) || 0;
+  return (r["建物型態"] || "").includes("透天") &&
+    r["交易標的"] === "房地(土地+建物)" &&
+    !/親友|親屬|特殊關係/.test(note) &&
+    !/凶宅|非自然|事故/.test(note) &&
+    !/預售屋|分件登記|地上權|持分|傢俱|家具|稅費|仲介費/.test(note) &&
+    area >= 30 && price >= 1000000;
+}
+
 export async function fetchSold(county, district = "") {
   const code = COUNTIES[county]?.[0];
   if (!code) throw new Error("PLVR unknown county " + county);
@@ -236,15 +252,7 @@ export async function fetchSold(county, district = "") {
   const csvBuf = extractZipEntry(buf, `${code}_lvr_land_a.csv`);
   if (!csvBuf) throw new Error("PLVR no file for " + county);
   const rows = parseCsv(csvBuf.toString("utf8"));
-  const town = rows.filter((r) => {
-    const note = r["備註"] || "";
-    const area = parseFloat(r["建物移轉總面積平方公尺"]) || 0;
-    const price = parseFloat(r["總價元"]) || 0;
-    return (r["建物型態"] || "").includes("透天") &&
-      !/親友|親屬|特殊關係/.test(note) &&          // 非親友（洗歌條件）
-      !/凶宅|非自然|事故/.test(note) &&            // 備註有寫才排除；無欄位不能保證
-      area >= 30 && price >= 1000000;              // 排除持分小面積異常筆
-  }).map((r) => {
+  const town = rows.filter(soldRowEligible).map((r) => {
     const areaM2 = parseFloat(r["建物移轉總面積平方公尺"]) || 0;
     const ping = areaM2 / 3.30579;
     const price = parseFloat(r["總價元"]) || 0;
@@ -279,13 +287,13 @@ export async function fetchSold(county, district = "") {
 
 // ---------- 組合查詢（呼叫端用） ----------
 export async function auctionReport(lat, lng) {
-  const { county, district } = await reverseCounty(lat, lng);
+  const { county, district, countyApprox } = await reverseCounty(lat, lng);
   const [upR, soldR] = await Promise.allSettled([
     fetchUpcoming(county, district), fetchSold(county, district)]);
   if (upR.status === "rejected") console.error("auction upcoming failed", upR.reason?.message);
   if (soldR.status === "rejected") console.error("auction sold failed", soldR.reason?.message);
   return {
-    county, district,
+    county, district, countyApprox: !!countyApprox,
     upcoming: upR.status === "fulfilled" ? upR.value : null,
     sold: soldR.status === "fulfilled" ? soldR.value : null,
   };
@@ -309,14 +317,14 @@ export function upcomingFlex(list) {
     contents: { type: "carousel", contents: list.map((x) => bubble(x.featured, [
       ...(x.featured ? [t(`⭐ 優選：${x.featureReason}`, { weight: "bold", size: "lg", color: "#F9A825" })] : []),
       t(`🏠 ${x.title}`, { weight: "bold", size: "md" }),
-      t(`🔨 ${x.round}・${x.saleDate} 開標`, { size: "xl", weight: "bold", color: "#D84315" }),
-      t(`💰 底價：本來源不提供，請看官方公告`, { size: "sm", weight: "bold", color: "#C62828" }),
-      t(`✅ ${x.handover || "點交未標示"}・全部產權${x.vacant ? "・公告標示空屋" : ""}`, { size: "sm", color: "#06C755" }),
-      t(x.wholeBuilding ? "🏘️ 整棟推估（門牌無樓層，無法確認透天）" : "🏢 無法確認透天（門牌有樓層）",
+      t(`💰 底價 ${fmtWan(x.floorPrice)}`, { size: "xl", weight: "bold", color: "#D84315" }),
+      t(`🔨 ${x.round}・${x.saleDate} 開標`, { size: "md", weight: "bold", color: "#555555" }),
+      t(`📐 主建物 ${x.mainPing} 坪${x.housePing ? `・換算含公設 ${x.housePing} 坪・底價坪單價 ${x.pricePerPingWan} 萬` : ""}`,
+        { size: "sm", weight: "bold", color: "#555555" }),
+      t(`✅ ${x.handover}・全部產權${x.vacant ? "・公告標示空屋" : ""}`, { size: "sm", color: "#06C755" }),
+      t(x.wholeBuilding ? "🏘️ 整棟推估（門牌無樓層，無法確認透天）" : `🏢 無法確認透天${x.notComparable ? "（" + x.notComparable + "）" : "（門牌有樓層）"}`,
         { size: "xs", color: "#888888" }),
-      t(x.risks.length ? `⚠️ 公告字樣：${x.risks.join("、")}` : "⚠️ 無風險字樣（不代表沒有，事故屋仍須查公告）",
-        { size: "xs", color: "#E65100" }),
-      t(`${x.court} ${x.caseNo}${x.zoning ? "・" + x.zoning : ""}`, { size: "xs", color: "#888888" }),
+      t(`${x.court} ${x.caseNo}・來源 ToEstate 整理司法院公告，以法院公告為準`, { size: "xs", color: "#888888" }),
     ], { label: "📄 看案件/官方公告", uri: x.url })) } };
 }
 
@@ -328,10 +336,9 @@ export function soldFlex(list) {
       t(`💰 ${fmtWan(x.price)}`, { size: "xl", weight: "bold", color: "#D84315" }),
       t(`📐 ${x.ping} 坪・坪單價 ${x.pricePerPingWan} 萬${x.floors ? "・" + x.floors : ""}`,
         { size: "sm", weight: "bold", color: "#555555" }),
-      t(`📅 ${x.date} 成交・${x.district}・透天厝・非親友已篩`, { size: "sm", color: "#06C755" }),
+      t(`📅 ${x.date} 成交・${x.district}・透天厝・備註未標親友/特殊關係`, { size: "sm", color: "#06C755" }),
       t(x.auctionMarked ? "🔨 備註有法拍/拍賣標記" : "ℹ️ 實價登錄未標法拍（非法拍成交證明）",
         { size: "xs", color: "#888888" }),
-      t("⚠️ 事故屋無官方欄位，無法確認", { size: "xs", color: "#E65100" }),
-      ...(x.note ? [t(`備註：${x.note.slice(0, 60)}`, { size: "xs", color: "#888888" })] : []),
+      ...(x.note ? [t(`備註${x.note.length > 60 ? "（節錄）" : ""}：${x.note.slice(0, 60)}`, { size: "xs", color: "#888888" })] : []),
     ], { label: "🧭 導航去看看", uri: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(x.address)}` })) } };
 }
