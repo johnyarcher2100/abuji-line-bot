@@ -80,8 +80,8 @@ export async function getState(db, userId) {
 // 回收區 trash 是刪除的唯一紀錄：任何流程切換狀態都不能把它洗掉，
 // 否則刪掉的貼圖會整批復活（2026-12-20 實測 bug：setState 只保留 pack/photos/garbage）。
 // data 沒帶的保留欄位一律從 prev 補回；data 帶了舊 trash（併發/舊卡 spread）則與最新 trash 取聯集，
-// 只有明確要縮小 trash 的路徑（復原刪除/入選清原圖/刪除當下算好）才帶 __trashReplace:true。
-const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "lastTrashBatch", "batchDel", "batchPack", "lastPackRemoved"];
+// 只有清舊回收區/入選清原圖才帶 __trashReplace:true。
+const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
 export async function setState(db, userId, step, data = {}, prevOpt = undefined) {
   const trashReplace = data?.__trashReplace === true;
   data = { ...data }; delete data.__trashReplace;
