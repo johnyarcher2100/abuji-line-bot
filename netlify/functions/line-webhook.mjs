@@ -41,6 +41,7 @@ import { findFood, foodFlex } from "./lib/food.mjs";
 import { findScenic, scenicFlex } from "./lib/scenic.mjs";
 import { findConvenience, convenienceFlex } from "./lib/convenience.mjs";
 import { askAi, transcribeAudio } from "./lib/ai.mjs";
+import { geocodeAddress, garbageReport } from "./lib/garbage.mjs";
 
 const SECRET = process.env.LINE_CHANNEL_SECRET;
 const TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
@@ -65,7 +66,7 @@ function quickReplyItems(context = "default") {
     ],
     life: [
       { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" },
-      { label: "🔥 熱門影片", text: "熱門影片" }, { label: "🎟️ Coupon", text: "coupon" },
+      { label: "🔥 熱門影片", text: "熱門影片" }, { label: "🎟️ Coupon", text: "coupon" }, { label: "🚛 垃圾車", text: "垃圾車" },
     ],
     video: [
       { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "📚 小教室", text: "小教室" },
@@ -875,6 +876,16 @@ export default async (req, context) => {
         const locUserId = event.source?.userId || "";
         let intent = "parking";
         try { const st = await getState(getClient(), locUserId); if (st?.data?.locIntent) intent = st.data.locIntent; } catch {}
+        if (intent === "garbage") {
+          try {
+            const db=getClient(); await ensureStickerUser(db,locUserId);
+            const prev=await getState(db,locUserId).catch(()=>null);
+            const addr=event.message.address||"我的位置";
+            await setState(db,locUserId,prev?.step||"idle",{...(prev?.data||{}),locIntent:null,garbage:{address:addr,lat:event.message.latitude,lng:event.message.longitude}});
+            await reply(event.replyToken, await garbageReport(addr,event.message.latitude,event.message.longitude), "life");
+          } catch(e){ console.error("garbage loc failed",e.message); await reply(event.replyToken,"🚛 垃圾車查詢失敗，請稍後再試。","life"); }
+          return;
+        }
         if (intent === "scenic" || intent === "food") {
           const [foodR, scenicR] = await Promise.allSettled([
             findFood(event.message.latitude, event.message.longitude),
@@ -914,7 +925,7 @@ export default async (req, context) => {
         const userId = event.source?.userId || "";
         const rawText = normalize(event.message.text);
         // 選單/功能指令優先於所有等待狀態：先清掉位置意圖，避免之後傳位置被舊意圖誤判
-        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓"];
+        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址"];
         const isMenuCommand = MENU_COMMANDS.includes(rawText);
         if (isMenuCommand && userId && !["找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位"].includes(rawText)) {
           try { const db=getClient(); const prev=await getState(db,userId).catch(()=>null);
@@ -954,6 +965,22 @@ export default async (req, context) => {
             text: "🅿️ 點下方「📍 傳送位置」，我幫你找附近最近 10 個有空位的停車場＋10 間便利商店（含費用與導航）：",
             quickReply: { items: [{ type: "action", action: { type: "location", label: "📍 傳送位置" } }] },
           }], false);
+          return;
+        }
+
+        if (["垃圾車","換住址"].includes(rawText) && userId) {
+          try {
+            const db=getClient(); await ensureStickerUser(db,userId);
+            const prev=await getState(db,userId).catch(()=>null);
+            const saved=prev?.data?.garbage;
+            if (rawText==="垃圾車" && saved?.lat) {
+              await reply(event.replyToken, await garbageReport(saved.address,saved.lat,saved.lng), "life");
+            } else {
+              await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),garbageAwait:true});
+              await replyMessages(event.replyToken,[{type:"text",text:"🚛 請輸入你的住址（縣市+區+路名+號），我幫你存起來並查整週垃圾車時間表；也可以點下方傳位置。",quickReply:{items:[{type:"action",action:{type:"location",label:"📍 傳送位置"}}]}}],false);
+              try{const db2=getClient();const p2=await getState(db2,userId).catch(()=>null);await setState(db2,userId,p2?.step||"idle",{...(p2?.data||{}),locIntent:"garbage",garbageAwait:true});}catch{}
+            }
+          } catch(e){ console.error("garbage failed",e.message); await reply(event.replyToken,"🚛 垃圾車查詢失敗，請稍後再試。","life"); }
           return;
         }
         // 管理者入口：輸入管理密碼後給後台連結
@@ -1028,6 +1055,20 @@ export default async (req, context) => {
         if (["做貼圖", "貼圖", "貼圖大亨"].includes(rawText) && userId) {
           await handleStickerEntry(event.replyToken, userId);
           return;
+        }
+
+        if (userId && !isMenuCommand) {
+          try {
+            const st0 = await getState(getClient(), userId);
+            if (st0?.data?.garbageAwait && rawText.length>=6) {
+              const g = await geocodeAddress(event.message.text.trim());
+              if (!g) { await reply(event.replyToken,"🚛 找不到這個住址，請確認縣市+區+路名，或點「垃圾車」後傳位置給我。","life"); return; }
+              const db=getClient();
+              await setState(db,userId,st0.step||"idle",{...st0.data,garbageAwait:false,locIntent:null,garbage:{address:event.message.text.trim(),lat:g.lat,lng:g.lng}});
+              await reply(event.replyToken, await garbageReport(event.message.text.trim(),g.lat,g.lng), "life");
+              return;
+            }
+          } catch(e){ console.error("garbage addr failed",e.message); }
         }
         if (userId && !isMenuCommand) {
           try {
