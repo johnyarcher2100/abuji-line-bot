@@ -23,7 +23,7 @@ async function mcpCall(name, args, timeoutMs = 12000) {
 
 async function nominatim(q) {
   const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=1&countrycodes=tw`,
-    { headers: { "User-Agent": "abuji-line-bot" } });
+    { headers: { "User-Agent": "abuji-line-bot" }, signal: AbortSignal.timeout(8000) });
   if (!res.ok) return null;
   const d = await res.json();
   return d?.length ? { lat: +d[0].lat, lng: +d[0].lon, display: d[0].display_name } : null;
@@ -51,7 +51,7 @@ export async function liveTrucksNear(lat, lng, cityHint = "") {
   const cities = /新北/.test(cityHint) ? ["new-taipei"] : /台中|臺中/.test(cityHint) ? ["taichung"] : ["taichung", "new-taipei"];
   for (const city of cities) {
     try {
-      const res = await fetch(`https://mcp.garbage.yukai.dev/live/${city}`);
+      const res = await fetch(`https://mcp.garbage.yukai.dev/live/${city}`, { signal: AbortSignal.timeout(6000) });
       if (!res.ok) continue;
       const d = await res.json();
       const trucks = (d.trucks || []).map((t) => ({

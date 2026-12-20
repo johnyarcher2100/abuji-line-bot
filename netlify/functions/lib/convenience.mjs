@@ -30,10 +30,18 @@ function brandHeader(brand) {
     { type: "box", layout: "vertical", paddingAll: "md", backgroundColor: brand.bg, contents: [{ type: "text", text: brand.banner, weight: "bold", size: "xl", color: brand.color, align: "center" }] },
   ] };
 }
+const convCache = new Map(); // 原始結果快取10分鐘（距離仍以實際位置重算）
 export async function findConvenience(lat, lng) {
   const viewbox = `${lng - 0.04},${lat + 0.03},${lng + 0.04},${lat - 0.03}`;
-  const url = `https://nominatim.openstreetmap.org/search?q=convenience%20store&format=json&limit=50&extratags=1&viewbox=${viewbox}&bounded=1`;
-  const data = await nominatim(url);
+  const cacheKey = viewbox.split(",").map(v => Number(v).toFixed(3)).join(",");
+  const hit = convCache.get(cacheKey);
+  let data;
+  if (hit && Date.now() - hit.at < 600000) data = hit.data;
+  else {
+    const url = `https://nominatim.openstreetmap.org/search?q=convenience%20store&format=json&limit=50&extratags=1&viewbox=${viewbox}&bounded=1`;
+    data = await nominatim(url);
+    if (data?.length) { convCache.set(cacheKey, { at: Date.now(), data }); if (convCache.size > 100) convCache.delete(convCache.keys().next().value); }
+  }
   const seen = new Set();
   const list = [];
   for (const e of data || []) {

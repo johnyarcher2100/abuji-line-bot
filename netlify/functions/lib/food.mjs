@@ -20,14 +20,22 @@ export function heroImage(e,lat,lng){
 // Nominatim 公開服務上限：整個 app 每秒最多 1 次（所有用戶合計），
 // 用共用佇列序列化 food+scenic 的查詢，避免平行爆量被封鎖。
 let nominatimChain=Promise.resolve(),lastNominatimStart=0;
+// 效能：同區域重複查詢（美食/景點/電影院）10 分鐘快取，viewbox 取小數3位約100m粒度；
+// 命中快取不進序列化佇列，避開每秒1次等待。失敗/空結果不快取。
+const nominatimCache=new Map();
 export function nominatimSearch(query,viewbox,limit){
+ const cacheKey=query+"|"+String(viewbox).split(",").map(v=>Number(v).toFixed(3)).join(",")+"|"+limit;
+ const hit=nominatimCache.get(cacheKey);
+ if(hit&&Date.now()-hit.at<600000)return Promise.resolve(hit.data);
  const run=async()=>{
   const wait=Math.max(0,lastNominatimStart+1100-Date.now());
   if(wait)await new Promise(r=>setTimeout(r,wait));
   lastNominatimStart=Date.now();
   const url=`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&limit=${limit}&extratags=1&viewbox=${viewbox}&bounded=1`;
-  const r=await fetch(url,{headers:{"User-Agent":"abuji-line-bot"}});
-  return r.ok?await r.json():[];
+  const r=await fetch(url,{headers:{"User-Agent":"abuji-line-bot"},signal:AbortSignal.timeout(8000)});
+  const data=r.ok?await r.json():[];
+  if(data.length){nominatimCache.set(cacheKey,{at:Date.now(),data});if(nominatimCache.size>200)nominatimCache.delete(nominatimCache.keys().next().value);}
+  return data;
  };
  const p=nominatimChain.then(run,run);
  nominatimChain=p.catch(()=>{});

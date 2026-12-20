@@ -976,13 +976,12 @@ export default async (req, context) => {
         if (isMenuCommand && userId) {
           // 選單指令優先於所有等待：清位置意圖/垃圾車/貼圖自訂等待與密碼等待，
           // 避免之後的文字或位置被舊等待誤判（pack/photos/已存住址保留）。
-          try { const db=getClient(); const prev=await getState(db,userId).catch(()=>null);
+          try { const db=getClient(); const [prev,u0]=await Promise.all([getState(db,userId).catch(()=>null),getUser(db,userId).catch(()=>null)]);
             const locCmd = ["找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","附近電影院","電影院","找電影院","垃圾車","換住址"].includes(rawText);
             if (prev && (prev.data?.locIntent || prev.data?.garbageAwait || ["awaiting_custom","awaiting_subject"].includes(prev.step))) {
               await setState(db,userId,["awaiting_custom","awaiting_subject"].includes(prev.step)?"idle":(prev.step||"idle"),
                 {...(prev.data||{}),locIntent:locCmd?(prev.data?.locIntent||null):null,garbageAwait:false});
             }
-            const u0=await getUser(db,userId).catch(()=>null);
             if (rawText !== "管理者" && isAwaitingAdmin(u0)) await clearAwaitingAdmin(db,userId).catch(()=>{});
             if (!["coupon","Coupon","COUPON","優惠券"].includes(rawText) && isAwaiting(u0)) await upsertUser(db,userId,{awaiting_until:null}).catch(()=>{});
           } catch {}

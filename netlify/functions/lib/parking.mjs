@@ -2,13 +2,14 @@
 // 需要 Netlify env: TDX_CLIENT_ID, TDX_CLIENT_SECRET
 const CITIES=[["Taipei",25.03,121.56],["NewTaipei",25.01,121.46],["Taoyuan",24.99,121.30],["Taichung",24.14,120.68],["Tainan",22.99,120.21],["Kaohsiung",22.62,120.31],["Keelung",25.13,121.74],["Hsinchu",24.80,120.97],["HsinchuCounty",24.83,121.01],["MiaoliCounty",24.56,120.82],["ChanghuaCounty",24.05,120.54],["NantouCounty",23.96,120.97],["YunlinCounty",23.71,120.43],["Chiayi",23.48,120.45],["ChiayiCounty",23.45,120.25],["PingtungCounty",22.67,120.49],["YilanCounty",24.70,121.74],["HualienCounty",23.99,121.60],["TaitungCounty",22.76,121.14]];
 let tokenCache={token:null,exp:0};
+const parkCache=new Map();
 export async function tdxToken(){
  if(tokenCache.token&&Date.now()<tokenCache.exp)return tokenCache.token;
  const clientId=(process.env.TDX_CLIENT_ID||"").trim();
  const clientSecret=(process.env.TDX_CLIENT_SECRET||"").trim();
  if(!clientId)throw new Error("missing TDX_CLIENT_ID");
  if(!clientSecret)throw new Error("missing TDX_CLIENT_SECRET");
- const r=await fetch("https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({grant_type:"client_credentials",client_id:clientId,client_secret:clientSecret})});
+ const r=await fetch("https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({grant_type:"client_credentials",client_id:clientId,client_secret:clientSecret}),signal:AbortSignal.timeout(8000)});
  if(!r.ok){let detail="";try{const e=await r.json();detail=[e.error,e.error_description].filter(Boolean).join(": ")}catch{}throw new Error("TDX auth "+r.status+(detail?" "+detail:""))}
  const j=await r.json();tokenCache={token:j.access_token,exp:Date.now()+(j.expires_in-60)*1000};return j.access_token;
 }
@@ -16,9 +17,13 @@ export const dist=(a,b,c,d)=>{const R=6371000,t=x=>x*Math.PI/180;const h=Math.si
 export function nearestCity(lat,lng){return CITIES.map(([n,a,b])=>[n,dist(lat,lng,a,b)]).sort((x,y)=>x[1]-y[1])[0][0]}
 export async function findParking(lat,lng){
  const city=nearestCity(lat,lng),token=await tdxToken(),H={Authorization:"Bearer "+token};
+ // 效能：停車場基本資料（名稱/位置/費率）變動慢，快取1小時；即時空位每次都查不快取。
+ const cachedParks=parkCache.get(city);
+ const parksPromise=(cachedParks&&Date.now()-cachedParks.at<3600000)?Promise.resolve(cachedParks.data)
+  :fetch(`https://tdx.transportdata.tw/api/basic/v1/Parking/OffStreet/CarPark/City/${city}?$format=JSON`,{headers:H,signal:AbortSignal.timeout(8000)}).then(r=>r.json()).then(d=>{if(d?.CarParks?.length)parkCache.set(city,{at:Date.now(),data:d});return d;});
  const [parks,avail]=await Promise.all([
-  fetch(`https://tdx.transportdata.tw/api/basic/v1/Parking/OffStreet/CarPark/City/${city}?$format=JSON`,{headers:H}).then(r=>r.json()),
-  fetch(`https://tdx.transportdata.tw/api/basic/v1/Parking/OffStreet/ParkingAvailability/City/${city}?$format=JSON`,{headers:H}).then(r=>r.json())]);
+  parksPromise,
+  fetch(`https://tdx.transportdata.tw/api/basic/v1/Parking/OffStreet/ParkingAvailability/City/${city}?$format=JSON`,{headers:H,signal:AbortSignal.timeout(8000)}).then(r=>r.json())]);
  const av=new Map((avail.ParkingAvailabilities||[]).map(a=>[a.CarParkID,a]));
  const list=(parks.CarParks||[]).map(p=>{
   const a=av.get(p.CarParkID),pos=p.CarParkPosition||{};

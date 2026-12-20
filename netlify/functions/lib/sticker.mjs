@@ -139,6 +139,7 @@ async function relayEditImage(base, apiKey, prompt, size, photoUrl, fetchImpl) {
   form.append("size", size);
   form.append("n", "1");
   form.append("image", new Blob([buf], { type: "image/png" }), "reference.png");
+  console.log("[sticker] relay edits with reference photo", buf.length, "bytes");
   const res = await fetchImpl(`${base}/v1/images/edits`, {
     method: "POST", headers: { Authorization: `Bearer ${apiKey}` }, body: form });
   return parseImageResponse(res);
@@ -176,13 +177,21 @@ export async function generateStickers({ style, subject, photoUrl = null, fetchI
   // 2 張直接並行生成（不探測），趕在 Netlify 30 秒時限內存進 Supabase
   // 情境每次隨機抽 2 個不同梗；MiniMax 失敗退回中轉站時用同一組，不重抽。
   const picked = pickStickerExpressions();
+  // 照片主角：MiniMax generations 的 image_urls 未證實會用參考圖，成功也會生錯人；
+  // 只走中轉站 /v1/images/edits 帶照片，失敗拋錯，不默默文字生成。
+  let settled;
+  if (photoUrl) {
+    console.log("[sticker] photo mode: relay edits only");
+    settled = await Promise.allSettled(picked.map((expr) => attempts[0].run(expr)));
+  } else {
   console.log("[sticker] calling MiniMax-H3-Image");
-  let settled = await Promise.allSettled(
+  settled = await Promise.allSettled(
     picked.map((expr) => minimaxImage(promptFor(expr), "1:1", photoUrl)));
   if (!settled.some((r) => r.status === "fulfilled")) {
     console.log("[sticker] MiniMax failed, fallback relay gpt-image-2:", settled[0].reason?.message);
     settled = await Promise.allSettled(
       picked.map((expr) => attempts[0].run(expr)));
+  }
   }
   const urls = settled.filter((r) => r.status === "fulfilled").map((r) => r.value);
   if (!urls.length) throw settled[0].reason;
@@ -550,9 +559,12 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, fe
     `No grid lines, no borders, no shadows, no background scenery, no extra characters, no merged characters. ` +
     `Design like a best-selling LINE sticker set: emotional resonance (this is so me), chat practicality, humor and contrast, relationship warmth, huge readable expressions, short text only, one consistent character with varied poses/props/framing, and memorable signature gags. Mix strong and mild emotions, positive and negative. Not every cell has text. The 12 cells are funny everyday chat scenarios with meme energy. Each cell: exaggerated expression, different body pose, a simple prop, matching effects, and ONLY the short text in VERY LARGE bold round cute font, with the text layout VARIED in every cell like a professional sticker set: mix vertical text on the left, vertical text on the right, horizontal text on top, horizontal text at the bottom, diagonal tilted text, text curved around the character, and speech-bubble text; vary text size and color per cell to match the emotion. No two neighboring cells should place text the same way. NEVER draw any numbers, scene descriptions, captions or small text. Vary the camera angle and framing in every cell so they do not all look the same: mix close-up face shots, full-body shots, side views, top-down views, low-angle views, character peeking from an edge, character lying down, back view turning around. Cells in reading order: celebrating with jump, text: 太好了！; hiding under blanket lying flat, text: 我只想躺平; hugging knees staring at phone close-up, text: 在線等，急！！; starry eyes double thumbs up low angle, text: 超有料！！; winking OK hand sign close to camera, text: OK的啦！; sitting on ground holding bowl of dirt top-down, text: 吃土吧; peeking from under blanket edge, text: 躲好躲滿; holding notebook nodding side view, text: 懂了; laughing with tears holding belly, text: 太好笑了; pinching nose rolling eyes close-up, text: 別逼我出手; throwing hearts and flowers, text: 愛心攻擊; waving goodbye walking away back view, text: 掰掰. IMPORTANT: replace those example texts with these 12 varied meme texts in order, one per cell, never repeat the same text across sets: ${sheetTexts.join(" / ")}. ` +
     `Composition: each character centered in its cell, full body visible, no cropping, occupying about 70% of the cell with generous padding. Lighting: soft even lighting, no shadows outside the character. Details: bold clean outlines, highly detailed, professional quality, consistent character size in all cells, suitable for cropping each cell to LINE sticker size (maximum 370x320). Constraints: no text other than the specified sticker text in each cell, no watermark, humorous and useful for everyday chat.`;
+  if (photoUrl) {
+    console.log("[sticker] photo mode sheet: relay edits only");
+    return relayEditImage(base, apiKey, prompt, "1536x1024", photoUrl, fetchImpl);
+  }
   try { return await minimaxImage(prompt, "4:3", photoUrl); }
   catch (e) { console.log("[sticker] sheet MiniMax failed, fallback relay:", e.message); }
-  if (photoUrl) return relayEditImage(base, apiKey, prompt, "1536x1024", photoUrl, fetchImpl);
   const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({ model: "gpt-image-2", prompt, size: "1536x1024", n: 1 }) });
