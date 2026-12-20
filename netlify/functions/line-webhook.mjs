@@ -694,13 +694,17 @@ async function handleGachaPostback(replyToken, userId, data) {
       const check = await checkDonatable(db, userId, path);
       if (check.error) { await reply(replyToken, check.error, "sticker"); return; }
       const url = await signStickerImage(path).catch(() => null);
-      const text = `🎁 把這張捐出當扭蛋獎品嗎？\n\n・每人最多捐 ${GACHA_MAX_DONATE} 張（你目前 ${check.activeCount} 張）\n・原圖還留在你的「我的貼圖」，不會消失\n・抽到的人可以把這張打包上架（捐出即同意）\n・還沒被抽走之前可以隨時撤回`;
-      const card = url && { type: "flex", altText: "捐贈確認", contents: { type: "carousel", contents: [
-        gachaCard(url, "🎁 捐這張？", "抽到者可打包上架", [
-          { label: "✅ 同意捐出", data: `gacha:donateok:${encodeURIComponent(path)}`, text: "同意捐出", primary: true },
-          { label: "❌ 先不要", data: "gacha:home", text: "先不要" },
-        ])] } };
-      await replyMessages(replyToken, [{ type: "text", text }, ...(card ? [card] : [])], "sticker");
+      // 簡易確認：一張卡、一句話、兩個按鈕，不打字不多步驟
+      const sub = `捐出即同意抽到者可打包上架（已捐 ${check.activeCount}/${GACHA_MAX_DONATE}，原圖保留）`;
+      const buttons = [
+        { label: "✅ 確認捐出", data: `gacha:donateok:${encodeURIComponent(path)}`, text: "確認捐出", primary: true },
+        { label: "取消", data: "gacha:cancel", text: "取消" },
+      ];
+      if (url) {
+        await replyMessages(replyToken, [{ type: "flex", altText: "捐贈確認", contents: gachaCard(url, "🎁 捐這張當扭蛋獎品？", sub, buttons) }], "sticker");
+      } else {
+        await replyMessages(replyToken, [{ type: "text", text: `🎁 捐這張當扭蛋獎品？${sub}`, quickReply: { items: buttons.map((b) => ({ type: "action", action: { type: "postback", label: b.label, data: b.data, displayText: b.text } })) } }], "sticker");
+      }
       return;
     }
     if (data.startsWith("gacha:donateok:")) {
@@ -709,7 +713,7 @@ async function handleGachaPostback(replyToken, userId, data) {
       if (check.error) { await reply(replyToken, check.error, "sticker"); return; }
       await donatePrize(db, userId, path, await gachaDonorLabel(userId));
       await reply(replyToken,
-        `🎁 捐贈成功，謝謝你！這張已進扭蛋獎品池，活動開放時其他朋友就有機會抽到。\n你已捐 ${check.activeCount + 1}/${GACHA_MAX_DONATE} 張，活動時你還多送 1 次抽獎機會喔。`, "sticker");
+        `🎁 捐贈成功！已捐 ${check.activeCount + 1}/${GACHA_MAX_DONATE} 張，活動時多送你 1 次抽獎。`, "sticker");
       return;
     }
     if (data.startsWith("gacha:withdraw:")) {
@@ -740,6 +744,7 @@ async function handleGachaPostback(replyToken, userId, data) {
         `✅ 收藏貼圖已入選打包區（${pack.selected.length}/40）。集滿 40 張點「📦 打包區」選主圖標籤就能下載上架。`, "sticker");
       return;
     }
+    if (data === "gacha:cancel") { await reply(replyToken, "已取消捐贈。", "sticker"); return; }
     if (data === "gacha:home") { await handleGachaHome(replyToken, userId); return; }
   } catch (err) {
     console.error("gacha postback failed", err.message);
