@@ -1,7 +1,7 @@
 // 阿布吉找景點：OpenStreetMap Nominatim + 品質過濾 -> 附近10個景點
 import { dist } from "./parking.mjs";
-import { heroImage, osmTileUrl } from "./food.mjs";
-const QUERIES=["museum","tourist attraction","viewpoint","temple","zoo","aquarium","theme park","historic"];
+import { heroImage, osmTileUrl, nominatimSearch } from "./food.mjs";
+const QUERIES=["museum","viewpoint"]; // 減少查詢數配合 Nominatim 每秒1次上限
 // 只留有份量的景點類型，排除小公園/里民活動中心/無名地點
 const ALLOW=new Set(["museum","attraction","viewpoint","place_of_worship","zoo","aquarium","theme_park",
  "castle","fort","monument","memorial","ruins","archaeological_site","heritage","gallery","artwork"]);
@@ -9,12 +9,9 @@ const BLOCK=/里民|活動中心|社區中心|鄰里公園|兒童公園|小公�
 export async function findScenic(lat,lng){
  const viewbox=`${lng-0.08},${lat+0.06},${lng+0.08},${lat-0.06}`;
  const seen=new Map();
- await Promise.all(QUERIES.map(async q=>{
-  const url=`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=30&extratags=1&viewbox=${viewbox}&bounded=1`;
+ for(const q of QUERIES){
   try{
-   const r=await fetch(url,{headers:{"User-Agent":"abuji-line-bot"}});
-   if(!r.ok)return;
-   for(const e of await r.json()){
+   for(const e of await nominatimSearch(q,viewbox,30)){
     const la=parseFloat(e.lat),lo=parseFloat(e.lon);
     const name=(e.name||String(e.display_name||"").split(",")[0]).trim();
     if(!name||name.length<3||/(路|街|道|巷|弄|段)$/.test(name)||BLOCK.test(name)||!isFinite(la)||!isFinite(lo))continue;
@@ -35,7 +32,7 @@ export async function findScenic(lat,lng){
     seen.set(key,{name,lat:la,lng:lo,address,img:heroImage(e,la,lo),cls:e.type||"",d,quality,score});
    }
   }catch{}
- }));
+ }
  const list=[...seen.values()].filter(p=>p.quality>=2).sort((a,b)=>a.score-b.score).slice(0,10)
   .sort((a,b)=>a.d-b.d);
  if(!list.length)throw new Error("Nominatim scenic no results");

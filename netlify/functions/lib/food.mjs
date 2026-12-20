@@ -17,18 +17,30 @@ export function heroImage(e,lat,lng){
  const tags=(e&&e.extratags)||{};
  return (tags.image&&wikimediaUrl(tags.image))||(tags.wikimedia_commons&&wikimediaUrl(tags.wikimedia_commons))||osmTileUrl(lat,lng);
 }
+// Nominatim 公開服務上限：整個 app 每秒最多 1 次（所有用戶合計），
+// 用共用佇列序列化 food+scenic 的查詢，避免平行爆量被封鎖。
+let nominatimChain=Promise.resolve(),lastNominatimStart=0;
+export function nominatimSearch(query,viewbox,limit){
+ const run=async()=>{
+  const wait=Math.max(0,lastNominatimStart+1100-Date.now());
+  if(wait)await new Promise(r=>setTimeout(r,wait));
+  lastNominatimStart=Date.now();
+  const url=`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&limit=${limit}&extratags=1&viewbox=${viewbox}&bounded=1`;
+  const r=await fetch(url,{headers:{"User-Agent":"abuji-line-bot"}});
+  return r.ok?await r.json():[];
+ };
+ const p=nominatimChain.then(run,run);
+ nominatimChain=p.catch(()=>{});
+ return p;
+}
 // 排除：便利商店、速食/連鎖低品質感、無店名/太短/通用名
 const BLOCK=/7-?ELEVEN|統一超商|全家|FamilyMart|萊爾富|OK超商|麥當勞|McDonald|肯德基|KFC|摩斯|MOS Burger|漢堡王|Burger King|必勝客|Pizza Hut|達美樂|Domino|subway|星巴克|Starbucks|路易莎|Louisa|85度C|清心|五十嵐|CoCo|迷客夏|大苑子|50嵐|喫茶小舖|春水堂|八方雲集|四海遊龍|三媽|爭鮮|藏壽司|壽司郎/i;
 const GENERIC=/^(餐廳|小吃|小吃店|飲食店|美食|咖啡|咖啡店|早餐|早餐店|麵店|飯店|restaurant|cafe|food)$/i;
 export async function findFood(lat,lng){
  const viewbox=`${lng-0.05},${lat+0.04},${lng+0.05},${lat-0.04}`;
  const seen=new Map();
- await Promise.all(["restaurant","cafe"].map(async q=>{
-  const url=`https://nominatim.openstreetmap.org/search?q=${q}&format=json&limit=50&extratags=1&viewbox=${viewbox}&bounded=1`;
-  try{
-   const r=await fetch(url,{headers:{"User-Agent":"abuji-line-bot"}});
-   if(!r.ok)return;
-   for(const e of await r.json()){
+ try{
+   for(const e of await nominatimSearch("restaurant",viewbox,50)){
     const la=parseFloat(e.lat),lo=parseFloat(e.lon);
     const name=(e.name||String(e.display_name||"").split(",")[0]).trim();
     if(!name||name.length<2||GENERIC.test(name)||BLOCK.test(name))continue;
@@ -55,8 +67,7 @@ export async function findFood(lat,lng){
     seen.set(key,{name,lat:la,lng:lo,address,phone:tags.phone||tags["contact:phone"]||"",
      open:tags.opening_hours||"",img:heroImage(e,la,lo),cls:tags.cuisine||(e.type!=="restaurant"?e.type:""),d,quality,score});
    }
-  }catch{}
- }));
+ }catch{}
  const list=[...seen.values()].sort((a,b)=>a.score-b.score).slice(0,10)
   .sort((a,b)=>a.d-b.d);
  if(!list.length)throw new Error("Nominatim no results");
