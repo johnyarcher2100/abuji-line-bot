@@ -1,5 +1,6 @@
-// 貼圖大亨整合階段 1：核心做貼圖（MiniMax-H3-Image，零依賴 fetch）
-// 環境變數：MINIMAX_API_KEY（Netlify 後台）、SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY
+// 貼圖大亨整合階段 1：核心做貼圖（只走中轉站 gpt-image-2，零依賴 fetch）
+// 洗歌規則（2026-12-20）：做貼圖完全不用 MiniMax，MiniMax 只給 AI 助理（lib/ai.mjs）。
+// 環境變數：NEW_API_KEY（Netlify 後台）、SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY
 // 原則：本模組任何錯誤都只影響貼圖功能，不影響分類/coupon/貴賓等既有路徑。
 
 export const STYLES = {
@@ -101,31 +102,7 @@ export function checkQuota(user, today = new Date().toISOString().slice(0, 10)) 
 
 export async function consumeQuota() { /* 不扣額度 */ }
 
-// ── MiniMax 生圖 ──
-
-// MiniMax-H3-Image 生圖（Token Plan 含此模型，用 MINIMAX_API_KEY）
-// 官方端點是 POST /v1/images/generations（複數）；/v1/image_generation 是舊 image-01 的，
-// 用 H3-Image 打那邊會回 unsupported model。模型名 MiniMax-H3-Image 本身沒錯。
-async function minimaxImage(prompt, aspectRatio = "1:1", referenceUrl = null) {
-  const apiKey = process.env.MINIMAX_API_KEY;
-  if (!apiKey) throw new Error("MINIMAX_API_KEY 未設定");
-  const res = await fetch("https://api.minimax.io/v1/images/generations", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({ model: "MiniMax-H3-Image", prompt,
-      aspect_ratio: aspectRatio,
-      area: aspectRatio === "1:1" ? "1K" : "2K", // 預設 4K 太慢太貴；12 張素材圖用 2K 切格夠用
-      response_format: "url", n: 1,
-      ...(referenceUrl ? { image_urls: [referenceUrl] } : {}),
-      disable_prompt_enhanced: true }), // 關閉提示詞增強，保住角色一致與 4×3 格線要求
-  });
-  const data = await res.json().catch(() => ({}));
-  const url = data?.data?.[0]?.url || data?.data?.image_urls?.[0];
-  if (url) { console.log("[sticker] MiniMax-H3-Image ok"); return url; }
-  throw new Error(`MiniMax-H3-Image failed: ${JSON.stringify(data).slice(0, 300)}`);
-}
-
-
+// ── 中轉站生圖（唯一生圖路徑）──
 // 中轉站參考圖走 /v1/images/edits（multipart 帶 image 檔），generations 不吃參考圖；
 // 照片主角若退回 generations 會生出完全不像照片的人，所以有 photoUrl 時只走 edits，
 // 失敗就拋錯讓這組標 failed，不要默默生錯主角。
@@ -175,24 +152,12 @@ export async function generateStickers({ style, subject, photoUrl = null, fetchI
   ];
 
   // 2 張直接並行生成（不探測），趕在 Netlify 30 秒時限內存進 Supabase
-  // 情境每次隨機抽 2 個不同梗；MiniMax 失敗退回中轉站時用同一組，不重抽。
+  // 情境每次隨機抽 2 個不同梗。
   const picked = pickStickerExpressions();
-  // 照片主角：MiniMax generations 的 image_urls 未證實會用參考圖，成功也會生錯人；
-  // 只走中轉站 /v1/images/edits 帶照片，失敗拋錯，不默默文字生成。
-  let settled;
-  if (photoUrl) {
-    console.log("[sticker] photo mode: relay edits only");
-    settled = await Promise.allSettled(picked.map((expr) => attempts[0].run(expr)));
-  } else {
-  console.log("[sticker] calling MiniMax-H3-Image");
-  settled = await Promise.allSettled(
-    picked.map((expr) => minimaxImage(promptFor(expr), "1:1", photoUrl)));
-  if (!settled.some((r) => r.status === "fulfilled")) {
-    console.log("[sticker] MiniMax failed, fallback relay gpt-image-2:", settled[0].reason?.message);
-    settled = await Promise.allSettled(
-      picked.map((expr) => attempts[0].run(expr)));
-  }
-  }
+  // 照片主角只走中轉站 /v1/images/edits 帶照片；非照片走 generations。
+  // 失敗拋錯標 failed，不 fallback 其他模型、不默默文字生成。
+  console.log(photoUrl ? "[sticker] photo mode: relay edits only" : "[sticker] relay gpt-image-2 generations");
+  const settled = await Promise.allSettled(picked.map((expr) => attempts[0].run(expr)));
   const urls = settled.filter((r) => r.status === "fulfilled").map((r) => r.value);
   if (!urls.length) throw settled[0].reason;
   return urls;
@@ -384,7 +349,8 @@ export async function scanStickerStorage(userId, fetchImpl = fetch) {
       sortBy: { column: "created_at", order: "desc" } }),
   });
   if (!res.ok) throw new Error(`storage list ${res.status}`);
-  const files = (await res.json()).filter((f) => f.name?.endsWith(".png"));
+  // 主角原照不是貼圖，不可混進「我的貼圖」掃描結果
+  const files = (await res.json()).filter((f) => f.name?.endsWith(".png") && !f.name.startsWith("photo-"));
   return files.slice(0, 2).map((f) => `${userId}/${f.name}`);
 }
 
@@ -563,8 +529,7 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, fe
     console.log("[sticker] photo mode sheet: relay edits only");
     return relayEditImage(base, apiKey, prompt, "1536x1024", photoUrl, fetchImpl);
   }
-  try { return await minimaxImage(prompt, "4:3", photoUrl); }
-  catch (e) { console.log("[sticker] sheet MiniMax failed, fallback relay:", e.message); }
+  console.log("[sticker] sheet relay gpt-image-2 generations");
   const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({ model: "gpt-image-2", prompt, size: "1536x1024", n: 1 }) });
@@ -611,54 +576,7 @@ export async function makeBounceApng(imageBuf) {
   return encodeApng(frames, W, H, 200);
 }
 
-// ── 圖生影片（MiniMax Hailuo）→ 抽 20 格 → APNG ──
-export async function animateViaHailuo(imageBuf, promptText) {
-  const apiKey = process.env.MINIMAX_API_KEY;
-  if (!apiKey) throw new Error("MINIMAX_API_KEY 未設定");
-  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
-  const prompt = promptText || "The character moves naturally according to the scene: waves hand, body sways gently, hair and accessories move with the motion, background elements drift. Keep the exact same character design, outfit and art style. Loopable motion, ends back at the starting pose. Static shot.";
-  const dataUri = `data:image/png;base64,${imageBuf.toString("base64")}`;
-  // M Plan 含 H3 影片模型（Explore 以上）；用 v2 端點 + content 陣列
-  const create = await fetch("https://api.minimax.io/v2/video_generation", {
-    method: "POST", headers,
-    body: JSON.stringify({
-      model: "MiniMax-H3",
-      content: [
-        { type: "text", text: prompt },
-        { type: "image_url", image_url: { url: dataUri }, role: "first_frame" },
-        { type: "image_url", image_url: { url: dataUri }, role: "last_frame" },
-      ],
-      duration: 4, resolution: "768P",
-    }),
-  });
-  const created = await create.json();
-  const taskId = created.task_id || created.id || created.data?.task_id;
-  if (!taskId) throw new Error(`H3 create failed: ${JSON.stringify(created).slice(0, 300)}`);
-  console.log("[sticker-bg] h3 task", taskId);
-  let videoUrl = null;
-  for (let i = 0; i < 60; i++) {
-    await new Promise((r) => setTimeout(r, 10000));
-    const q = await fetch(`https://api.minimax.io/v2/query/video_generation/${taskId}`, { headers });
-    const status = await q.json();
-    const st = status.status || status.data?.status;
-    console.log("[sticker-bg] h3 status", st);
-    if (st === "Success" || st === "success" || st === "completed") {
-      videoUrl = status.video_url || status.file?.download_url || status.data?.video_url
-        || status.result?.video_url || status.output?.video_url;
-      const fileId = status.file_id || status.data?.file_id;
-      if (!videoUrl && fileId) {
-        const fr = await fetch(`https://api.minimax.io/v1/files/retrieve?file_id=${fileId}`, { headers });
-        videoUrl = (await fr.json()).file?.download_url;
-      }
-      break;
-    }
-    if (st === "Fail" || st === "failed") throw new Error(`H3 generation failed: ${JSON.stringify(status).slice(0, 300)}`);
-  }
-  if (!videoUrl) throw new Error("H3 timeout or no video url");
-  const videoBuf = Buffer.from(await (await fetch(videoUrl)).arrayBuffer());
-  return videoToApng(videoBuf);
-}
-
+// 動態貼圖暫停中：不使用任何影片模型生成；videoToApng 僅保留給未來非 MiniMax 影片來源抽格。
 export async function videoToApng(videoBuf) {
   const fs = await import("node:fs");
   const os = await import("node:os");

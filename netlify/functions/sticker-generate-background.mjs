@@ -6,7 +6,7 @@
 // 絕不 throw——Netlify 對失敗的 background function 會自動重試，throw 會造成重複生圖、重複扣費。
 import crypto from "node:crypto";
 import { getClient } from "./lib/coupon.mjs";
-import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage, makeBounceApng, animateViaHailuo } from "./lib/sticker.mjs";
+import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage } from "./lib/sticker.mjs";
 
 function keyOk(given) {
   const expected = process.env.ADMIN_PASSWORD || "";
@@ -40,16 +40,8 @@ export default async (req) => {
     console.log("[sticker-bg] start", setId, style, subject, mode || "single");
     let urls;
     if (mode === "animate") {
-      // 下載原圖 → 程式彈跳 APNG → 存回 Supabase
-      const supaBase = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
-      const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-      const headers = key.startsWith("sb_") ? { apikey: key }
-        : { apikey: key, Authorization: `Bearer ${key}` };
-      const dl = await fetch(`${supaBase}/storage/v1/object/sticker-images/${body.path}`, { headers });
-      if (!dl.ok) throw new Error(`animate download ${dl.status}`);
-      const apng = await animateViaHailuo(Buffer.from(await dl.arrayBuffer()));
-      console.log("[sticker-bg] apng made", apng.length, "bytes");
-      urls = [`data:image/png;base64,${apng.toString("base64")}`];
+      // 洗歌規則：做貼圖不用 MiniMax；動態暫停，舊卡觸發也明示失敗，不默默生成。
+      throw new Error("動態貼圖暫停中（做貼圖不使用 MiniMax），請改做靜態貼圖");
     } else if (mode === "set") {
       const sheet = await generateStickerSheet({ style: style || set.style || "korean", subject, photoUrl: body.photoUrl || null });
       console.log("[sticker-bg] sheet generated, slicing 12");

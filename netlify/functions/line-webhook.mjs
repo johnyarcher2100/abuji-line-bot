@@ -297,6 +297,22 @@ async function handleCouponPostback(replyToken, userId, data) {
 // ─────────────────────────────────────────────
 // 貼圖大亨：🎨 做貼圖（階段 1 核心流程）
 // ─────────────────────────────────────────────
+const PHOTO_SUBJECT = "照片裡的主角（照參考照片的長相、髮型固定設計）";
+// 照片步驟專用 Quick Reply：一鍵開相簿/相機，不用教用戶找「＋」，也不放會重啟流程的做貼圖鈕
+function photoQuickReply() {
+  return { items: [
+    { type: "action", action: { type: "cameraRoll", label: "🖼️ 從相簿選" } },
+    { type: "action", action: { type: "camera", label: "📷 直接拍照" } },
+    { type: "action", action: { type: "postback", label: "❌ 取消", data: "sticker:cancel", displayText: "取消" } },
+  ]};
+}
+function keptStateData(data = {}) {
+  const kept = {};
+  if (data.pack) kept.pack = data.pack;
+  if (data.photos) kept.photos = data.photos;
+  if (data.garbage) kept.garbage = data.garbage;
+  return kept;
+}
 async function handleStickerEntry(replyToken, userId) {
   try {
     const db = getClient();
@@ -366,13 +382,20 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
             { type: "text", text: "📸 你之前上傳過照片，左右滑直接挑一張，或點下方「＋」上傳新照片：" },
             { type: "flex", altText: "挑選之前上傳的照片",
               contents: { type: "carousel", contents: bubbles },
-              quickReply: { items: quickReplyItems("sticker") } },
+              quickReply: photoQuickReply() },
           ], false);
           return;
         }
       }
-      await reply(replyToken, "📸 請上傳一張主角照片：\n點下方「＋」→ 選「照片」從相簿上傳，或選「相機」直接拍照傳給我。\n收到照片後，我會接著讓你選裝扮和場景，再用照片裡的主角做貼圖。", "sticker");
+      await replyMessages(replyToken, [{ type: "text",
+        text: "📸 請上傳一張主角照片：點下方「🖼️ 從相簿選」或「📷 直接拍照」。\n收到照片後，我會接著讓你選裝扮和場景，再用照片裡的主角做貼圖。",
+        quickReply: photoQuickReply() }], false);
       return;
+    }
+    if (!GUIDED_STEPS[stepIdx]) { await handleStickerEntry(replyToken, userId); return; }
+    // 改選非照片主角（或按舊卡）時清掉照片，避免動物主角卻帶著真人照片生成
+    if (stepIdx === 0 && value !== "📸 用照片當主角") {
+      delete data.photoUrl; delete data.photoPath; delete data.photoMessageId;
     }
     data[GUIDED_STEPS[stepIdx].key] = value;
     const next = stepIdx + 1;
@@ -383,7 +406,19 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
         quickReply: guidedQuickReply(next),
       }], false);
     } else {
-      await handleStickerSubject(replyToken, userId, buildSubject(data), data.style || "korean", context, "set", data.photoUrl || null);
+      let photoUrl = data.photoUrl || null;
+      if (data.subject === PHOTO_SUBJECT) {
+        // 生成前用 photoPath 重新簽名，避免舊簽名 URL 過期；沒照片絕不默默文字生成
+        if (data.photoPath) photoUrl = await signStickerImage(data.photoPath).catch(() => photoUrl);
+        if (!photoUrl) {
+          await setState(db, userId, "awaiting_photo", { ...data });
+          await replyMessages(replyToken, [{ type: "text",
+            text: "📸 照片不見了，請重新上傳一張主角照片，我再接著做：",
+            quickReply: photoQuickReply() }], false);
+          return;
+        }
+      }
+      await handleStickerSubject(replyToken, userId, buildSubject(data), data.style || "korean", context, "set", photoUrl);
     }
   } catch (err) {
     console.error("sticker pick failed", err.message);
@@ -871,31 +906,43 @@ export default async (req, context) => {
             { headers: { Authorization: `Bearer ${TOKEN}` } });
           if (!content.ok) throw new Error(`line content ${content.status}`);
           const buf = Buffer.from(await content.arrayBuffer());
+          if (buf.length > 8 * 1024 * 1024) {
+            await reply(event.replyToken, "📸 照片太大了，請換一張小一點的照片再傳。", "sticker");
+            return;
+          }
+          // 同一張照片重傳/重送用內容雜湊去重，不在最近 5 張重複佔位
+          const hash = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16);
+          const photoPath = `${uid}/photo-${hash}.png`;
+          if (prevData.photoPath === photoPath && st?.step === "guided") return; // 重送，不打回步驟
           const photoUrl = await storeStickerImage(
-            `data:image/jpeg;base64,${buf.toString("base64")}`,
-            `${uid}/photo-${event.message.id}.png`, true);
-          const photoPath = `${uid}/photo-${event.message.id}.png`;
+            `data:image/jpeg;base64,${buf.toString("base64")}`, photoPath, true);
           const photos = [{ path: photoPath, ts: Date.now() },
             ...(prevData.photos || []).filter((p) => p.path !== photoPath)].slice(0, 5);
           const baseData = { ...prevData, photos,
-            subject: "照片裡的主角（照參考照片的長相、髮型固定設計）",
-            photoUrl, photoMessageId: event.message.id };
-          if (!prevData.style) {
-            // 狀態被洗掉或直接傳照片進來：先補選風格（模式沒記錄就明說用單張 2 張），
-            // 不要默默用預設風格生成，用戶會以為選的風格被吃掉
-            await setState(db, uid, "awaiting_photo_style",
-              { ...baseData, mode: "set" });
-            await replyMessages(event.replyToken, [{
-              type: "text",
-              text: `📸 收到照片！先選一個風格（一組 12 張）：`,
-              quickReply: styleQuickReply(),
-            }], false);
-          } else {
-            // 照片主角也走完整流程：先收照片，再選裝扮、場景，最後才生成
+            subject: PHOTO_SUBJECT, photoUrl, photoPath, photoMessageId: event.message.id };
+          if (st?.step === "awaiting_photo" && prevData.style) {
             await setState(db, uid, "guided", { ...baseData, step: 1 });
             await replyMessages(event.replyToken, [{
               type: "text", text: `📸 收到照片！\n\n${GUIDED_STEPS[1].question}`,
               quickReply: guidedQuickReply(1),
+            }], false);
+          } else if (st?.step === "awaiting_photo" || st?.step === "awaiting_photo_style") {
+            await setState(db, uid, "awaiting_photo_style", { ...baseData, mode: "set" });
+            await replyMessages(event.replyToken, [{
+              type: "text", text: "📸 收到照片！先選一個風格（一組 12 張）：",
+              quickReply: styleQuickReply(),
+            }], false);
+          } else {
+            // 不是在等照片時傳圖進來：先存最近 5 張並確認，不直接劫持目前流程跳去選裝扮
+            await setState(db, uid, st?.step || "idle",
+              { ...keptStateData(prevData), photos, pendingPhotoPath: photoPath });
+            await replyMessages(event.replyToken, [{
+              type: "text", text: "📸 收到照片！要用這張照片當主角做貼圖嗎？",
+              quickReply: { items: [
+                { type: "action", action: { type: "postback", label: "✅ 用這張做貼圖",
+                  data: `sticker:usephoto:${encodeURIComponent(photoPath)}`, displayText: "用這張照片" } },
+                { type: "action", action: { type: "postback", label: "❌ 不用", data: "sticker:cancel", displayText: "取消" } },
+              ]},
             }], false);
           }
         } catch (err) {
@@ -989,7 +1036,7 @@ export default async (req, context) => {
         // 取消：清掉所有等待狀態，不當成密碼/住址/自訂輸入
         if (isCancelText(rawText) && userId) {
           try { const db=getClient(); const prev=await getState(db,userId).catch(()=>null);
-            if (prev) await setState(db,userId,"idle",{...(prev.data||{}),locIntent:null,garbageAwait:false});
+            if (prev) await setState(db,userId,"idle",keptStateData(prev.data||{}));
             const u0=await getUser(db,userId).catch(()=>null);
             if (isAwaitingAdmin(u0)) await clearAwaitingAdmin(db,userId).catch(()=>{});
             if (isAwaiting(u0)) await upsertUser(db,userId,{awaiting_until:null}).catch(()=>{});
@@ -1172,6 +1219,27 @@ export default async (req, context) => {
           return;
         }
 
+        // 貼圖引導中手打選項文字也要能前進，不要落入 AI 客服把流程弄丟
+        if (userId && !isMenuCommand) {
+          try {
+            const stG = await getState(getClient(), userId);
+            if (stG?.step === "guided" && GUIDED_STEPS[stG.data?.step]?.options.includes(rawText)) {
+              await handleStickerPick(event.replyToken, userId, stG.data.step, rawText, context);
+              return;
+            }
+            if (stG?.step === "awaiting_photo_style") {
+              const styleKey = Object.entries(STYLES).find(([, v]) =>
+                normalize(v.label) === rawText || normalize(v.label.replace(/^\S+\s*/, "")) === rawText)?.[0];
+              if (styleKey) { await handleStickerStyle(event.replyToken, userId, styleKey); return; }
+            }
+            if (stG?.step === "awaiting_photo" && !isQuestionLike(rawText)) {
+              await replyMessages(event.replyToken, [{ type: "text",
+                text: "📸 我在等主角照片喔：點下方「🖼️ 從相簿選」或「📷 直接拍照」，不想做了點「❌ 取消」。",
+                quickReply: photoQuickReply() }], false);
+              return;
+            }
+          } catch (err) { console.error("guided text route failed", err.message); }
+        }
         if (userId && !isMenuCommand) {
           try {
             const st0 = await getState(getClient(), userId);
@@ -1275,6 +1343,14 @@ export default async (req, context) => {
           );
           return;
         }
+        if (data === "sticker:cancel") {
+          try { const db = getClient(); const uidC = event.source?.userId || "";
+            const prevC = await getState(db, uidC).catch(() => null);
+            await setState(db, uidC, "idle", keptStateData(prevC?.data || {}));
+          } catch {}
+          await reply(event.replyToken, "好的，已取消做貼圖。想再做點「🎨 做貼圖」就好。", "sticker");
+          return;
+        }
         if (data === "sticker:packnext") {
           try {
             const db = getClient();
@@ -1320,9 +1396,25 @@ export default async (req, context) => {
             const uid2 = event.source?.userId || "";
             const st2 = await getState(db, uid2);
             const path2 = decodeURIComponent(data.slice(17));
+            // 只准用自己最近上傳的照片，舊卡/偽造 postback 不能簽別人的圖
+            const ownPhotos = (st2?.data?.photos || []).map((p) => p.path);
+            if (!path2.startsWith(`${uid2}/photo-`) || (ownPhotos.length && !ownPhotos.includes(path2))) {
+              await reply(event.replyToken, "📸 這張照片已經不在最近上傳清單了，請重新上傳。", "sticker");
+              return;
+            }
             const photoUrl2 = await signStickerImage(path2);
-            await setState(db, uid2, "guided", { ...(st2?.data || {}), step: 1,
-              subject: "照片裡的主角（照參考照片的長相、髮型固定設計）", photoUrl: photoUrl2 });
+            const base2 = { ...keptStateData(st2?.data || {}),
+              ...(st2?.data?.style ? { style: st2.data.style } : {}), mode: "set",
+              subject: PHOTO_SUBJECT, photoUrl: photoUrl2, photoPath: path2 };
+            if (!st2?.data?.style) {
+              // 狀態被重啟洗掉風格時先補選，不要默默用預設風格
+              await setState(db, uid2, "awaiting_photo_style", base2);
+              await replyMessages(event.replyToken, [{ type: "text",
+                text: "📸 好，用這張照片！先選一個風格（一組 12 張）：",
+                quickReply: styleQuickReply() }], false);
+              return;
+            }
+            await setState(db, uid2, "guided", { ...base2, step: 1 });
             await replyMessages(event.replyToken, [{
               type: "text", text: `📸 好，用這張照片！\n\n${GUIDED_STEPS[1].question}`,
               quickReply: guidedQuickReply(1),
@@ -1446,33 +1538,8 @@ export default async (req, context) => {
           return;
         }
         if (data.startsWith("sticker:animate:")) {
-          const path = decodeURIComponent(data.slice(16));
-          try {
-            const db = getClient();
-            const recentA = await db.select("sticker_sets",
-              `line_user_id=eq.${encodeURIComponent(event.source?.userId || "")}&style=eq.animate&order=created_at.desc&limit=1`).catch(() => []);
-            if (recentA?.[0] && Date.now() - new Date(recentA[0].created_at).getTime() < 3 * 60 * 1000
-                && recentA[0].status !== "failed") {
-              await reply(event.replyToken, "🎬 動態貼圖已經在製作中了，完成後在「🖼️ 我的貼圖」就能看到。", "sticker");
-              return;
-            }
-            const rows = await db.insert("sticker_sets", {
-              line_user_id: event.source?.userId || "", style: "animate",
-              prompt: `🎬 動態版`, image_count: 0, status: "generating",
-            });
-            const site = (process.env.URL || "https://abuji-line-bot.netlify.app").replace(/\/+$/, "");
-            await fetch(`${site}/.netlify/functions/sticker-generate-background`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json",
-                         "x-internal-key": process.env.ADMIN_PASSWORD || "" },
-              body: JSON.stringify({ setId: rows[0].id, userId: event.source?.userId || "",
-                                     style: "animate", subject: "animate", mode: "animate", path }),
-            }).catch(() => {});
-            await reply(event.replyToken, "🎬 正在幫你做成動態貼圖，約 1 分鐘後點「🖼️ 我的貼圖」就能看到！", "sticker");
-          } catch (err) {
-            console.error("animate queue failed", err.message);
-            await reply(event.replyToken, "🎬 排入失敗，請稍後再試。", "sticker");
-          }
+          // 動態按鈕已移除；舊卡仍可能觸發。做貼圖不用 MiniMax，明示暫停不排入生成。
+          await reply(event.replyToken, "🎬 動態貼圖暫停中，先做靜態貼圖吧！點「🎨 做貼圖」開始。", "sticker");
           return;
         }
         if (data.startsWith("sticker:mode:")) {
