@@ -1,37 +1,42 @@
 // 阿布吉找景點：OpenStreetMap Nominatim + 品質過濾 -> 附近10個景點
 import { dist } from "./parking.mjs";
 import { heroImage, osmTileUrl, nominatimSearch } from "./food.mjs";
-const QUERIES=["museum","viewpoint"]; // 減少查詢數配合 Nominatim 每秒1次上限
+const QUERIES=["museum","attraction","marketplace","商圈"]; // 夜市/商圈/市場多標 attraction/marketplace/landuse，只查博物館會漏掉一中街這類地標
 // 只留有份量的景點類型，排除小公園/里民活動中心/無名地點
 const ALLOW=new Set(["museum","attraction","viewpoint","place_of_worship","zoo","aquarium","theme_park",
- "castle","fort","monument","memorial","ruins","archaeological_site","heritage","gallery","artwork"]);
+ "castle","fort","monument","memorial","ruins","archaeological_site","heritage","gallery","artwork","marketplace","commercial"]);
 const BLOCK=/里民|活動中心|社區中心|鄰里公園|兒童公園|小公園|籃球場|停車場|公車站|派出所|消防|學校|國小|國中|高中|大學(?!.*博物)/;
 export async function findScenic(lat,lng){
  const seen=new Map();
  // 寧缺勿濫：至少2項名氣/完整度訊號，或 importance 高；不足10才擴大範圍補
  for(const scale of [1,1.4,2]){
  const viewbox=`${lng-0.08*scale},${lat+0.06*scale},${lng+0.08*scale},${lat-0.06*scale}`;
- for(const q of QUERIES){
+ for(const q of (scale===1?QUERIES:["museum","attraction"])){
   try{
    for(const e of await nominatimSearch(q,viewbox,30)){
     const la=parseFloat(e.lat),lo=parseFloat(e.lon);
     const name=(e.name||String(e.display_name||"").split(",")[0]).trim();
-    if(!name||name.length<3||/(路|街|道|巷|弄|段)$/.test(name)||BLOCK.test(name)||!isFinite(la)||!isFinite(lo))continue;
+    if(!name||name.length<3||BLOCK.test(name)||!isFinite(la)||!isFinite(lo))continue;
+    if(/(路|街|道|巷|弄|段)$/.test(name)&&!["attraction","marketplace","commercial"].includes(e.type))continue;
+    if(e.type==="commercial"&&!/商圈/.test(name))continue;
+    if(/街$/.test(name)&&!/(夜市|商圈|老街|市場)/.test(name))continue;
     if(!ALLOW.has(e.type)&&e.class!=="historic")continue;
     const key=`${e.osm_type||""}${e.osm_id||name}`;
     if(seen.has(key))continue;
     const tags=e.extratags||{};
     const signals=[tags.wikidata||tags.wikipedia,tags.website||tags["contact:website"],tags.image||tags.wikimedia_commons,tags.opening_hours,tags.phone||tags["contact:phone"],tags.facebook||tags["contact:facebook"]].filter(Boolean).length;
-    if(signals<2&&(Number(e.importance)||0)<0.05)continue;
+    const landmark=/(夜市|商圈|老街|市場|市集|園區|文化園)/.test(name)||["marketplace","commercial"].includes(e.type);
+    if(signals<2&&(Number(e.importance)||0)<0.05&&!landmark&&!(e.type==="attraction"&&signals>=1))continue;
     let quality=0;
     if(tags.wikidata||tags.wikipedia)quality+=3;
     if(tags.image||tags.wikimedia_commons)quality+=2;
     if(tags.website||tags["contact:website"])quality+=1;
     if(tags.opening_hours)quality+=1;
     if(["museum","zoo","aquarium","theme_park","attraction"].includes(e.type))quality+=2;
+    if(landmark)quality+=3;
     const d=dist(lat,lng,la,lo);
     const importance=Number(e.importance)||0;
-    const score=d-quality*400-importance*300000;
+    const score=d-quality*400-Math.min(importance,0.1)*5000-(landmark?2500:0); // importance 原權重過大，博物館永遠壓過身邊夜市/商圈
     const address=String(e.display_name||"").split(",").slice(1).map(s=>s.trim()).filter(Boolean).join("");
     seen.set(key,{name,lat:la,lng:lo,address,img:heroImage(e,la,lo),cls:e.type||"",d,quality,score,importance});
    }

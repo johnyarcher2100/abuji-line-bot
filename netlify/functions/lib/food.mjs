@@ -42,15 +42,16 @@ export function nominatimSearch(query,viewbox,limit){
  return p;
 }
 // 排除：便利商店、速食/連鎖低品質感、無店名/太短/通用名
-const BLOCK=/7-?ELEVEN|統一超商|全家|FamilyMart|萊爾富|OK超商|麥當勞|McDonald|肯德基|KFC|摩斯|MOS Burger|漢堡王|Burger King|必勝客|Pizza Hut|達美樂|Domino|subway|星巴克|Starbucks|路易莎|Louisa|85度C|清心|五十嵐|CoCo|迷客夏|大苑子|50嵐|喫茶小舖|春水堂|八方雲集|四海遊龍|三媽|爭鮮|藏壽司|壽司郎/i;
+const BLOCK=/7-?ELEVEN|統一超商|全家|FamilyMart|萊爾富|OK超商|麥當勞|McDonald|肯德基|KFC|摩斯|MOS Burger|漢堡王|Burger King|必勝客|Pizza Hut|達美樂|Domino|subway|星巴克|Starbucks|路易莎|Louisa|85度C|清心|五十嵐|CoCo|迷客夏|大苑子|50嵐|喫茶小舖|春水堂|八方雲集|四海遊龍|三媽|爭鮮|藏壽司|壽司郎|弘爺|拉亞|Qburger|早安美芝城|呷尚寶|胖老爹|拿坡里|美而美|瑞麟美|Mr\.? ?Wish|CAFE!N/i;
 const GENERIC=/^(餐廳|小吃|小吃店|飲食店|美食|咖啡|咖啡店|早餐|早餐店|麵店|飯店|restaurant|cafe|food)$/i;
 export async function findFood(lat,lng){
  const seen=new Map();
  // 寧缺勿濫：至少2項名氣/完整度訊號，或 importance 高；不足10才擴大範圍補
- for(const scale of [1,1.8,2.8]){
-  const viewbox=`${lng-0.05*scale},${lat+0.04*scale},${lng+0.05*scale},${lat-0.04*scale}`;
+ // 先查近距離（約1.5km）避免大範圍50筆截斷漏掉身邊小吃，不足才擴大
+ for(const [dx,dy,queries] of [[0.015,0.012,["restaurant","fast_food"]],[0.04,0.032,["restaurant"]],[0.09,0.07,["restaurant"]]]){
+  const viewbox=`${lng-dx},${lat+dy},${lng+dx},${lat-dy}`;
   try{
-   for(const e of await nominatimSearch("restaurant",viewbox,50)){
+   for(const query of queries) for(const e of await nominatimSearch(query,viewbox,50)){
     const la=parseFloat(e.lat),lo=parseFloat(e.lon);
     const name=(e.name||String(e.display_name||"").split(",")[0]).trim();
     if(!name||name.length<2||GENERIC.test(name)||BLOCK.test(name))continue;
@@ -60,7 +61,9 @@ export async function findFood(lat,lng){
     if(seen.has(key))continue;
     const tags=e.extratags||{};
     const signals=[tags.wikidata||tags.wikipedia||tags["brand:wikidata"],tags.website||tags["contact:website"],tags.image||tags.wikimedia_commons,tags.opening_hours,tags.cuisine,tags.phone||tags["contact:phone"],tags.facebook||tags["contact:facebook"]].filter(Boolean).length;
-    if(signals<2&&(Number(e.importance)||0)<0.01)continue;
+    const d0=dist(lat,lng,la,lo);
+    // 近距離在地店家放寬：夜市小吃常無網站/電話/營業時間標籤，不能只看資料完整度
+    if(signals<2&&(Number(e.importance)||0)<0.01&&!(d0<1500&&signals>=1)&&!(d0<900&&e.type!=="cafe"))continue;
     // 品質分：資料越完整越像認真經營的店
     let quality=0;
     if(tags.cuisine)quality+=2;
