@@ -60,13 +60,16 @@ export async function findConvenience(lat, lng) {
       d: dist(lat, lng, la, lo),
     });
   }
-  // 有廁所/ATM 優先：有效距離打折排序，卡片仍顯示真實距離
-  const score = p => p.d * (p.toilets === "yes" && p.atm === "yes" ? 0.7 : (p.toilets === "yes" || p.atm === "yes") ? 0.85 : 1);
-  list.sort((a, b) => score(a) - score(b));
-  return list.slice(0, 10);
+  // 優選前2：有ATM+廁所優先（其次有一項），同級依距離；其餘依距離
+  const rank = p => (p.toilets === "yes" && p.atm === "yes" ? 0 : (p.toilets === "yes" || p.atm === "yes") ? 1 : 2);
+  const featured = [...list].sort((a, b) => rank(a) - rank(b) || a.d - b.d).slice(0, 2);
+  featured.forEach(p => p.featured = true);
+  const rest = list.filter(p => !featured.includes(p)).sort((a, b) => a.d - b.d);
+  return [...featured, ...rest].slice(0, 10);
 }
 export function convenienceFlex(list) {
-  return { type: "flex", altText: "附近便利商店", contents: { type: "carousel", contents: list.map(p => ({ type: "bubble", header: brandHeader(p.brand || BRANDS[0]), body: { type: "box", layout: "vertical", spacing: "sm", contents: [
+  return { type: "flex", altText: "附近便利商店", contents: { type: "carousel", contents: list.map(p => ({ type: "bubble", header: brandHeader(p.brand || BRANDS[0]), body: { type: "box", layout: "vertical", spacing: "sm", ...(p.featured ? { backgroundColor: "#FFF8E1" } : {}), contents: [
+    ...(p.featured ? [{ type: "text", text: p.toilets === "yes" && p.atm === "yes" ? "⭐ 優選有ATM+廁所" : "⭐ 優選推薦", weight: "bold", size: "lg", color: "#F9A825" }] : []),
     { type: "text", text: p.branch || "門市", weight: "bold", size: "lg", wrap: true },
     { type: "text", text: `📍 ${p.d < 1000 ? Math.round(p.d) + "m" : (p.d / 1000).toFixed(1) + "km"}`, size: "xl", weight: "bold", color: "#D84315" },
     ...(p.toilets === "yes" ? [{ type: "text", text: "🚻 有廁所", size: "lg", weight: "bold", color: "#1565C0" }] : p.toilets === "no" ? [{ type: "text", text: "無廁所", size: "xs", color: "#999999" }] : []),
@@ -74,5 +77,5 @@ export function convenienceFlex(list) {
     ...(p.open ? [{ type: "text", text: `🕐 ${p.open === "24/7" ? "24 小時營業" : String(p.open).slice(0, 80)}`, size: "sm", color: "#2E7D32", weight: "bold", wrap: true }] : []),
     ...(p.address ? [{ type: "text", text: p.address, size: "xs", color: "#666666", wrap: true }] : []),
   ] },
-    footer: { type: "box", layout: "vertical", contents: [{ type: "button", style: "primary", color: "#06C755", action: { type: "uri", label: "🧭 導航去", uri: `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}` } }] } })) } };
+    footer: { type: "box", layout: "vertical", ...(p.featured ? { backgroundColor: "#FFF3C4" } : {}), contents: [{ type: "button", style: "primary", color: p.featured ? "#F9A825" : "#06C755", action: { type: "uri", label: "🧭 導航去", uri: `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}` } }] } })) } };
 }

@@ -20,11 +20,12 @@ export async function findParking(lat,lng){
   fetch(`https://tdx.transportdata.tw/api/basic/v1/Parking/OffStreet/CarPark/City/${city}?$format=JSON`,{headers:H}).then(r=>r.json()),
   fetch(`https://tdx.transportdata.tw/api/basic/v1/Parking/OffStreet/ParkingAvailability/City/${city}?$format=JSON`,{headers:H}).then(r=>r.json())]);
  const av=new Map((avail.ParkingAvailabilities||[]).map(a=>[a.CarParkID,a]));
- return (parks.CarParks||[]).map(p=>{
+ const list=(parks.CarParks||[]).map(p=>{
   const a=av.get(p.CarParkID),pos=p.CarParkPosition||{};
   const spaces=a?.Availabilities?.find(x=>x.SpaceType===1)?.AvailableSpaces??a?.AvailableSpaces;
   return {name:p.CarParkName?.Zh_tw||p.CarParkName,lat:pos.PositionLat,lng:pos.PositionLon,spaces,fee:p.FareDescription||"",d:dist(lat,lng,pos.PositionLat,pos.PositionLon)};
- }).filter(p=>p.lat&&p.spaces>0).sort((a,b)=>a.d-b.d).slice(0,10);
+ }).filter(p=>p.lat&&p.spaces>0).sort((a,b)=>a.d-b.d).slice(0,30);
+ return orderParking(list);
 }
 // 從費率說明抽出當日最高價格（避免落入無上限高收費場域）；平假日多個上限取最高金額警示
 export function dailyMax(fee){
@@ -59,8 +60,28 @@ function feeParts(fee){
  rest=rest.replace(/^[\s,，;；、\/\-—:：]+|[\s,，;；、\/\-—:：]+$/g,"").trim();
  return{price:hits.join("・"),rest};
 }
+
+// 優選前2：便宜+有空位（時價低、當日上限低、剩位多加權），其餘依距離
+export function hourlyRate(fee){
+ const text=(fee||"").replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0));
+ let m=text.match(/(?:每半小時|半小時)[^0-9]{0,5}([0-9]+)\s*元?/)||text.match(/([0-9]+)\s*元\s*\/\s*半小時/);
+ if(m)return parseInt(m[1],10)*2;
+ m=text.match(/(?:每小時|每時|小時)[^0-9]{0,5}([0-9]+)\s*元?/)||text.match(/([0-9]+)\s*元\s*\/\s*小時/)||text.match(/(?:NT\$|\$)\s*([0-9]+)\s*\/\s*(?:小時|hr)/);
+ return m?parseInt(m[1],10):null;
+}
+export function orderParking(list){
+ const score=p=>{
+  const rate=hourlyRate(p.fee),cap=dailyMax(p.fee).max;
+  return (rate===null?80:rate)+(cap===null?40:cap/10)-Math.min(p.spaces||0,100)*0.3+p.d/2000;
+ };
+ const featured=[...list].sort((a,b)=>score(a)-score(b)).slice(0,2);
+ featured.forEach(p=>p.featured=true);
+ const rest=list.filter(p=>!featured.includes(p)).sort((a,b)=>a.d-b.d);
+ return [...featured,...rest].slice(0,10);
+}
 export function parkingFlex(list){
- return {type:"flex",altText:"附近停車場即時空位",contents:{type:"carousel",contents:list.map(p=>{const cap=dailyMax(p.fee);const f=feeParts(cap.cleaned);return{type:"bubble",body:{type:"box",layout:"vertical",spacing:"sm",contents:[
+ return {type:"flex",altText:"附近停車場即時空位",contents:{type:"carousel",contents:list.map(p=>{const cap=dailyMax(p.fee);const f=feeParts(cap.cleaned);return{type:"bubble",body:{type:"box",layout:"vertical",spacing:"sm",...(p.featured?{backgroundColor:"#FFF8E1"}:{}),contents:[
+  ...(p.featured?[{type:"text",text:"⭐ 優選便宜有位",weight:"bold",size:"lg",color:"#F9A825"}]:[]),
   {type:"text",text:p.name,weight:"bold",size:"md",wrap:true},
   {type:"text",text:`🚗 剩 ${p.spaces} 位・${p.d<1000?Math.round(p.d)+"m":(p.d/1000).toFixed(1)+"km"}`,size:"sm",color:"#06C755"},
   {type:"text",text:`💰 ${f.price}`,size:"xl",weight:"bold",color:"#D84315",wrap:true},
@@ -68,5 +89,5 @@ export function parkingFlex(list){
    ?{type:"text",text:`⚠️ 當日最高 $${cap.max}`,size:"lg",weight:"bold",color:"#C62828",wrap:true}
    :{type:"text",text:"⚠️ 無當日上限資訊，請留意累計收費",size:"xs",color:"#E65100",wrap:true},
   ...(f.rest?[{type:"text",text:f.rest,size:"xs",color:"#888888",wrap:true}]:[])]},
-  footer:{type:"box",layout:"vertical",contents:[{type:"button",style:"primary",color:"#06C755",action:{type:"uri",label:"🧭 導航去",uri:`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}}]}}})}};
+  footer:{type:"box",layout:"vertical",...(p.featured?{backgroundColor:"#FFF3C4"}:{}),contents:[{type:"button",style:"primary",color:p.featured?"#F9A825":"#06C755",action:{type:"uri",label:"🧭 導航去",uri:`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}}]}}})}};
 }
