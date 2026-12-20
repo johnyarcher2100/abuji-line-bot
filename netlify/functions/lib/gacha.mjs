@@ -1,0 +1,165 @@
+// 阿布吉扭蛋機：捐贈獎品池 / 活動限定抽獎 / 收藏打包
+// 規則（洗歌 2026-12-20 定案）：
+// - 每人最多捐 3 張（未被抽走的捐贈計數），真人照片主角貼圖禁止捐贈
+// - 捐贈即同意：抽到的人可以把該貼圖打包上架；原圖保留在捐贈者那邊（獎品是複製份）
+// - 未被抽走可撤回；活動不定期開放，開關由管理者控制
+// - 每場活動每人限抽 3 次，捐過獎品的人多 1 次；不能抽自己捐的、不能重複抽到同一張
+// 資料表見 supabase/gacha.sql。表格未建立時所有入口回友善提示，不影響既有功能。
+export const GACHA_MAX_DONATE = 3;
+export const GACHA_BASE_DRAWS = 3;
+export const GACHA_DONOR_BONUS = 1;
+export const PHOTO_PROMPT_MARK = "照片裡的主角";
+
+export function isPhotoPrompt(prompt) {
+  return String(prompt || "").includes(PHOTO_PROMPT_MARK);
+}
+export function drawLimit(hasDonated) {
+  return GACHA_BASE_DRAWS + (hasDonated ? GACHA_DONOR_BONUS : 0);
+}
+// 從獎品池挑一張可抽的：不是自己捐的、沒抽過同一來源圖
+export function pickPrize(pool, userId, claimedSourcePaths = [], random = Math.random) {
+  const claimed = new Set(claimedSourcePaths);
+  const eligible = (pool || []).filter((p) =>
+    p.status === "available" && p.donor_id !== userId && !claimed.has(p.source_path));
+  if (!eligible.length) return null;
+  return eligible[Math.floor(random() * eligible.length)];
+}
+
+const enc = encodeURIComponent;
+export async function getGachaSettings(db) {
+  const rows = await db.select("gacha_settings", "id=eq.1");
+  return rows?.[0] || { id: 1, is_open: false, event_id: null };
+}
+export async function setGachaOpen(db, open) {
+  const cur = await getGachaSettings(db).catch(() => ({ id: 1, is_open: false, event_id: null }));
+  const row = open
+    ? { id: 1, is_open: true, event_id: `ev-${Date.now()}`, updated_at: new Date().toISOString() }
+    : { id: 1, is_open: false, event_id: cur.event_id || null, updated_at: new Date().toISOString() };
+  const rows = await db.upsert("gacha_settings", row, "id");
+  return rows?.[0] || row;
+}
+export async function listAvailablePrizes(db) {
+  return (await db.select("gacha_prizes", "status=eq.available&order=created_at.asc&limit=500")) || [];
+}
+export async function listMyDonations(db, userId) {
+  return (await db.select("gacha_prizes",
+    `donor_id=eq.${enc(userId)}&status=in.(available,claimed)&order=created_at.desc&limit=20`)) || [];
+}
+export async function listMyCollection(db, userId) {
+  return (await db.select("gacha_prizes",
+    `claimed_by=eq.${enc(userId)}&status=eq.claimed&order=claimed_at.desc&limit=48`)) || [];
+}
+export async function countDraws(db, eventId, userId) {
+  if (!eventId) return 0;
+  const rows = await db.select("gacha_draws",
+    `event_id=eq.${enc(eventId)}&user_id=eq.${enc(userId)}&select=id`);
+  return rows?.length || 0;
+}
+export async function hasDonated(db, userId) {
+  const rows = await db.select("gacha_prizes",
+    `donor_id=eq.${enc(userId)}&status=in.(available,claimed)&select=id&limit=1`);
+  return !!rows?.length;
+}
+
+// 驗證這張圖屬於用戶且不是照片主角；回傳 {ok} 或 {error}
+export async function checkDonatable(db, userId, path) {
+  if (!path || !path.startsWith(`${userId}/`) || path.includes("/pack/") ||
+      path.split("/").pop().startsWith("photo-"))
+    return { error: "🎁 這張貼圖不能捐贈喔，請從「🖼️ 我的貼圖」挑一張。" };
+  const imgs = await db.select("sticker_images",
+    `storage_path=eq.${enc(path)}&select=set_id`);
+  if (!imgs?.length) return { error: "🎁 找不到這張貼圖，可能已被入選打包或剔除了。" };
+  const sets = await db.select("sticker_sets",
+    `id=eq.${enc(imgs[0].set_id)}&line_user_id=eq.${enc(userId)}&select=prompt`);
+  if (!sets?.length) return { error: "🎁 只能捐自己做的貼圖喔。" };
+  if (isPhotoPrompt(sets[0].prompt))
+    return { error: "🎁 真人照片主角的貼圖不能當扭蛋獎品，保護你的肖像。挑一張非真人的吧！" };
+  const mine = await listMyDonations(db, userId);
+  const active = mine.filter((p) => p.status === "available");
+  if (active.some((p) => p.source_path === path))
+    return { error: "🎁 這張已經捐出去了，在獎品池裡等抽獎喔。" };
+  if (active.length >= GACHA_MAX_DONATE)
+    return { error: `🎁 每人最多捐 ${GACHA_MAX_DONATE} 張，你已捐滿。可以先撤回一張還沒被抽走的。` };
+  return { ok: true, activeCount: active.length };
+}
+
+function storageHeaders() {
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  return key.startsWith("sb_")
+    ? { apikey: key, "Content-Type": "application/json" }
+    : { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
+}
+export function supaBase() {
+  return (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+}
+export async function copyStickerObject(sourceKey, destinationKey, fetchImpl = fetch) {
+  const res = await fetchImpl(`${supaBase()}/storage/v1/object/copy`, {
+    method: "POST", headers: storageHeaders(),
+    body: JSON.stringify({ bucketId: "sticker-images", sourceKey, destinationKey }),
+  });
+  return res.ok || res.status === 409;
+}
+export async function deleteStickerObject(path, fetchImpl = fetch) {
+  await fetchImpl(`${supaBase()}/storage/v1/object/sticker-images/${path}`,
+    { method: "DELETE", headers: storageHeaders() }).catch(() => {});
+}
+
+// 捐贈：複製一份進獎品池（原圖保留），同意條款由呼叫端確認後才進來
+export async function donatePrize(db, userId, path, donorLabel, fetchImpl = fetch) {
+  const dest = `gacha/${userId}/${Date.now()}-${path.split("/").pop()}`;
+  if (!(await copyStickerObject(path, dest, fetchImpl)))
+    throw new Error("gacha copy failed");
+  try {
+    const rows = await db.insert("gacha_prizes", {
+      donor_id: userId, donor_label: donorLabel || "阿布吉朋友",
+      source_path: path, storage_path: dest, status: "available", consent: true,
+    });
+    return rows[0];
+  } catch (e) {
+    await deleteStickerObject(dest, fetchImpl);
+    throw e;
+  }
+}
+export async function withdrawPrize(db, userId, prizeId) {
+  const rows = await db.update("gacha_prizes",
+    `id=eq.${enc(prizeId)}&donor_id=eq.${enc(userId)}&status=eq.available`,
+    { status: "withdrawn", updated_at: new Date().toISOString() });
+  return rows?.[0] || null;
+}
+
+// 抽獎：原子搶獎（update where status=available），搶輸自動換一張，最多試 5 次
+export async function drawPrize(db, userId, random = Math.random) {
+  const settings = await getGachaSettings(db);
+  if (!settings.is_open || !settings.event_id)
+    return { error: "🎰 扭蛋活動目前沒開放喔，現在是獎品募集中。先捐一張有趣的貼圖，等活動開跑就能抽！" };
+  const donated = await hasDonated(db, userId);
+  const limit = drawLimit(donated);
+  const used = await countDraws(db, settings.event_id, userId);
+  if (used >= limit)
+    return { error: `🎰 這場活動你已抽滿 ${limit} 次${donated ? "（含捐贈者多送的 1 次）" : ""}，下場活動再來！抽到的在「🎁 我的收藏」。`, limit, used };
+  const collection = await listMyCollection(db, userId);
+  const claimedSources = collection.map((p) => p.source_path);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const pool = await listAvailablePrizes(db);
+    const prize = pickPrize(pool, userId, claimedSources, random);
+    if (!prize)
+      return { error: pool.length
+        ? "🎰 獎品池裡只剩你自己捐的（或你抽過的），等更多朋友捐獎品再抽！"
+        : "🎰 獎品池被抽光了！等下一波募集或下場活動喔。", limit, used };
+    const claimed = await db.update("gacha_prizes",
+      `id=eq.${enc(prize.id)}&status=eq.available`,
+      { status: "claimed", claimed_by: userId, claimed_event: settings.event_id,
+        claimed_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+    if (!claimed?.length) continue; // 被別人先搶走，換一張
+    try {
+      await db.insert("gacha_draws",
+        { event_id: settings.event_id, user_id: userId, prize_id: prize.id });
+    } catch (e) {
+      await db.update("gacha_prizes", `id=eq.${enc(prize.id)}`,
+        { status: "available", claimed_by: null, claimed_event: null, claimed_at: null }).catch(() => {});
+      throw e;
+    }
+    return { prize: claimed[0], limit, used: used + 1, remaining: limit - used - 1 };
+  }
+  return { error: "🎰 大家手速太快了，再按一次抽獎試試！", limit, used };
+}

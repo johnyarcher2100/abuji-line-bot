@@ -45,6 +45,12 @@ import { askAi, transcribeAudio } from "./lib/ai.mjs";
 import { geocodeAddress, garbageReport } from "./lib/garbage.mjs";
 import { fetchBoxOfficeTop10, boxOfficeFlex, findCinemas, cinemaFlex, fetchHotMovies } from "./lib/movie.mjs";
 import { klookFlex } from "./lib/klook.mjs";
+import {
+  GACHA_MAX_DONATE, isPhotoPrompt, getGachaSettings, setGachaOpen,
+  listAvailablePrizes, listMyDonations, listMyCollection, countDraws,
+  hasDonated, drawLimit, checkDonatable, donatePrize, withdrawPrize, drawPrize,
+  copyStickerObject,
+} from "./lib/gacha.mjs";
 
 const SECRET = process.env.LINE_CHANNEL_SECRET;
 const TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
@@ -65,7 +71,7 @@ function quickReplyItems(context = "default") {
   const sets = {
     sticker: [
       { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" }, { label: "🎨 做貼圖", text: "做貼圖" }, { label: "🖼️ 我的貼圖", text: "我的貼圖" },
-      { label: "📦 打包區", text: "打包區" }, { label: "📖 貼圖教學", text: "貼圖教學" },
+      { label: "📦 打包區", text: "打包區" }, { label: "🎰 扭蛋機", text: "扭蛋機" }, { label: "📖 貼圖教學", text: "貼圖教學" },
     ],
     life: [
       { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" },
@@ -520,6 +526,9 @@ async function handleMyStickers(replyToken, userId) {
     const promptBySet = Object.fromEntries(doneSets.map((x) => [x.id, x.prompt || ""]));
     const allImgs = doneSets.length ? await db.select("sticker_images",
       `set_id=in.(${doneSets.map((x) => x.id).join(",")})&order=created_at.desc&limit=48`) : [];
+    const donatedPaths = new Set(await listMyDonations(db, userId)
+      .then((rows) => rows.filter((r) => r.status === "available").map((r) => r.source_path))
+      .catch(() => []));
     const signedUrls = await signStickerImages((allImgs || []).map((im) => im.storage_path));
     const urls = (allImgs || []).map((im, i) => signedUrls[i]
       ? { url: signedUrls[i], prompt: promptBySet[im.set_id] || "", path: im.storage_path }
@@ -543,11 +552,15 @@ async function handleMyStickers(replyToken, userId) {
       body: { type: "box", layout: "vertical", contents: [
         { type: "text", text: `貼圖 ${i + 1}`, weight: "bold", size: "md" },
         { type: "text", text: prompt || "我的貼圖", size: "xs", color: "#888888", wrap: true },
+        ...(isPhotoPrompt(prompt) ? [{ type: "text", text: "📸 真人照片貼圖不可捐扭蛋", size: "xs", color: "#CC6600", wrap: true }] : []),
+        ...(path && donatedPaths.has(path) ? [{ type: "text", text: "🎁 已捐出當扭蛋獎品", size: "xs", color: "#009944", wrap: true }] : []),
       ]},
       footer: { type: "box", layout: "vertical", spacing: "sm", contents: (() => {
         const btns = path ? [
           { label: "✅ 入選", data: `sticker:packpick:${encodeURIComponent(path)}`, text: "入選打包" },
           { label: "🗑️ 剔除", data: `sticker:delete:${encodeURIComponent(path)}`, text: "剔除這張貼圖" },
+          ...(!isPhotoPrompt(prompt) && !donatedPaths.has(path)
+            ? [{ label: "🎁 捐扭蛋獎品", data: `gacha:donate:${encodeURIComponent(path)}`, text: "捐出當扭蛋獎品" }] : []),
         ] : [];
         const rows = [];
         for (let j = 0; j < btns.length; j += 2) {
@@ -573,6 +586,164 @@ async function handleMyStickers(replyToken, userId) {
   } catch (err) {
     console.error("my stickers failed", err.message);
     await reply(replyToken, "🖼️ 貼圖讀取失敗，請稍後再試。", "sticker").catch(() => {});
+  }
+}
+
+
+// ── 扭蛋機 ──
+async function gachaDonorLabel(userId) {
+  try {
+    const res = await fetch(`https://api.line.me/v2/bot/profile/${encodeURIComponent(userId)}`,
+      { headers: { Authorization: `Bearer ${TOKEN}` } });
+    if (res.ok) { const p = await res.json(); if (p.displayName) return String(p.displayName).slice(0, 20); }
+  } catch {}
+  return "阿布吉朋友";
+}
+function gachaCard(url, title, sub, buttons) {
+  return { type: "bubble", size: "kilo",
+    hero: { type: "image", url, size: "full", aspectRatio: "1:1", aspectMode: "fit",
+      backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: url } },
+    body: { type: "box", layout: "vertical", contents: [
+      { type: "text", text: title, weight: "bold", size: "md", wrap: true },
+      { type: "text", text: sub || " ", size: "xs", color: "#888888", wrap: true } ] },
+    footer: { type: "box", layout: "vertical", spacing: "sm", contents: buttons.map((b) => ({
+      type: "button", style: b.primary ? "primary" : "secondary", height: "sm",
+      action: { type: "postback", label: b.label, data: b.data, displayText: b.text || b.label } })) } };
+}
+async function handleGachaHome(replyToken, userId) {
+  try {
+    const db = getClient();
+    const [settings, pool, mine, collection, donated] = await Promise.all([
+      getGachaSettings(db), listAvailablePrizes(db), listMyDonations(db, userId),
+      listMyCollection(db, userId), hasDonated(db, userId)]);
+    const activeMine = mine.filter((x) => x.status === "available");
+    const limit = drawLimit(donated);
+    const used = settings.is_open ? await countDraws(db, settings.event_id, userId) : 0;
+    const head = settings.is_open
+      ? `🎰 扭蛋活動開放中！獎品池 ${pool.length} 張，你這場可抽 ${limit} 次（已抽 ${used} 次${donated ? "，含捐贈者多送 1 次" : ""}）。`
+      : `🎰 扭蛋機獎品募集中（池裡 ${pool.length} 張），活動不定期開放，開放時每人可抽 3 次、捐過獎品多送 1 次。`;
+    const text = `${head}\n\n🎁 你已捐 ${activeMine.length}/${GACHA_MAX_DONATE} 張（在「🖼️ 我的貼圖」按「🎁 捐扭蛋獎品」，真人照片貼圖不可捐）\n🏆 我的收藏 ${collection.length} 張（抽到的可入選打包上架）`;
+    const items = [
+      ...(settings.is_open ? [{ type: "action", action: { type: "postback", label: "🎰 抽扭蛋", data: "gacha:draw", displayText: "抽扭蛋" } }] : []),
+      { type: "action", action: { type: "message", label: "🏆 我的收藏", text: "我的收藏" } },
+      { type: "action", action: { type: "message", label: "🖼️ 我的貼圖", text: "我的貼圖" } },
+      ...quickReplyItems("sticker"),
+    ];
+    const msgs = [{ type: "text", text }];
+    if (activeMine.length) {
+      const urls = await signStickerImages(activeMine.map((x) => x.storage_path));
+      const bubbles = activeMine.map((x, i) => urls[i] && gachaCard(urls[i],
+        "🎁 我捐的獎品", "還沒被抽走，可撤回",
+        [{ label: "↩️ 撤回捐贈", data: `gacha:withdraw:${x.id}`, text: "撤回捐贈" }])).filter(Boolean);
+      if (bubbles.length) msgs.push({ type: "flex", altText: "我捐的扭蛋獎品",
+        contents: { type: "carousel", contents: bubbles.slice(0, 12) } });
+    }
+    msgs[msgs.length - 1] = { ...msgs[msgs.length - 1], quickReply: { items } };
+    await replyMessages(replyToken, msgs, false);
+  } catch (err) {
+    console.error("gacha home failed", err.message);
+    await reply(replyToken, "🎰 扭蛋機準備中（獎品池尚未開通），請稍後再試。其他功能不受影響喔！", "sticker");
+  }
+}
+async function handleGachaCollection(replyToken, userId) {
+  try {
+    const db = getClient();
+    const collection = await listMyCollection(db, userId);
+    if (!collection.length) {
+      await reply(replyToken, "🏆 我的收藏還是空的。扭蛋活動開放時抽獎，抽到的貼圖會收在這裡，還能入選打包上架喔！", "sticker");
+      return;
+    }
+    const urls = await signStickerImages(collection.map((x) => x.storage_path));
+    const bubbles = collection.map((x, i) => urls[i] && gachaCard(urls[i],
+      "🏆 扭蛋收藏", `捐贈者：${x.donor_label || "阿布吉朋友"}`,
+      [{ label: "✅ 入選打包", data: `gacha:pack:${x.id}`, text: "入選打包", primary: true }])).filter(Boolean);
+    const carousels = [];
+    for (let i = 0; i < bubbles.length; i += 12)
+      carousels.push({ type: "flex", altText: "我的扭蛋收藏",
+        contents: { type: "carousel", contents: bubbles.slice(i, i + 12) } });
+    await replyMessages(replyToken, [
+      { type: "text", text: `🏆 我的收藏共 ${collection.length} 張，點「✅ 入選打包」就能跟自己的貼圖一起打包上架。` },
+      ...carousels.slice(0, 4),
+    ], "sticker");
+  } catch (err) {
+    console.error("gacha collection failed", err.message);
+    await reply(replyToken, "🏆 收藏讀取失敗，請稍後再試。", "sticker");
+  }
+}
+async function handleGachaPostback(replyToken, userId, data) {
+  const db = getClient();
+  try {
+    if (data === "gacha:draw") {
+      const r = await drawPrize(db, userId);
+      if (r.error) { await reply(replyToken, r.error, "sticker"); return; }
+      const url = await signStickerImage(r.prize.storage_path).catch(() => null);
+      const text = `🎉 恭喜抽到扭蛋貼圖！\n捐贈者：${r.prize.donor_label || "阿布吉朋友"}\n這場還可抽 ${r.remaining} 次。抽到的已收進「🏆 我的收藏」，可入選打包上架。`;
+      if (!url) { await reply(replyToken, text, "sticker"); return; }
+      await replyMessages(replyToken, [
+        { type: "text", text },
+        { type: "flex", altText: "扭蛋抽獎結果", contents: { type: "carousel", contents: [
+          gachaCard(url, "🎉 抽到了！", `捐贈者：${r.prize.donor_label || "阿布吉朋友"}`, [
+            { label: "✅ 入選打包", data: `gacha:pack:${r.prize.id}`, text: "入選打包", primary: true },
+            ...(r.remaining > 0 ? [{ label: "🎰 再抽一次", data: "gacha:draw", text: "抽扭蛋" }] : []),
+          ])] } },
+      ], "sticker");
+      return;
+    }
+    if (data.startsWith("gacha:donate:")) {
+      const path = decodeURIComponent(data.slice(13));
+      const check = await checkDonatable(db, userId, path);
+      if (check.error) { await reply(replyToken, check.error, "sticker"); return; }
+      const url = await signStickerImage(path).catch(() => null);
+      const text = `🎁 把這張捐出當扭蛋獎品嗎？\n\n・每人最多捐 ${GACHA_MAX_DONATE} 張（你目前 ${check.activeCount} 張）\n・原圖還留在你的「我的貼圖」，不會消失\n・抽到的人可以把這張打包上架（捐出即同意）\n・還沒被抽走之前可以隨時撤回`;
+      const card = url && { type: "flex", altText: "捐贈確認", contents: { type: "carousel", contents: [
+        gachaCard(url, "🎁 捐這張？", "抽到者可打包上架", [
+          { label: "✅ 同意捐出", data: `gacha:donateok:${encodeURIComponent(path)}`, text: "同意捐出", primary: true },
+          { label: "❌ 先不要", data: "gacha:home", text: "先不要" },
+        ])] } };
+      await replyMessages(replyToken, [{ type: "text", text }, ...(card ? [card] : [])], "sticker");
+      return;
+    }
+    if (data.startsWith("gacha:donateok:")) {
+      const path = decodeURIComponent(data.slice(15));
+      const check = await checkDonatable(db, userId, path);
+      if (check.error) { await reply(replyToken, check.error, "sticker"); return; }
+      await donatePrize(db, userId, path, await gachaDonorLabel(userId));
+      await reply(replyToken,
+        `🎁 捐贈成功，謝謝你！這張已進扭蛋獎品池，活動開放時其他朋友就有機會抽到。\n你已捐 ${check.activeCount + 1}/${GACHA_MAX_DONATE} 張，活動時你還多送 1 次抽獎機會喔。`, "sticker");
+      return;
+    }
+    if (data.startsWith("gacha:withdraw:")) {
+      const row = await withdrawPrize(db, userId, data.slice(15));
+      await reply(replyToken, row
+        ? "↩️ 已撤回捐贈，這張離開獎品池了。想再捐隨時從「🖼️ 我的貼圖」捐出。"
+        : "↩️ 這張已經被抽走或撤回了，不能再撤回喔。", "sticker");
+      return;
+    }
+    if (data.startsWith("gacha:pack:")) {
+      const prizeId = data.slice(11);
+      const collection = await listMyCollection(db, userId);
+      const prize = collection.find((x) => x.id === prizeId);
+      if (!prize) { await reply(replyToken, "🏆 這張不在你的收藏裡喔。", "sticker"); return; }
+      const st = await getState(db, userId);
+      const pack = st?.data?.pack || { selected: [], main: null, tab: null };
+      const packPath = `${userId}/pack/gacha-${prize.id}.png`;
+      if (pack.selected.includes(packPath)) {
+        await reply(replyToken, `✅ 這張收藏已經在打包區了（${pack.selected.length}/40）。`, "sticker"); return;
+      }
+      if (pack.selected.length >= 40) {
+        await reply(replyToken, "📦 打包區已滿 40 張，先移除一張再入選。", "sticker"); return;
+      }
+      const ok = await copyStickerObject(prize.storage_path, packPath);
+      pack.selected.push(ok ? packPath : prize.storage_path);
+      await setState(db, userId, "pack", { ...(st?.data || {}), pack });
+      await reply(replyToken,
+        `✅ 收藏貼圖已入選打包區（${pack.selected.length}/40）。集滿 40 張點「📦 打包區」選主圖標籤就能下載上架。`, "sticker");
+      return;
+    }
+    if (data === "gacha:home") { await handleGachaHome(replyToken, userId); return; }
+  } catch (err) {
+    console.error("gacha postback failed", err.message);
+    await reply(replyToken, "🎰 扭蛋機暫時無法使用（獎品池可能尚未開通），請稍後再試。", "sticker").catch(() => {});
   }
 }
 
@@ -1018,7 +1189,7 @@ export default async (req, context) => {
         const userId = event.source?.userId || "";
         const rawText = normalize(event.message.text);
         // 選單/功能指令優先於所有等待狀態：先清掉位置意圖，避免之後傳位置被舊意圖誤判
-        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院","旅遊票券","klook","Klook","KLOOK","票券"];
+        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院","旅遊票券","klook","Klook","KLOOK","票券","扭蛋機","扭蛋","抽扭蛋","我的收藏","收藏","開啟扭蛋","關閉扭蛋","扭蛋管理"];
         const isMenuCommand = MENU_COMMANDS.includes(rawText);
         if (isMenuCommand && userId) {
           // 選單指令優先於所有等待：清位置意圖/垃圾車/貼圖自訂等待與密碼等待，
@@ -1153,7 +1324,7 @@ export default async (req, context) => {
             const ok = adminPw && event.message.text.trim() === adminPw;
             if (ok) {
               await clearAwaitingAdmin(getClient(), userId).catch(() => {});
-              await reply(event.replyToken, "✅ 驗證成功！點連結進入優惠券管理後台，登入時再輸入一次管理密碼：\nhttps://abuji-line-bot.netlify.app/admin.html", "sticker");
+              await reply(event.replyToken, "✅ 驗證成功！點連結進入優惠券管理後台，登入時再輸入一次管理密碼：\nhttps://abuji-line-bot.netlify.app/admin.html\n\n🎰 扭蛋活動開關：打「開啟扭蛋」或「關閉扭蛋」，再輸入一次管理密碼即可。", "sticker");
               return;
             }
             if (isMenuCommand || isQuestionLike(rawText)) {
@@ -1165,6 +1336,52 @@ export default async (req, context) => {
               return;
             }
           }
+        }
+        // 扭蛋管理者開關：先打指令、再輸管理密碼（密碼不經 AI/coupon）
+        if (["開啟扭蛋", "關閉扭蛋", "扭蛋管理"].includes(rawText) && userId) {
+          try {
+            const db = getClient();
+            const prev = await getState(db, userId).catch(() => null);
+            const open = rawText !== "關閉扭蛋";
+            await setState(db, userId, prev?.step || "idle",
+              { ...(prev?.data || {}), gachaAdminAwait: open ? "open" : "close" });
+            const settings = await getGachaSettings(db).catch(() => null);
+            await reply(event.replyToken,
+              `🎰 扭蛋活動目前${settings?.is_open ? "開放中" : "未開放"}。請輸入管理者密碼${rawText === "扭蛋管理" ? "（將開啟新一場活動）" : open ? "開啟新一場活動" : "關閉活動"}：`, "sticker");
+          } catch { await reply(event.replyToken, "🎰 扭蛋管理暫時無法開啟，請稍後再試。", "sticker"); }
+          return;
+        }
+        if (userId && !isMenuCommand) {
+          const stGacha = await getState(getClient(), userId).catch(() => null);
+          if (stGacha?.data?.gachaAdminAwait) {
+            const action = stGacha.data.gachaAdminAwait;
+            await setState(getClient(), userId, stGacha.step || "idle",
+              { ...(stGacha.data || {}), gachaAdminAwait: null }).catch(() => {});
+            if ((process.env.ADMIN_PASSWORD || "") && event.message.text.trim() === process.env.ADMIN_PASSWORD) {
+              try {
+                const settings = await setGachaOpen(getClient(), action === "open");
+                const pool = await listAvailablePrizes(getClient()).catch(() => []);
+                await reply(event.replyToken, settings.is_open
+                  ? `🎰 扭蛋活動已開啟！獎品池 ${pool.length} 張，每人可抽 3 次（捐贈者 4 次）。用戶點「🎰 扭蛋機」就能抽。`
+                  : "🎰 扭蛋活動已關閉，回到獎品募集狀態。", "sticker");
+              } catch (e) {
+                console.error("gacha admin toggle failed", e.message);
+                await reply(event.replyToken, "🎰 開關失敗：獎品池資料表可能尚未建立，請先在 Supabase 執行 gacha.sql。", "sticker");
+              }
+            } else {
+              await reply(event.replyToken, "❌ 管理者密碼不正確，扭蛋活動未變更。", "sticker");
+            }
+            return;
+          }
+        }
+        if (["扭蛋機", "扭蛋"].includes(rawText) && userId) {
+          await handleGachaHome(event.replyToken, userId); return;
+        }
+        if (rawText === "抽扭蛋" && userId) {
+          await handleGachaPostback(event.replyToken, userId, "gacha:draw"); return;
+        }
+        if (["我的收藏", "收藏"].includes(rawText) && userId) {
+          await handleGachaCollection(event.replyToken, userId); return;
         }
         // Coupon 入口
         if (["coupon", "Coupon", "COUPON", "優惠券"].includes(rawText)) {
@@ -1333,6 +1550,10 @@ export default async (req, context) => {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
             if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
           await reply(event.replyToken, "🎨 貼圖專區：做貼圖一次 12 張，挑滿 40 打包上架，新手先看貼圖教學。", "sticker");
+          return;
+        }
+        if (data.startsWith("gacha:")) {
+          await handleGachaPostback(event.replyToken, event.source?.userId || "", data);
           return;
         }
         if (data.startsWith("coupon:")) {
