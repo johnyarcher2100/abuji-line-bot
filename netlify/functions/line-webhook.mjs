@@ -68,6 +68,11 @@ function quickReplyItems(context = "default") {
       { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" },
       { label: "🔥 熱門影片", text: "熱門影片" }, { label: "🎟️ Coupon", text: "coupon" }, { label: "🚛 垃圾車", text: "垃圾車" },
     ],
+    travel: [
+      { label: "🔥 熱門影片", text: "熱門影片" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "🏕️ 露營趣", text: "露營趣" },
+      { label: "🏠 居家改造", text: "居家改造" }, { label: "🍳 學料理", text: "學料理" }, { label: "📚 小教室", text: "小教室" },
+      { label: "🎟️ Coupon", text: "coupon" },
+    ],
     video: [
       { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "📚 小教室", text: "小教室" },
       { label: "🏠 居家改造", text: "居家改造" }, { label: "🍳 學料理", text: "學料理" },
@@ -1130,7 +1135,13 @@ export default async (req, context) => {
         if (data === "切換到生活助手") {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
             if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
-          await reply(event.replyToken, "🏞️ 生活助手：找停車、找景點、熱門影片、Coupon 都在這，點下方按鈕開始。", "life");
+          await reply(event.replyToken, "🏞️ 生活助手：找景點、找停車、垃圾車、Coupon 都在這，點下方按鈕開始。", "life");
+          return;
+        }
+        if (data === "切換到旅遊頻道") {
+          try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
+            if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
+          await reply(event.replyToken, "✈️ 旅遊頻道：熱門影片、愛旅行、露營趣、居家改造都在這，點下方按鈕開始。", "travel");
           return;
         }
         if (data === "切換到貼圖專區") {
