@@ -1,17 +1,16 @@
 // 阿布吉找景點：OpenStreetMap Nominatim + 品質過濾 -> 附近10個景點
 import { dist } from "./parking.mjs";
 import { heroImage, osmTileUrl, nominatimSearch } from "./food.mjs";
-const QUERIES=["museum","attraction","marketplace","商圈"]; // 夜市/商圈/市場多標 attraction/marketplace/landuse，只查博物館會漏掉一中街這類地標
 // 只留有份量的景點類型，排除小公園/里民活動中心/無名地點
 const ALLOW=new Set(["museum","attraction","viewpoint","place_of_worship","zoo","aquarium","theme_park",
- "castle","fort","monument","memorial","ruins","archaeological_site","heritage","gallery","artwork","marketplace","commercial"]);
+ "castle","fort","monument","memorial","ruins","archaeological_site","heritage","gallery","artwork","marketplace","commercial","retail"]);
 const BLOCK=/里民|活動中心|社區中心|鄰里公園|兒童公園|小公園|籃球場|停車場|公車站|派出所|消防|學校|國小|國中|高中|大學(?!.*博物)/;
 export async function findScenic(lat,lng){
  const seen=new Map();
  // 寧缺勿濫：至少2項名氣/完整度訊號，或 importance 高；不足10才擴大範圍補
  for(const scale of [1,1.4,2]){
- const viewbox=`${lng-0.08*scale},${lat+0.06*scale},${lng+0.08*scale},${lat-0.06*scale}`;
- for(const q of (scale===1?QUERIES:["museum","attraction"])){
+ for(const [q,qs] of (scale===1?[["夜市",0.25],["商圈",0.25],["marketplace",0.4],["museum",1],["attraction",1]]:[["museum",scale],["attraction",scale]])){
+ const viewbox=`${lng-0.08*qs},${lat+0.06*qs},${lng+0.08*qs},${lat-0.06*qs}`;
   try{
    for(const e of await nominatimSearch(q,viewbox,30)){
     const la=parseFloat(e.lat),lo=parseFloat(e.lon);
@@ -19,24 +18,26 @@ export async function findScenic(lat,lng){
     if(!name||name.length<3||BLOCK.test(name)||!isFinite(la)||!isFinite(lo))continue;
     if(/(路|街|道|巷|弄|段)$/.test(name)&&!["attraction","marketplace","commercial"].includes(e.type))continue;
     if(e.type==="commercial"&&!/商圈/.test(name))continue;
+    if(e.type==="retail"&&!/(夜市|商圈|老街)/.test(name))continue;
     if(/街$/.test(name)&&!/(夜市|商圈|老街|市場)/.test(name))continue;
     if(!ALLOW.has(e.type)&&e.class!=="historic")continue;
     const key=`${e.osm_type||""}${e.osm_id||name}`;
     if(seen.has(key))continue;
     const tags=e.extratags||{};
     const signals=[tags.wikidata||tags.wikipedia,tags.website||tags["contact:website"],tags.image||tags.wikimedia_commons,tags.opening_hours,tags.phone||tags["contact:phone"],tags.facebook||tags["contact:facebook"]].filter(Boolean).length;
-    const landmark=/(夜市|商圈|老街|市場|市集|園區|文化園)/.test(name)||["marketplace","commercial"].includes(e.type);
-    if(signals<2&&(Number(e.importance)||0)<0.05&&!landmark&&!(e.type==="attraction"&&signals>=1))continue;
+    const landmark=/(夜市|商圈|老街|市集|園區|文化園)/.test(name); const plainMarket=/市場$/.test(name)&&!landmark;
+    const d0=dist(lat,lng,la,lo);
+    if(signals<2&&(Number(e.importance)||0)<0.05&&!landmark&&!(e.type==="attraction"&&signals>=1)&&!(plainMarket&&d0<3500))continue;
     let quality=0;
     if(tags.wikidata||tags.wikipedia)quality+=3;
     if(tags.image||tags.wikimedia_commons)quality+=2;
     if(tags.website||tags["contact:website"])quality+=1;
     if(tags.opening_hours)quality+=1;
     if(["museum","zoo","aquarium","theme_park","attraction"].includes(e.type))quality+=2;
-    if(landmark)quality+=3;
+    if(landmark)quality+=3; if(plainMarket)quality-=1;
     const d=dist(lat,lng,la,lo);
     const importance=Number(e.importance)||0;
-    const score=d-quality*400-Math.min(importance,0.1)*5000-(landmark?2500:0); // importance 原權重過大，博物館永遠壓過身邊夜市/商圈
+    const score=d-quality*400-Math.min(importance,0.1)*5000-(landmark?2500:0)+(plainMarket?1800:0); // importance 原權重過大，博物館永遠壓過身邊夜市/商圈
     const address=String(e.display_name||"").split(",").slice(1).map(s=>s.trim()).filter(Boolean).join("");
     seen.set(key,{name,lat:la,lng:lo,address,img:heroImage(e,la,lo),cls:e.type||"",d,quality,score,importance});
    }
@@ -44,8 +45,11 @@ export async function findScenic(lat,lng){
  }
  if(seen.size>=10)break;
  }
- const all=[...seen.values()].filter(p=>p.quality>=2);
- const featured=[...all].sort((a,b)=>(b.quality+Math.min(b.importance,0.1)*20)-(a.quality+Math.min(a.importance,0.1)*20)||a.d-b.d).slice(0,2)
+ const byName=new Map();
+ for(const p of [...seen.values()].filter(p=>p.quality>=2)){const k=p.name.replace(/\s/g,"");const ex=byName.get(k);if(!ex||p.quality>ex.quality||(p.quality===ex.quality&&p.d<ex.d))byName.set(k,p);}
+ const all=[...byName.values()];
+ const featPool=all.filter(p=>p.d<2500);
+ const featured=[...(featPool.length>=2?featPool:all)].sort((a,b)=>((b.quality+Math.min(b.importance,0.1)*20-b.d/500)-(a.quality+Math.min(a.importance,0.1)*20-a.d/500))).slice(0,2)
   .map(p=>({...p,featured:true,stars:p.quality>=8?5:p.quality>=6?4.5:p.quality>=4?4:p.quality>=2?3.5:3}));
  const rest=all.filter(p=>!featured.some(x=>x.name===p.name&&x.lat===p.lat)).sort((a,b)=>a.score-b.score).slice(0,8).sort((a,b)=>a.d-b.d);
  const list=[...featured,...rest];

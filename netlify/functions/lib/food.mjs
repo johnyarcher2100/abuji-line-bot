@@ -42,8 +42,8 @@ export function nominatimSearch(query,viewbox,limit){
  return p;
 }
 // 排除：便利商店、速食/連鎖低品質感、無店名/太短/通用名
-const BLOCK=/7-?ELEVEN|統一超商|全家|FamilyMart|萊爾富|OK超商|麥當勞|McDonald|肯德基|KFC|摩斯|MOS Burger|漢堡王|Burger King|必勝客|Pizza Hut|達美樂|Domino|subway|星巴克|Starbucks|路易莎|Louisa|85度C|清心|五十嵐|CoCo|迷客夏|大苑子|50嵐|喫茶小舖|春水堂|八方雲集|四海遊龍|三媽|爭鮮|藏壽司|壽司郎|弘爺|拉亞|Qburger|早安美芝城|呷尚寶|胖老爹|拿坡里|美而美|瑞麟美|Mr\.? ?Wish|CAFE!N/i;
-const GENERIC=/^(餐廳|小吃|小吃店|飲食店|美食|咖啡|咖啡店|早餐|早餐店|麵店|飯店|restaurant|cafe|food)$/i;
+const BLOCK=/7-?ELEVEN|統一超商|全家|FamilyMart|萊爾富|OK超商|麥當勞|McDonald|肯德基|KFC|摩斯|MOS Burger|漢堡王|Burger King|必勝客|Pizza Hut|達美樂|Domino|subway|星巴克|Starbucks|路易莎|Louisa|85度C|清心|五十嵐|CoCo|迷客夏|大苑子|50嵐|喫茶小舖|春水堂|八方雲集|四海遊龍|四海游龍|築間|老四川|禮坊|三媽|爭鮮|藏壽司|壽司郎|弘爺|拉亞|Q ?Burger|麥味登|早安有喜|すき家|Sukiya|王品|五花馬|早安美芝城|呷尚寶|胖老爹|拿坡里|美而美|瑞麟美|Mr\.? ?Wish|CAFE!N/i;
+const GENERIC=/^(餐廳|小吃|小吃店|飲食店|美食|咖啡|咖啡店|早餐|早餐店|麵店|飯店|restaurant|cafe|food|vietnamese food)$/i;
 export async function findFood(lat,lng){
  const seen=new Map();
  // 寧缺勿濫：至少2項名氣/完整度訊號，或 importance 高；不足10才擴大範圍補
@@ -54,7 +54,7 @@ export async function findFood(lat,lng){
    for(const query of queries) for(const e of await nominatimSearch(query,viewbox,50)){
     const la=parseFloat(e.lat),lo=parseFloat(e.lon);
     const name=(e.name||String(e.display_name||"").split(",")[0]).trim();
-    if(!name||name.length<2||GENERIC.test(name)||BLOCK.test(name))continue;
+    if(!name||name.length<2||GENERIC.test(name)||BLOCK.test(name)||/^\d+$/.test(name)||/(路|街|道|巷|弄|段)$/.test(name))continue;
     if(!["amenity","tourism","shop"].includes(e.class))continue;
     if(!["restaurant","cafe","fast_food","food_court","bar","pub"].includes(e.type))continue;
     const key=`${e.osm_type||""}${e.osm_id||name}`;
@@ -87,7 +87,8 @@ export async function findFood(lat,lng){
  }
  const all=[...seen.values()];
  // 前2名優選：不以距離，依品質分+importance 選在地口碑
- const featured=[...all].sort((a,b)=>(b.quality+Math.min(b.importance,0.1)*20)-(a.quality+Math.min(a.importance,0.1)*20)||a.d-b.d).slice(0,2)
+ const featPool=all.filter(p=>p.d<2000);
+ const featured=[...(featPool.length>=2?featPool:all)].sort((a,b)=>((b.quality+Math.min(b.importance,0.1)*20-b.d/350)-(a.quality+Math.min(a.importance,0.1)*20-a.d/350))).slice(0,2)
   .map(p=>({...p,featured:true,stars:p.quality>=8?5:p.quality>=6?4.5:p.quality>=4?4:p.quality>=2?3.5:3}));
  const rest=all.filter(p=>!featured.some(x=>x.name===p.name&&x.lat===p.lat)).sort((a,b)=>a.score-b.score).slice(0,8).sort((a,b)=>a.d-b.d);
  const list=[...featured,...rest];
