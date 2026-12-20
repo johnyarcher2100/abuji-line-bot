@@ -947,7 +947,7 @@ export default async (req, context) => {
             await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"scenic"}); } catch {}
           await replyMessages(event.replyToken, [{
             type: "text",
-            text: "🏞️ 點下方「📍 傳送位置」，我幫你找附近 10 個美食＋10 個景點（含地址與導航）：",
+            text: "🏞️ 傳位置，給你附近美食 10＋景點 10（含照片/距離/導航）：",
             quickReply: { items: [{ type: "action", action: { type: "location", label: "📍 傳送位置" } }] },
           }], false);
           return;
@@ -957,7 +957,7 @@ export default async (req, context) => {
             await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"scenic"}); } catch {}
           await replyMessages(event.replyToken, [{
             type: "text",
-            text: "🏞️ 點下方「📍 傳送位置」，我幫你找附近 10 個美食＋10 個景點（含地址與導航）：",
+            text: "🏞️ 傳位置，給你附近美食 10＋景點 10（含照片/距離/導航）：",
             quickReply: { items: [{ type: "action", action: { type: "location", label: "📍 傳送位置" } }] },
           }], false);
           return;
@@ -967,7 +967,7 @@ export default async (req, context) => {
             await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"parking"}); } catch {}
           await replyMessages(event.replyToken, [{
             type: "text",
-            text: "🅿️ 點下方「📍 傳送位置」，我幫你找附近最近 10 個有空位的停車場＋10 間便利商店（含費用與導航）：",
+            text: "🅿️ 傳位置，給你最近 10 個有空位停車場（價格/當日上限）＋10 間超商（廁所/ATM）：",
             quickReply: { items: [{ type: "action", action: { type: "location", label: "📍 傳送位置" } }] },
           }], false);
           return;
@@ -982,7 +982,7 @@ export default async (req, context) => {
               await reply(event.replyToken, await garbageReport(saved.address,saved.lat,saved.lng), "life");
             } else {
               await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),garbageAwait:true});
-              await replyMessages(event.replyToken,[{type:"text",text:"🚛 請輸入你的住址（縣市+區+路名+號），我幫你存起來並查整週垃圾車時間表；也可以點下方傳位置。",quickReply:{items:[{type:"action",action:{type:"location",label:"📍 傳送位置"}}]}}],false);
+              await replyMessages(event.replyToken,[{type:"text",text:"🚛 輸入住址（縣市+區+路名+號）或傳位置，查整週班表＋即時狀態，住址會存起來。",quickReply:{items:[{type:"action",action:{type:"location",label:"📍 傳送位置"}}]}}],false);
               try{const db2=getClient();const p2=await getState(db2,userId).catch(()=>null);await setState(db2,userId,p2?.step||"idle",{...(p2?.data||{}),locIntent:"garbage",garbageAwait:true});}catch{}
             }
           } catch(e){ console.error("garbage failed",e.message); await reply(event.replyToken,"🚛 垃圾車查詢失敗，請稍後再試。","life"); }
@@ -1135,19 +1135,19 @@ export default async (req, context) => {
         if (data === "切換到生活助手") {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
             if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
-          await reply(event.replyToken, "🏞️ 生活助手：找景點、找停車、垃圾車、Coupon 都在這，點下方按鈕開始。", "life");
+          await reply(event.replyToken, "🏞️ 生活助手：找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、Coupon。", "life");
           return;
         }
         if (data === "切換到旅遊頻道") {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
             if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
-          await reply(event.replyToken, "✈️ 旅遊頻道：熱門影片、愛旅行、露營趣、居家改造都在這，點下方按鈕開始。", "travel");
+          await reply(event.replyToken, "✈️ 旅遊頻道：熱門影片、愛旅行、露營趣、居家改造、學料理、小教室。", "travel");
           return;
         }
         if (data === "切換到貼圖專區") {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
             if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
-          await reply(event.replyToken, "🎨 貼圖專區：做貼圖、我的貼圖、打包區、貼圖教學都在這，點下方按鈕開始。", "sticker");
+          await reply(event.replyToken, "🎨 貼圖專區：做貼圖一次 12 張，挑滿 40 打包上架，新手先看貼圖教學。", "sticker");
           return;
         }
         if (data.startsWith("coupon:")) {
