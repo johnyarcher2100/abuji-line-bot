@@ -43,6 +43,7 @@ import { findConvenience, convenienceFlex } from "./lib/convenience.mjs";
 import { askAi, transcribeAudio } from "./lib/ai.mjs";
 import { geocodeAddress, garbageReport } from "./lib/garbage.mjs";
 import { fetchBoxOfficeTop10, boxOfficeFlex, findCinemas, cinemaFlex, fetchHotMovies } from "./lib/movie.mjs";
+import { klookFlex } from "./lib/klook.mjs";
 
 const SECRET = process.env.LINE_CHANNEL_SECRET;
 const TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
@@ -67,7 +68,7 @@ function quickReplyItems(context = "default") {
     ],
     life: [
       { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" },
-      { label: "🚛 垃圾車", text: "垃圾車" }, { label: "🎬 電影情報站", text: "電影情報站" },
+      { label: "🚛 垃圾車", text: "垃圾車" }, { label: "🎬 電影情報站", text: "電影情報站" }, { label: "🎟️ 旅遊票券", text: "旅遊票券" },
     ],
     travel: [
       { label: "🔥 熱門影片", text: "熱門影片" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "🏕️ 露營趣", text: "露營趣" },
@@ -944,7 +945,7 @@ export default async (req, context) => {
         const userId = event.source?.userId || "";
         const rawText = normalize(event.message.text);
         // 選單/功能指令優先於所有等待狀態：先清掉位置意圖，避免之後傳位置被舊意圖誤判
-        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院"];
+        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院","旅遊票券","klook","Klook","KLOOK","票券"];
         const isMenuCommand = MENU_COMMANDS.includes(rawText);
         if (isMenuCommand && userId && !["找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位"].includes(rawText)) {
           try { const db=getClient(); const prev=await getState(db,userId).catch(()=>null);
@@ -987,6 +988,13 @@ export default async (req, context) => {
           return;
         }
 
+        if (["旅遊票券", "klook", "Klook", "KLOOK", "票券"].includes(rawText)) {
+          await replyMessages(event.replyToken, [
+            { type: "text", text: "🎟️ 旅遊票券（Klook）：選城市看景點門票與一日遊，點了直接開 Klook 查價格訂購，不用帳號也能逛：" },
+            klookFlex(),
+          ], "life");
+          return;
+        }
         if (["電影情報站", "電影", "看電影"].includes(rawText)) {
           await replyMessages(event.replyToken, [{
             type: "text",
