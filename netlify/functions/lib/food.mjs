@@ -65,20 +65,25 @@ export async function findFood(lat,lng){
     const score=d-quality*250-importance*200000;
     const address=String(e.display_name||"").split(",").slice(1).map(s=>s.trim()).filter(Boolean).join("");
     seen.set(key,{name,lat:la,lng:lo,address,phone:tags.phone||tags["contact:phone"]||"",
-     open:tags.opening_hours||"",img:heroImage(e,la,lo),cls:tags.cuisine||(e.type!=="restaurant"?e.type:""),d,quality,score});
+     open:tags.opening_hours||"",img:heroImage(e,la,lo),cls:tags.cuisine||(e.type!=="restaurant"?e.type:""),d,quality,score,importance});
    }
  }catch{}
- const list=[...seen.values()].sort((a,b)=>a.score-b.score).slice(0,10)
-  .sort((a,b)=>a.d-b.d);
+ const all=[...seen.values()];
+ // 前2名優選：不以距離，依品質分+importance 選在地口碑
+ const featured=[...all].sort((a,b)=>(b.quality+b.importance*10000)-(a.quality+a.importance*10000)||a.d-b.d).slice(0,2)
+  .map(p=>({...p,featured:true,stars:p.quality>=8?5:p.quality>=6?4.5:p.quality>=4?4:p.quality>=2?3.5:3}));
+ const rest=all.filter(p=>!featured.some(x=>x.name===p.name&&x.lat===p.lat)).sort((a,b)=>a.score-b.score).slice(0,8).sort((a,b)=>a.d-b.d);
+ const list=[...featured,...rest];
  if(!list.length)throw new Error("Nominatim no results");
  return list;
 }
 export function foodFlex(list){
- return {type:"flex",altText:"附近美食推薦",contents:{type:"carousel",contents:list.map(p=>({type:"bubble",hero:{type:"image",url:p.img||osmTileUrl(p.lat,p.lng),size:"full",aspectRatio:"20:13",aspectMode:"cover"},body:{type:"box",layout:"vertical",spacing:"sm",contents:[
+ return {type:"flex",altText:"附近美食推薦",contents:{type:"carousel",contents:list.map(p=>({type:"bubble",...(p.featured?{styles:{body:{backgroundColor:"#FFF8E1"},footer:{backgroundColor:"#FFF3C4"}}}:{}),hero:{type:"image",url:p.img||osmTileUrl(p.lat,p.lng),size:"full",aspectRatio:"20:13",aspectMode:"cover"},body:{type:"box",layout:"vertical",spacing:"sm",contents:[
+  ...(p.featured?[{type:"text",text:`⭐ 在地推薦 ${"★".repeat(Math.floor(p.stars))}${p.stars%1?"☆":""} ${p.stars}（口碑評分，非Google評分）`,weight:"bold",size:"sm",color:"#F57F17",wrap:true}]:[]),
   {type:"text",text:`🍜 ${p.name}`,weight:"bold",size:"lg",wrap:true},
   {type:"text",text:`📍 ${p.d<1000?Math.round(p.d)+"m":(p.d/1000).toFixed(1)+"km"}${p.cls?"・"+p.cls:""}`,size:"sm",color:"#D84315",weight:"bold"},
   ...(p.address?[{type:"text",text:p.address,size:"xs",color:"#666666",wrap:true}]:[]),
   ...(p.open?[{type:"text",text:`🕐 ${String(p.open).slice(0,80)}`,size:"xs",color:"#888888",wrap:true}]:[]),
   ...(p.phone?[{type:"text",text:`📞 ${p.phone}`,size:"xs",color:"#888888"}]:[])]},
-  footer:{type:"box",layout:"vertical",contents:[{type:"button",style:"primary",color:"#D84315",action:{type:"uri",label:"🧭 導航去",uri:`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}}]}}))}};
+  footer:{type:"box",layout:"vertical",contents:[{type:"button",style:"primary",color:p.featured?"#F9A825":"#D84315",action:{type:"uri",label:"🧭 導航去",uri:`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}}]}}))}};
 }

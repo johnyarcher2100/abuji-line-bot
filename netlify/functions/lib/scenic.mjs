@@ -29,26 +29,30 @@ export async function findScenic(lat,lng){
     const importance=Number(e.importance)||0;
     const score=d-quality*400-importance*300000;
     const address=String(e.display_name||"").split(",").slice(1).map(s=>s.trim()).filter(Boolean).join("");
-    seen.set(key,{name,lat:la,lng:lo,address,img:heroImage(e,la,lo),cls:e.type||"",d,quality,score});
+    seen.set(key,{name,lat:la,lng:lo,address,img:heroImage(e,la,lo),cls:e.type||"",d,quality,score,importance});
    }
   }catch{}
  }
- const list=[...seen.values()].filter(p=>p.quality>=2).sort((a,b)=>a.score-b.score).slice(0,10)
-  .sort((a,b)=>a.d-b.d);
+ const all=[...seen.values()].filter(p=>p.quality>=2);
+ const featured=[...all].sort((a,b)=>(b.quality+b.importance*10000)-(a.quality+a.importance*10000)||a.d-b.d).slice(0,2)
+  .map(p=>({...p,featured:true,stars:p.quality>=8?5:p.quality>=6?4.5:p.quality>=4?4:p.quality>=2?3.5:3}));
+ const rest=all.filter(p=>!featured.some(x=>x.name===p.name&&x.lat===p.lat)).sort((a,b)=>a.score-b.score).slice(0,8).sort((a,b)=>a.d-b.d);
+ const list=[...featured,...rest];
  if(!list.length)throw new Error("Nominatim scenic no results");
  return list;
 }
 export function scenicFlex(list){
  return {type:"flex",altText:"附近景點推薦",contents:{type:"carousel",contents:list.map(p=>({
-  type:"bubble",
+  type:"bubble",...(p.featured?{styles:{body:{backgroundColor:"#FFF8E1"},footer:{backgroundColor:"#FFF3C4"}}}:{}),
   hero:{type:"image",url:p.img||osmTileUrl(p.lat,p.lng),size:"full",aspectRatio:"20:13",aspectMode:"cover"},
   body:{type:"box",layout:"vertical",spacing:"sm",contents:[
+   ...(p.featured?[{type:"text",text:`⭐ 在地推薦 ${"★".repeat(Math.floor(p.stars))}${p.stars%1?"☆":""} ${p.stars}（口碑評分，非Google評分）`,weight:"bold",size:"sm",color:"#F57F17",wrap:true}]:[]),
    {type:"text",text:`🏞️ ${p.name}`,weight:"bold",size:"lg",wrap:true},
    {type:"text",text:`📍 ${p.d<1000?Math.round(p.d)+"m":(p.d/1000).toFixed(1)+"km"}${p.cls?"・"+p.cls:""}`,size:"sm",color:"#2E7D32",weight:"bold"},
    ...(p.address?[{type:"text",text:p.address,size:"xs",color:"#666666",wrap:true}]:[]),
   ]},
   footer:{type:"box",layout:"vertical",contents:[
-   {type:"button",style:"primary",color:"#2E7D32",action:{type:"uri",label:"🧭 導航去",uri:`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}},
+   {type:"button",style:"primary",color:p.featured?"#F9A825":"#2E7D32",action:{type:"uri",label:"🧭 導航去",uri:`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}},
   ]},
  }))}};
 }
