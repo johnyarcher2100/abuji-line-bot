@@ -66,17 +66,33 @@ export async function fetchBoxOfficeTop10() {
         totalAmounts: Number(m.TotalAmounts) || 0,
       }));
     if (!list.length) throw new Error("TFAI empty list");
+    // 近期熱播：近 60 天上映且累計票房前 3（全國熱播，非個別影院場次；不足 3 部放寬 180 天）
+    const endMs = Date.parse(fmtDate(j.End)) || Date.now();
+    const recent = (days) => [...(j.List || [])]
+      .filter((m) => m && m.Name && m.ReleaseDate &&
+        endMs - Date.parse(fmtDate(m.ReleaseDate)) >= 0 &&
+        endMs - Date.parse(fmtDate(m.ReleaseDate)) <= days * 864e5)
+      .sort((a, b) => (Number(b.Amounts) || 0) - (Number(a.Amounts) || 0))
+      .slice(0, 3)
+      .map((m) => ({ name: String(m.Name).trim(), releaseDate: fmtDate(m.ReleaseDate), amounts: Number(m.Amounts) || 0 }));
+    let hot = recent(60);
+    if (hot.length < 3) hot = recent(180);
     if ((process.env.TMDB_API_KEY || "").trim()) {
       const infos = await Promise.allSettled(list.map((m) => tmdbInfo(m.name)));
       infos.forEach((res, i) => {
         if (res.status === "fulfilled" && res.value) Object.assign(list[i], res.value);
       });
     }
-    const data = { start: fmtDate(j.Start), end: fmtDate(j.End), list };
+    const data = { start: fmtDate(j.Start), end: fmtDate(j.End), list, hot };
     boxCache = { at: Date.now(), data };
     return data;
   })();
   try { return await boxPromise; } finally { boxPromise = null; }
+}
+
+// 近期熱播 3 部（失敗回空陣列，不擋電影院卡）
+export async function fetchHotMovies() {
+  try { return (await fetchBoxOfficeTop10()).hot || []; } catch { return []; }
 }
 
 export function boxOfficeFlex(data) {
@@ -151,7 +167,7 @@ export async function findCinemas(lat, lng) {
   return list;
 }
 
-export function cinemaFlex(list) {
+export function cinemaFlex(list, hot = []) {
   return {
     type: "flex",
     altText: "附近電影院",
@@ -164,7 +180,12 @@ export function cinemaFlex(list) {
           { type: "text", text: `📍 ${p.d < 1000 ? Math.round(p.d) + "m" : (p.d / 1000).toFixed(1) + "km"}`, size: "xl", weight: "bold", color: "#6A1B9A" },
           ...(p.address ? [{ type: "text", text: p.address, size: "xs", color: "#666666", wrap: true }] : []),
           ...(p.phone ? [{ type: "text", text: `📞 ${p.phone}`, size: "xs", color: "#888888" }] : []),
-          { type: "text", text: "🎟️ 場次/座位請點官方連結查看", size: "xs", color: "#888888", wrap: true },
+          ...(hot.length ? [
+            { type: "separator", margin: "md" },
+            { type: "text", text: "🔥 近期熱播（全國）", size: "sm", weight: "bold", color: "#B71C1C", margin: "md" },
+            ...hot.map((m, i) => ({ type: "text", text: `${i + 1}. ${m.name}`, size: "sm", weight: "bold", wrap: true })),
+            { type: "text", text: "全國熱播片單，非本影院場次；場次請點官方連結", size: "xs", color: "#888888", wrap: true },
+          ] : [{ type: "text", text: "🎟️ 場次/座位請點官方連結查看", size: "xs", color: "#888888", wrap: true }]),
         ] },
         footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
           { type: "button", style: "primary", color: "#6A1B9A",

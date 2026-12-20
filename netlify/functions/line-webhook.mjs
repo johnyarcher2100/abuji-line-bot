@@ -42,7 +42,7 @@ import { findScenic, scenicFlex } from "./lib/scenic.mjs";
 import { findConvenience, convenienceFlex } from "./lib/convenience.mjs";
 import { askAi, transcribeAudio } from "./lib/ai.mjs";
 import { geocodeAddress, garbageReport } from "./lib/garbage.mjs";
-import { fetchBoxOfficeTop10, boxOfficeFlex, findCinemas, cinemaFlex } from "./lib/movie.mjs";
+import { fetchBoxOfficeTop10, boxOfficeFlex, findCinemas, cinemaFlex, fetchHotMovies } from "./lib/movie.mjs";
 
 const SECRET = process.env.LINE_CHANNEL_SECRET;
 const TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
@@ -895,10 +895,13 @@ export default async (req, context) => {
         }
         if (intent === "movie") {
           try {
-            const cinemas = await findCinemas(event.message.latitude, event.message.longitude);
+            const [cinemas, hot] = await Promise.all([
+              findCinemas(event.message.latitude, event.message.longitude),
+              fetchHotMovies(),
+            ]);
             await replyMessages(event.replyToken, [
-              { type: "text", text: `🎬 附近電影院 ${cinemas.length} 間（依距離排序，場次/座位請點官方連結查看）：` },
-              cinemaFlex(cinemas),
+              { type: "text", text: `🎬 附近電影院 ${cinemas.length} 間（依距離排序，卡內附全國近期熱播，場次請點官方連結）：` },
+              cinemaFlex(cinemas, hot),
             ], "life");
           } catch (e) { console.error("cinema failed", e.message); await reply(event.replyToken, "🎬 附近目前查不到電影院，換個位置再試試。", "life"); }
           return;
