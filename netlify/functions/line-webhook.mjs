@@ -42,6 +42,7 @@ import { findScenic, scenicFlex } from "./lib/scenic.mjs";
 import { findConvenience, convenienceFlex } from "./lib/convenience.mjs";
 import { askAi, transcribeAudio } from "./lib/ai.mjs";
 import { geocodeAddress, garbageReport } from "./lib/garbage.mjs";
+import { fetchBoxOfficeTop10, boxOfficeFlex, findCinemas, cinemaFlex } from "./lib/movie.mjs";
 
 const SECRET = process.env.LINE_CHANNEL_SECRET;
 const TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
@@ -67,6 +68,7 @@ function quickReplyItems(context = "default") {
     life: [
       { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" },
       { label: "🔥 熱門影片", text: "熱門影片" }, { label: "🎟️ Coupon", text: "coupon" }, { label: "🚛 垃圾車", text: "垃圾車" },
+      { label: "🎬 電影情報站", text: "電影情報站" },
     ],
     travel: [
       { label: "🔥 熱門影片", text: "熱門影片" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "🏕️ 露營趣", text: "露營趣" },
@@ -891,6 +893,16 @@ export default async (req, context) => {
           } catch(e){ console.error("garbage loc failed",e.message); await reply(event.replyToken,"🚛 垃圾車查詢失敗，請稍後再試。","life"); }
           return;
         }
+        if (intent === "movie") {
+          try {
+            const cinemas = await findCinemas(event.message.latitude, event.message.longitude);
+            await replyMessages(event.replyToken, [
+              { type: "text", text: `🎬 附近電影院 ${cinemas.length} 間（依距離排序，場次/座位請點官方連結查看）：` },
+              cinemaFlex(cinemas),
+            ], "life");
+          } catch (e) { console.error("cinema failed", e.message); await reply(event.replyToken, "🎬 附近目前查不到電影院，換個位置再試試。", "life"); }
+          return;
+        }
         if (intent === "scenic" || intent === "food") {
           const [foodR, scenicR] = await Promise.allSettled([
             findFood(event.message.latitude, event.message.longitude),
@@ -930,7 +942,7 @@ export default async (req, context) => {
         const userId = event.source?.userId || "";
         const rawText = normalize(event.message.text);
         // 選單/功能指令優先於所有等待狀態：先清掉位置意圖，避免之後傳位置被舊意圖誤判
-        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址"];
+        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院"];
         const isMenuCommand = MENU_COMMANDS.includes(rawText);
         if (isMenuCommand && userId && !["找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位"].includes(rawText)) {
           try { const db=getClient(); const prev=await getState(db,userId).catch(()=>null);
@@ -973,6 +985,37 @@ export default async (req, context) => {
           return;
         }
 
+        if (["電影情報站", "電影", "看電影"].includes(rawText)) {
+          await replyMessages(event.replyToken, [{
+            type: "text",
+            text: "🎬 電影情報站：看台灣票房 TOP10（2016 以來累計，週更新），或傳位置找附近電影院（場次/售票連官方頁）：",
+            quickReply: { items: [
+              { type: "action", action: { type: "message", label: "🏆 票房TOP10", text: "票房TOP10" } },
+              { type: "action", action: { type: "message", label: "🎬 附近電影院", text: "附近電影院" } },
+            ] },
+          }], false);
+          return;
+        }
+        if (["票房TOP10", "票房top10", "票房Top10", "票房", "電影票房"].includes(rawText)) {
+          try {
+            const data = await fetchBoxOfficeTop10();
+            await replyMessages(event.replyToken, [
+              { type: "text", text: `🏆 台灣票房 TOP10（${data.start} 以來累計，資料至 ${data.end}，來源：國家電影及視聽文化中心）：` },
+              boxOfficeFlex(data),
+            ], "life");
+          } catch (e) { console.error("box office failed", e.message); await reply(event.replyToken, "🎬 票房資料暫時查不到，請稍後再試。", "life"); }
+          return;
+        }
+        if (["附近電影院", "電影院", "找電影院"].includes(rawText)) {
+          try { const db=getClient(); await ensureStickerUser(db,userId); const prev=await getState(db,userId).catch(()=>null);
+            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"movie"}); } catch {}
+          await replyMessages(event.replyToken, [{
+            type: "text",
+            text: "🎬 傳位置，給你附近 10 間電影院（距離/地址/導航，場次請點官方連結）：",
+            quickReply: { items: [{ type: "action", action: { type: "location", label: "📍 傳送位置" } }] },
+          }], false);
+          return;
+        }
         if (["垃圾車","換住址"].includes(rawText) && userId) {
           try {
             const db=getClient(); await ensureStickerUser(db,userId);
@@ -1135,7 +1178,7 @@ export default async (req, context) => {
         if (data === "切換到生活助手") {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
             if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
-          await reply(event.replyToken, "🏞️ 生活助手：找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、Coupon。", "life");
+          await reply(event.replyToken, "🏞️ 生活助手：找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、電影情報站（票房/附近影院）、Coupon。", "life");
           return;
         }
         if (data === "切換到旅遊頻道") {
