@@ -1,14 +1,18 @@
-// 阿布吉 AI 客服（MiniMax）
-// 文字：POST https://api.minimax.io/v1/text/chatcompletion_v2（官方文件）
+// 阿布吉 AI 客服
+// 文字優先：中轉站 https://tbnx.plus7.plus/v1/chat/completions（NEW_API_KEY，生圖同金鑰）
+//   模型清單 2026-12-20 查證：gpt-5.6-luna 最便宜（ratio 0.1，default 分組），
+//   備援 gpt-5.4-mini（0.375）；可用 env AI_CHAT_MODEL 覆寫。
+// 文字備援：MiniMax POST https://api.minimax.io/v1/text/chatcompletion_v2
+//   （2026-12-20 實測 2056 Token Plan 用量上限，故只作備援）
 // 語音：POST https://api.minimax.io/v1/speech_to_text，model asr-1.0
 //   官方文件註明 ASR 需 Pay-as-you-go 或 M Plan；方案不含時會回錯誤，
 //   呼叫端據此改回文字引導，不讓用戶沒回覆。
-// 金鑰只讀 Netlify env MINIMAX_API_KEY，不寫進程式碼、不進 log。
+// 金鑰只讀 Netlify env NEW_API_KEY / MINIMAX_API_KEY，不寫進程式碼、不進 log。
 
 const SYSTEM_PROMPT = `你是「阿布吉」LINE 官方帳號的客服助理，用繁體中文、親切簡短地回答（最多 120 字）。
 阿布吉的功能只有以下這些，回答與引導只能圍繞這些，不要編造沒有的功能、價格或連結：
 🎨 貼圖專區：做貼圖（一次生成一組 12 張，點「🎨 做貼圖」開始）、我的貼圖（查看/入選/剔除）、打包區（滿 40 張選主圖標籤自動打包 zip 下載）、貼圖教學（點「📖 貼圖教學」看教學頁）。
-🏞️ 生活助手：找停車（點「🅿️ 找停車」傳位置，找附近有空位停車場＋便利商店，含價格與當日最高價）、找景點（點「🏞️ 找景點」傳位置，找附近美食＋景點各 10 個）、熱門影片（愛旅行/小教室/居家改造/學料理/露營趣/熱門影片六分類）、Coupon（點「🎟️ Coupon」輸入密碼看優惠券錢包）。
+🏞️ 生活助手：找停車（點「🅿️ 找停車」傳位置，找附近有空位停車場＋便利商店，含價格與當日最高價）、找景點（點「🏞️ 找景點」傳位置，找附近美食＋景點各 10 個）、垃圾車（點「🚛 垃圾車」查班表）、電影情報站（點「🎬 電影情報站」看票房/附近影院）、法拍屋（點「🏠 法拍屋」傳位置，看預計開拍 2-4 拍點交物件＋近期透天成交參考，底價以法院公告為準）、旅遊票券（Klook）、熱門影片（愛旅行/小教室/居家改造/學料理/露營趣/熱門影片六分類）、Coupon（點「🎟️ Coupon」輸入密碼看優惠券錢包）。
 上方圖文選單可切換「貼圖專區／生活助手」；輸入「功能」隨時叫出選單。
 規則：引導用戶點對應按鈕或輸入對應關鍵字；不要詢問或透露任何密碼、金鑰；不要提貴賓專區的答案；與阿布吉無關的問題，禮貌說明你只能協助阿布吉功能並引導回選單。`;
 
@@ -22,11 +26,60 @@ async function fetchWithTimeout(url, options, ms) {
   }
 }
 
+function cleanOut(s) {
+  return String(s || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+}
+
+// 中轉站文字模型（OpenAI 相容）
+async function askRelay(text) {
+  const key = (process.env.NEW_API_KEY || "").trim();
+  if (!key) return null;
+  const models = [...new Set([
+    (process.env.AI_CHAT_MODEL || "").trim(),
+    "gpt-5.6-luna",
+    "gpt-5.4-mini",
+  ].filter(Boolean))];
+  for (const model of models) {
+    try {
+      const res = await fetchWithTimeout(
+        "https://tbnx.plus7.plus/v1/chat/completions",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: "system", content: SYSTEM_PROMPT },
+              { role: "user", content: text },
+            ],
+            max_tokens: 300,
+            temperature: 0.7,
+          }),
+        },
+        model === models[0] ? 6000 : 4000
+      );
+      const data = await res.json().catch(() => null);
+      const out = cleanOut(data?.choices?.[0]?.message?.content);
+      if (res.ok && out) {
+        console.log("[ai] chat ok relay", model);
+        return out.slice(0, 1000);
+      }
+      console.error("[ai] chat failed relay", model, res.status, data?.error?.message?.slice(0, 120) || "");
+    } catch (err) {
+      console.error("[ai] chat failed relay", model, err.name === "AbortError" ? "timeout" : err.message);
+    }
+  }
+  return null;
+}
+
 // 回傳 AI 回答文字；任何失敗回 null，呼叫端改用原 fallback
 export async function askAi(userText) {
-  const key = (process.env.MINIMAX_API_KEY || "").trim();
   const text = String(userText || "").trim().slice(0, 500);
-  if (!key || !text) return null;
+  if (!text) return null;
+  const relay = await askRelay(text);
+  if (relay) return relay;
+  const key = (process.env.MINIMAX_API_KEY || "").trim();
+  if (!key) return null;
   const model = (process.env.MINIMAX_CHAT_MODEL || "MiniMax-M3.1-Flash").trim();
   try {
     const res = await fetchWithTimeout(
@@ -47,12 +100,12 @@ export async function askAi(userText) {
           temperature: 0.7,
         }),
       },
-      8000
+      5000
     );
     const data = await res.json().catch(() => null);
     const status = data?.base_resp?.status_code;
     if (!res.ok || (status !== undefined && status !== 0)) {
-      console.error("[ai] chat failed", res.status, status, data?.base_resp?.status_msg || "");
+      console.error("[ai] chat failed minimax", res.status, status, data?.base_resp?.status_msg || "");
       return null;
     }
     let out = data?.choices?.[0]?.message?.content || "";
@@ -61,10 +114,10 @@ export async function askAi(userText) {
       console.error("[ai] chat empty content", model);
       return null;
     }
-    console.log("[ai] chat ok", model);
+    console.log("[ai] chat ok minimax", model);
     return out.slice(0, 1000);
   } catch (err) {
-    console.error("[ai] chat failed", err.name === "AbortError" ? "timeout" : err.message);
+    console.error("[ai] chat failed minimax", err.name === "AbortError" ? "timeout" : err.message);
     return null;
   }
 }
