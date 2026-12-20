@@ -58,8 +58,12 @@ export function pickStickerExpressions(count = STICKERS_PER_SET, random = Math.r
 // 主角範例只示範「固定設定」的方法，不是把每個主角都套成同一個女孩；
 // 畫風跟著用戶選的風格走（可愛風才是 3D chibi，動漫/像素/簡約各走各的），
 // 不要在這裡再強制 3D，否則會跟用戶選的風格互相打架。
-const PHOTO_BIBLE = "CRITICAL PHOTO IDENTITY LOCK: ignore and override any animal, dog, Shiba, cat or creature wording anywhere else in this prompt or style. The protagonist is a HUMAN person only, never an animal. " +
-  "CRITICAL PHOTO IDENTITY: the protagonist is the real person in the reference photo. Preserve their face as realistically as possible: same face shape, eyes, nose, mouth, hairstyle and skin tone, clearly recognizable as that person. Never turn the person into an animal, never add animal ears, fur, snout or tail. Only the body proportions, outfit, pose, expression and sticker rendering follow the selected style; the face stays faithful and realistic.";
+// 照片 prompt 只用正向描述、絕不出現任何動物字眼：否定詞（never animal/dog/cat…）
+// 會把動物概念種進模型（negation priming），2026-12-20 實測照片仍生出動物即與此有關。
+const PHOTO_BIBLE = "CRITICAL PHOTO IDENTITY: the protagonist in every sticker is the real human person in the attached reference photo, and only that person. " +
+  "Preserve their face faithfully and realistically: same face shape, eyes, nose, mouth, hairstyle, age impression and skin tone, clearly recognizable as that exact person. " +
+  "The character has a human head with human hair, a human body, human arms and hands, and wears human clothing. " +
+  "Only the body proportions, outfit, pose, expression and sticker rendering follow the selected style; the human face stays faithful to the reference photo.";
 const CHARACTER_BIBLE = "CRITICAL: the protagonist is EXACTLY what the user subject says and nothing else. If the subject is a small robot, draw a small robot; if a cat, a cat; never substitute a human or any other character. If the protagonist is an animal or creature (dinosaur, cat, dog, otter, ghost, bubble tea), the body must clearly be that creature with its species features (for a dinosaur: dinosaur head, tail, spikes, claws), never a human child with ears. Outfit and accessories are worn BY that creature, they never change its species. Invent one complete consistent design for THAT protagonist (face, hairstyle or fur or metal body, signature accessory, outfit, main colors, proportions) and keep it identical in every sticker. Rendered in the selected style.";
 
 // ── Supabase（沿用 coupon 的 client 介面：select/insert/upsert/update）──
@@ -131,17 +135,17 @@ export async function consumeQuota() { /* 不扣額度 */ }
 // 失敗就拋錯讓這組標 failed，不要默默生錯主角。
 // 照片模式主角鎖定：subject 混入舊動物主角（柴犬/喵星人等）一律換成真人照片主角，
 // 風格若是擬人動物也中和掉，避免 prompt 互相打架生出動物。
-const ANIMAL_SUBJECT_RE = /戲精柴犬|傲嬌喵星人|軟爛水獺|暴走小恐龍|百變小幽靈|珍奶小萌物|柴犬|喵星人|水獺|恐龍/;
+const ANIMAL_SUBJECT_RE = /戲精柴犬|傲嬌喵星人|軟爛水獺|暴走小恐龍|百變小幽靈|珍奶小萌物|柴犬|喵星人|水獺|恐龍|貓|狗|犬|兔|熊|豬|狐|狼|虎|獅|猴|鼠|鳥|魚|幽靈|珍奶|精靈|翅膀|尾巴|獸|animal|dog|cat|shiba|rabbit|bear|fox|wolf|tiger|monkey|ghost|creature|pet/i;
 export function photoSafeSubject(subject) {
-  if (!subject || ANIMAL_SUBJECT_RE.test(subject)) {
-    const rest = String(subject || "").split("，").filter((x) => x && !ANIMAL_SUBJECT_RE.test(x));
-    return ["照片裡的真人主角（照參考照片的長相、髮型固定設計）", ...rest].join("，");
-  }
-  return subject;
+  // 照片模式一律以固定真人主角開頭；其餘片段（裝扮/場景）逐段過濾，
+  // 含任何動物/生物字眼的片段整段丟棄，不讓它進 prompt。
+  const rest = String(subject || "").split("，")
+    .filter((x) => x && !ANIMAL_SUBJECT_RE.test(x) && !/照片|真人主角|參考照片/.test(x));
+  return ["照片裡的真人主角（照參考照片的長相、髮型固定設計）", ...rest].join("，");
 }
 function photoSafeStylePrompt(styleKey, prompt) {
   return styleKey === "animal"
-    ? "cute expressive sticker style with human emotions and gestures, playful daily interaction energy (the protagonist stays the human person in the reference photo, never an animal)"
+    ? "cute expressive sticker style with human emotions and gestures, playful daily interaction energy (the protagonist stays the human person in the reference photo)"
     : prompt;
 }
 async function relayEditImage(base, apiKey, prompt, size, photoUrl, fetchImpl) {
@@ -151,20 +155,34 @@ async function relayEditImage(base, apiKey, prompt, size, photoUrl, fetchImpl) {
   if (!buf.length) throw new Error("reference photo empty");
   // 上傳照片原始 bytes 多為 JPEG、卻以 .png 路徑存放；送 edits 前轉成真 PNG，
   // 避免中轉站因格式不符默默忽略參考圖、只照文字亂生主角。轉失敗就拋錯明示。
+  let meta;
   try {
     const sharp = (await import("sharp")).default;
-    buf = await sharp(buf).rotate().png().toBuffer();
+    // 縮到最長邊 1024：原照太大中轉站可能丟棄或截斷；真 PNG、MIME 與 bytes 一致。
+    buf = await sharp(buf).rotate()
+      .resize(1024, 1024, { fit: "inside", withoutEnlargement: true }).png().toBuffer();
+    meta = await sharp(buf).metadata();
   } catch (e) { throw new Error(`reference photo convert failed: ${e.message}`); }
+  if (!buf.length || buf.subarray(1, 4).toString() !== "PNG") {
+    throw new Error("reference photo is not a valid PNG after convert");
+  }
+  // 單張參考圖欄位名用 image（OpenAI 官方 + New API 原始碼慣例）；
+  // gpt-image-2 不傳 input_fidelity / response_format（官方明說省略，傳了可能 400）。
+  // 不手動設 Content-Type，讓 fetch 自動帶 multipart boundary。
   const form = new FormData();
   form.append("model", "gpt-image-2");
   form.append("prompt", prompt);
-  form.append("size", size);
-  form.append("n", "1");
   form.append("image", new Blob([buf], { type: "image/png" }), "reference.png");
-  console.log("[sticker] relay edits with reference photo", buf.length, "bytes");
+  form.append("size", size);
+  form.append("quality", "high");
+  form.append("n", "1");
+  form.append("output_format", "png");
+  console.log("[sticker] relay edits with reference photo", buf.length, "bytes",
+    `${meta.width}x${meta.height}`, "fields=model,prompt,image,size,quality,n,output_format",
+    "promptLen=", prompt.length);
   const res = await fetchImpl(`${base}/v1/images/edits`, {
     method: "POST", headers: { Authorization: `Bearer ${apiKey}` }, body: form });
-  return parseImageResponse(res);
+  return parseImageResponse(res, { expectReference: true });
 }
 
 export async function generateStickers({ style, subject, photoUrl = null, fetchImpl = fetch }) {
@@ -209,9 +227,17 @@ export async function generateStickers({ style, subject, photoUrl = null, fetchI
   return urls;
 }
 
-async function parseImageResponse(res) {
+async function parseImageResponse(res, { expectReference = false } = {}) {
   if (!res.ok) throw new Error(`Relay ${res.status}: ${await res.text()}`);
   const data = await res.json();
+  // 判讀參考圖有沒有真的進上游：usage.input_tokens_details.image_tokens > 0 才算吃到。
+  // 有 usage 卻是 0 = 中轉站把圖丟了，這時寧可明示失敗，也不要交付生錯主角的圖。
+  const imageTokens = data?.usage?.input_tokens_details?.image_tokens;
+  console.log("[sticker] relay usage image_tokens=", imageTokens ?? "n/a",
+    "input_tokens=", data?.usage?.input_tokens ?? "n/a");
+  if (expectReference && imageTokens === 0) {
+    throw new Error("中轉站沒有吃到參考照片（usage image_tokens=0），已停止交付以免生錯主角");
+  }
   const item = data?.data?.[0];
   const imgOut = (data?.output || []).find((o) => o.type === "image_generation_call");
   const url = (imgOut?.result ? `data:image/png;base64,${imgOut.result}` : null)
@@ -570,13 +596,15 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, fe
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
   const s = STYLES[style] || STYLES.korean;
   const sheetTexts = [...MEME_TEXTS].sort(() => Math.random() - 0.5).slice(0, 12);
-  const prompt = `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white background. ` +
-    `PROTAGONIST (must be exactly this): ${subject}. ${photoUrl ? PHOTO_BIBLE : CHARACTER_BIBLE} Subject again: ${subject}. Style: ${photoUrl ? photoSafeStylePrompt(style, s.prompt) : s.prompt}. Rich expressive character design. ` +
+  const prompt = (photoUrl ? `${PHOTO_BIBLE} ` : "") +
+    `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white background. ` +
+    `PROTAGONIST (must be exactly this): ${subject}. ${photoUrl ? "" : CHARACTER_BIBLE} Subject again: ${subject}. Style: ${photoUrl ? photoSafeStylePrompt(style, s.prompt) : s.prompt}. Rich expressive character design. ` +
     `Keep the exact same character identity in every cell: identical face outline, eyes, mouth style, body proportions, clothing, accessories, main colors and line style. Change only the facial expression and body pose per cell. ` +
     `Each cell contains exactly one complete character, centered, with generous white space around it, never touching neighboring cells, never cropped. ` +
     `No grid lines, no borders, no shadows, no background scenery, no extra characters, no merged characters. ` +
     `Design like a best-selling LINE sticker set: emotional resonance (this is so me), chat practicality, humor and contrast, relationship warmth, huge readable expressions, short text only, one consistent character with varied poses/props/framing, and memorable signature gags. Mix strong and mild emotions, positive and negative. Not every cell has text. The 12 cells are funny everyday chat scenarios with meme energy. Each cell: exaggerated expression, different body pose, a simple prop, matching effects, and ONLY the short text in VERY LARGE bold round cute font, with the text layout VARIED in every cell like a professional sticker set: mix vertical text on the left, vertical text on the right, horizontal text on top, horizontal text at the bottom, diagonal tilted text, text curved around the character, and speech-bubble text; vary text size and color per cell to match the emotion. No two neighboring cells should place text the same way. NEVER draw any numbers, scene descriptions, captions or small text. Vary the camera angle and framing in every cell so they do not all look the same: mix close-up face shots, full-body shots, side views, top-down views, low-angle views, character peeking from an edge, character lying down, back view turning around. Cells in reading order: celebrating with jump, text: 太好了！; hiding under blanket lying flat, text: 我只想躺平; hugging knees staring at phone close-up, text: 在線等，急！！; starry eyes double thumbs up low angle, text: 超有料！！; winking OK hand sign close to camera, text: OK的啦！; sitting on ground holding bowl of dirt top-down, text: 吃土吧; peeking from under blanket edge, text: 躲好躲滿; holding notebook nodding side view, text: 懂了; laughing with tears holding belly, text: 太好笑了; pinching nose rolling eyes close-up, text: 別逼我出手; throwing hearts and flowers, text: 愛心攻擊; waving goodbye walking away back view, text: 掰掰. IMPORTANT: replace those example texts with these 12 varied meme texts in order, one per cell, never repeat the same text across sets: ${sheetTexts.join(" / ")}. ` +
-    `Composition: each character centered in its cell, full body visible, no cropping, occupying about 70% of the cell with generous padding. Lighting: soft even lighting, no shadows outside the character. Details: bold clean outlines, highly detailed, professional quality, consistent character size in all cells, suitable for cropping each cell to LINE sticker size (maximum 370x320). Constraints: no text other than the specified sticker text in each cell, no watermark, humorous and useful for everyday chat.`;
+    `Composition: each character centered in its cell, full body visible, no cropping, occupying about 70% of the cell with generous padding. Lighting: soft even lighting, no shadows outside the character. Details: bold clean outlines, highly detailed, professional quality, consistent character size in all cells, suitable for cropping each cell to LINE sticker size (maximum 370x320). Constraints: no text other than the specified sticker text in each cell, no watermark, humorous and useful for everyday chat.` +
+    (photoUrl ? ` FINAL REMINDER: all 12 cells show the same real human person from the attached reference photo, with that person's human face, hair and clothing in every cell.` : "");
   if (photoUrl) {
     console.log("[sticker] photo mode sheet: relay edits only");
     return relayEditImage(base, apiKey, prompt, "1536x1024", photoUrl, fetchImpl);
