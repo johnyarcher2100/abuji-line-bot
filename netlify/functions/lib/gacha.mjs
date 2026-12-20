@@ -9,9 +9,27 @@ export const GACHA_MAX_DONATE = 3;
 export const GACHA_BASE_DRAWS = 3;
 export const GACHA_DONOR_BONUS = 1;
 export const PHOTO_PROMPT_MARK = "照片裡的主角";
-
+// 真人照片標記不能只認一種寫法：舊版照片組 prompt 可能寫成其他說法，
+// 或生成時 subject 被舊動物主角覆蓋。凡出現照片主角相關字眼一律視為真人。
+export const PHOTO_PROMPT_MARKS = [
+  "【真人照片主角】", "照片裡的主角", "真人照片", "參考照片",
+  "照片主角", "用照片當主角", "照參考照片", "photo protagonist",
+];
 export function isPhotoPrompt(prompt) {
-  return String(prompt || "").includes(PHOTO_PROMPT_MARK);
+  const p = String(prompt || "");
+  return PHOTO_PROMPT_MARKS.some((m) => p.includes(m));
+}
+// 來源判定：photo=真人照片組、unknown=查不到組別或 prompt 為空（保守不可捐）、ok=可捐
+export async function prizeSourceStatus(db, donorId, path) {
+  const imgs = await db.select("sticker_images",
+    `storage_path=eq.${encodeURIComponent(path)}&select=set_id`).catch(() => []);
+  if (!imgs?.length) return "unknown";
+  const sets = await db.select("sticker_sets",
+    `id=eq.${encodeURIComponent(imgs[0].set_id)}&line_user_id=eq.${encodeURIComponent(donorId)}&select=prompt`).catch(() => []);
+  if (!sets?.length) return "unknown";
+  const prompt = String(sets[0].prompt || "").trim();
+  if (!prompt) return "unknown";
+  return isPhotoPrompt(prompt) ? "photo" : "ok";
 }
 export function drawLimit(hasDonated) {
   return GACHA_BASE_DRAWS + (hasDonated ? GACHA_DONOR_BONUS : 0);
@@ -98,16 +116,14 @@ export async function checkDonatable(db, userId, path) {
   if (!path || !path.startsWith(`${userId}/`) || path.includes("/pack/") ||
       path.split("/").pop().startsWith("photo-"))
     return { error: "🎁 這張貼圖不能捐贈喔，請從「🖼️ 我的貼圖」挑一張。" };
-  const [imgs, mine] = await Promise.all([
-    db.select("sticker_images", `storage_path=eq.${enc(path)}&select=set_id`),
+  const [source, mine] = await Promise.all([
+    prizeSourceStatus(db, userId, path),
     listMyDonations(db, userId),
   ]);
-  if (!imgs?.length) return { error: "🎁 找不到這張貼圖，可能已被入選打包或剔除了。" };
-  const sets = await db.select("sticker_sets",
-    `id=eq.${enc(imgs[0].set_id)}&line_user_id=eq.${enc(userId)}&select=prompt`);
-  if (!sets?.length) return { error: "🎁 只能捐自己做的貼圖喔。" };
-  if (isPhotoPrompt(sets[0].prompt))
+  if (source === "photo")
     return { error: "🎁 真人照片主角的貼圖不能當扭蛋獎品，保護你的肖像。挑一張非真人的吧！" };
+  if (source !== "ok")
+    return { error: "🎁 這張貼圖無法確認來源（可能是舊圖或紀錄不完整），為保護肖像不能捐贈。挑一張新做的非真人貼圖吧！" };
   const active = mine.filter((p) => p.status === "available");
   if (active.some((p) => p.source_path === path))
     return { error: "🎁 這張已經捐出去了，在獎品池裡等抽獎喔。" };
@@ -190,9 +206,17 @@ export async function drawPrize(db, userId, random = Math.random, webhookEventId
   if (used >= limit)
     return { error: `🎰 這場活動你已抽滿 ${limit} 次${donated ? "（含捐贈者多送的 1 次）" : ""}，下場活動再來！抽到的在「🎁 我的收藏」。`, limit, used };
   const claimedSources = collection.map((p) => p.source_path);
-  for (let attempt = 0; attempt < 5; attempt++) {
+  for (let attempt = 0; attempt < 10; attempt++) {
     const pool = await listAvailablePrizes(db);
     const prize = pickPrize(pool, userId, claimedSources, random);
+    // 安全網：已捐進池的真人照片獎品（舊版漏擋）抽獎前逐筆驗來源，
+    // 確認真人就下架 removed 換一張，絕不讓它被抽走。
+    if (prize && await prizeSourceStatus(db, prize.donor_id, prize.source_path).catch(() => "unknown") === "photo") {
+      await db.update("gacha_prizes", `id=eq.${enc(prize.id)}&status=eq.available`,
+        { status: "removed", updated_at: new Date().toISOString() }).catch(() => {});
+      console.error("[gacha] removed photo prize from pool", prize.id);
+      continue;
+    }
     if (!prize)
       return { error: pool.length
         ? "🎰 獎品池裡只剩你自己捐的（或你抽過的），等更多朋友捐獎品再抽！"

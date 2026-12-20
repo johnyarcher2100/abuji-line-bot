@@ -672,7 +672,8 @@ async function handleMyStickers(replyToken, userId, batch = false) {
       body: { type: "box", layout: "vertical", contents: [
         { type: "text", text: `貼圖 ${i + 1}`, weight: "bold", size: "md" },
         { type: "text", text: (prompt || "我的貼圖").slice(0, 80), size: "xs", color: "#888888", wrap: true }, // prompt 是長篇生成描述，截短讓 Flex 載入快
-        ...(isPhotoPrompt(prompt) ? [{ type: "text", text: "📸 真人照片貼圖不可捐扭蛋", size: "xs", color: "#CC6600", wrap: true }] : []),
+        ...(isPhotoPrompt(prompt) ? [{ type: "text", text: "📸 真人照片貼圖不可捐扭蛋", size: "xs", color: "#CC6600", wrap: true }]
+          : !String(prompt || "").trim() ? [{ type: "text", text: "🎁 無法確認來源，不可捐扭蛋", size: "xs", color: "#CC6600", wrap: true }] : []),
         ...(path && donatedPaths.has(path) ? [{ type: "text", text: "🎁 已捐出當扭蛋獎品", size: "xs", color: "#009944", wrap: true }] : []),
       ]},
       footer: { type: "box", layout: "vertical", spacing: "sm", contents: (() => {
@@ -681,7 +682,7 @@ async function handleMyStickers(replyToken, userId, batch = false) {
         ] : [
           { label: "✅ 入選", data: `sticker:packpick:${encodeURIComponent(path)}` }, // 無 displayText：不產生用戶泡泡，可在同一列連續入選不跳底
           { label: "🗑️ 剔除", data: `sticker:delete:${encodeURIComponent(path)}` },
-          ...(!isPhotoPrompt(prompt) && !donatedPaths.has(path)
+          ...(!isPhotoPrompt(prompt) && String(prompt || "").trim() && !donatedPaths.has(path)
             ? [{ label: "🎁 捐扭蛋獎品", data: `gacha:donate:${encodeURIComponent(path)}`, text: "捐出當扭蛋獎品" }] : []),
         ]) : [];
         const rows = [];
@@ -944,7 +945,10 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
     let rows;
     try {
       rows = await db.insert("sticker_sets",
-        { ...(fixedId ? { id: fixedId } : {}), line_user_id: userId, style, prompt: subject, image_count: 0, status: "generating" });
+        { ...(fixedId ? { id: fixedId } : {}), line_user_id: userId, style,
+          // 照片組在 prompt 存明確標記，捐贈檢查靠它擋真人（不靠 subject 寫法猜）
+          prompt: photoUrl ? `【真人照片主角】${subject}` : subject,
+          image_count: 0, status: "generating" });
     } catch (e) {
       if (fixedId && /409|duplicate|unique/i.test(e.message)) {
         console.log("[sticker] duplicate trigger skipped (same webhook event)", webhookEventId);
