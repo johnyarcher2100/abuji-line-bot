@@ -64,6 +64,35 @@ export async function hasDonated(db, userId) {
   return !!rows?.length;
 }
 
+// Pabbly 扭蛋通知：捐贈/抽獎成功後 POST 到 env 指定的 webhook（URL 只放 Netlify env，不寫進程式）。
+// env 未設直接跳過；短 timeout、失敗只 log 不拋錯，絕不擋主流程、不重試（避免重複扣抽獎次數）。
+export function pabblyGachaEnabled() {
+  return !!(process.env.PABBLY_GACHA_WEBHOOK_URL || "").trim();
+}
+export async function notifyPabblyGacha({ event, nickname, prize, session } = {}, fetchImpl = fetch) {
+  const url = (process.env.PABBLY_GACHA_WEBHOOK_URL || "").trim();
+  if (!url) return false;
+  try {
+    const res = await fetchImpl(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        time: new Date().toLocaleString("sv-SE", { timeZone: "Asia/Taipei" }),
+        event: String(event || ""),
+        nickname: String(nickname || "阿布吉朋友"),
+        prize: String(prize ?? ""),
+        session: String(session ?? ""),
+      }),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) { console.error("[gacha] pabbly notify failed", res.status); return false; }
+    return true;
+  } catch (e) {
+    console.error("[gacha] pabbly notify failed", e?.message || e);
+    return false;
+  }
+}
+
 // 驗證這張圖屬於用戶且不是照片主角；回傳 {ok} 或 {error}
 export async function checkDonatable(db, userId, path) {
   if (!path || !path.startsWith(`${userId}/`) || path.includes("/pack/") ||
@@ -149,7 +178,7 @@ export async function drawPrize(db, userId, random = Math.random, webhookEventId
     const donated0 = await hasDonated(db, userId).catch(() => false);
     const limit0 = drawLimit(donated0);
     const used0 = await countDraws(db, dup.draw.event_id, userId).catch(() => dup.draw.slot || 1);
-    return { prize: dup.prize, limit: limit0, used: used0,
+    return { prize: dup.prize, limit: limit0, used: used0, event_id: dup.draw.event_id,
       remaining: Math.max(0, limit0 - used0), duplicate: true };
   }
   const [settings, donated, collection] = await Promise.all([
@@ -186,7 +215,7 @@ export async function drawPrize(db, userId, random = Math.random, webhookEventId
       const dup2 = await findDrawByWebhookEvent(db, webhookEventId);
       if (dup2) {
         const used2 = await countDraws(db, settings.event_id, userId);
-        return { prize: dup2.prize, limit, used: used2,
+        return { prize: dup2.prize, limit, used: used2, event_id: settings.event_id,
           remaining: Math.max(0, limit - used2), duplicate: true };
       }
       // 同用戶併發抽獎搶同一個 slot：重算次數，滿了就擋、沒滿換下一格重試
@@ -195,7 +224,8 @@ export async function drawPrize(db, userId, random = Math.random, webhookEventId
         return { error: `🎰 這場活動你已抽滿 ${limit} 次${donated ? "（含捐贈者多送的 1 次）" : ""}，下場活動再來！抽到的在「🎁 我的收藏」。`, limit, used };
       continue;
     }
-    return { prize: claimed[0], limit, used: used + 1, remaining: limit - used - 1 };
+    return { prize: claimed[0], limit, used: used + 1, remaining: limit - used - 1,
+      event_id: settings.event_id };
   }
   return { error: "🎰 大家手速太快了，再按一次抽獎試試！", limit, used };
 }

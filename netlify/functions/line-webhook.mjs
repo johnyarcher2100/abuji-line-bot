@@ -49,7 +49,7 @@ import {
   GACHA_MAX_DONATE, isPhotoPrompt, getGachaSettings, setGachaOpen,
   listAvailablePrizes, listMyDonations, listMyCollection, countDraws,
   hasDonated, drawLimit, checkDonatable, donatePrize, withdrawPrize, drawPrize,
-  copyStickerObject,
+  copyStickerObject, pabblyGachaEnabled, notifyPabblyGacha,
 } from "./lib/gacha.mjs";
 
 const SECRET = process.env.LINE_CHANNEL_SECRET;
@@ -733,6 +733,11 @@ async function handleGachaPostback(replyToken, userId, data, webhookEventId = nu
     if (data === "gacha:draw") {
       const r = await drawPrize(db, userId, Math.random, webhookEventId);
       if (r.error) { await reply(replyToken, r.error, "sticker"); return; }
+      // Pabbly 通知：抽獎成功才送；LINE 重送的 duplicate 不重送，失敗只 log 不擋回覆
+      if (!r.duplicate && pabblyGachaEnabled())
+        await notifyPabblyGacha({ event: "抽獎", nickname: await gachaDonorLabel(userId),
+          prize: `${r.prize.id}（捐贈者：${r.prize.donor_label || "阿布吉朋友"}）`,
+          session: r.event_id || "" });
       const url = await signStickerImage(r.prize.storage_path).catch(() => null);
       const text = `🎉 恭喜抽到扭蛋貼圖！\n捐贈者：${r.prize.donor_label || "阿布吉朋友"}\n這場還可抽 ${r.remaining} 次。抽到的已收進「🏆 我的收藏」，可入選打包上架。`;
       if (!url) { await reply(replyToken, text, "sticker"); return; }
@@ -768,7 +773,15 @@ async function handleGachaPostback(replyToken, userId, data, webhookEventId = nu
       const path = decodeURIComponent(data.slice(15));
       const check = await checkDonatable(db, userId, path);
       if (check.error) { await reply(replyToken, check.error, "sticker"); return; }
-      await donatePrize(db, userId, path, await gachaDonorLabel(userId));
+      const donorLabel = await gachaDonorLabel(userId);
+      const donatedPrize = await donatePrize(db, userId, path, donorLabel);
+      // Pabbly 通知：捐贈成功才送，失敗只 log 不擋回覆；未開放活動時 session 標募集期
+      if (pabblyGachaEnabled()) {
+        const gs = await getGachaSettings(db).catch(() => null);
+        await notifyPabblyGacha({ event: "捐贈", nickname: donorLabel,
+          prize: donatedPrize?.id || "",
+          session: gs?.is_open && gs.event_id ? gs.event_id : "募集期" });
+      }
       await reply(replyToken,
         `🎁 捐贈成功！已捐 ${check.activeCount + 1}/${GACHA_MAX_DONATE} 張，活動時多送你 1 次抽獎。\n可直接在上方舊卡繼續入選/剔除/捐其他張，想看最新清單再點「🖼️ 我的貼圖」。`, "sticker");
       return;
