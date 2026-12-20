@@ -70,12 +70,13 @@ const TUTORIAL_URL = "https://muse.ai/s/a-bu-ji-zuo-tie-tu-jiao-xue-xnxa6xpf0aix
 function quickReplyItems(context = "default") {
   const sets = {
     sticker: [
-      { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" }, { label: "🎨 做貼圖", text: "做貼圖" }, { label: "🖼️ 我的貼圖", text: "我的貼圖" },
+      { label: "🎨 做貼圖", text: "做貼圖" }, { label: "🖼️ 我的貼圖", text: "我的貼圖" },
       { label: "📦 打包區", text: "打包區" }, { label: "🎰 扭蛋機", text: "扭蛋機" }, { label: "📖 貼圖教學", text: "貼圖教學" },
+      { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" },
     ],
     life: [
-      { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" },
-      { label: "🚛 垃圾車", text: "垃圾車" }, { label: "🎬 電影情報站", text: "電影情報站" }, { label: "🏠 法拍屋", text: "法拍屋" },
+      { label: "🏞️ 找景點", text: "找景點" }, { label: "🅿️ 找停車", text: "找停車" },
+      { label: "🚛 垃圾車", text: "垃圾車" }, { label: "🏠 法拍屋", text: "法拍屋" }, { label: "🎬 電影情報站", text: "電影情報站" },
     ],
     travel: [
       { label: "🔥 熱門影片", text: "熱門影片" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "🏕️ 露營趣", text: "露營趣" },
@@ -83,9 +84,9 @@ function quickReplyItems(context = "default") {
       { label: "🎟️ Coupon", text: "coupon" },
     ],
     video: [
-      { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "📚 小教室", text: "小教室" },
-      { label: "🏠 居家改造", text: "居家改造" }, { label: "🍳 學料理", text: "學料理" },
-      { label: "🏕️ 露營趣", text: "露營趣" }, { label: "🔥 熱門影片", text: "熱門影片" },
+      { label: "🔥 熱門影片", text: "熱門影片" }, { label: "✈️ 愛旅行", text: "愛旅行" },
+      { label: "🏕️ 露營趣", text: "露營趣" }, { label: "🏠 居家改造", text: "居家改造" },
+      { label: "🍳 學料理", text: "學料理" }, { label: "📚 小教室", text: "小教室" },
     ],
   };
   if (sets[context]) return sets[context].map((q) => ({
@@ -104,6 +105,15 @@ function quickReplyItems(context = "default") {
   });
 }
 
+function dedupeQuickReply(items) {
+  const seen = new Set();
+  return (items || []).filter((q) => {
+    const a = q.action || {};
+    const key = `${a.type}|${a.label}|${a.text || a.data || a.uri || ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key); return true;
+  }).slice(0, 13); // LINE Quick Reply 上限 13
+}
 // LINE API 卡住不要拖到函式逾時：回覆類 8 秒放棄（reply token 本來也只有約1分鐘）
 function lineFetch(url, opts = {}, ms = 8000) {
   return fetch(url, { ...opts, signal: AbortSignal.timeout(ms) });
@@ -122,7 +132,7 @@ async function reply(replyToken, text, withQuickReply = false) {
           type: "text",
           text,
           ...(withQuickReply
-            ? { quickReply: { items: quickReplyItems(typeof withQuickReply === "string" ? withQuickReply : "default") } }
+            ? { quickReply: { items: dedupeQuickReply(quickReplyItems(typeof withQuickReply === "string" ? withQuickReply : "default")) } }
             : {}),
         },
       ],
@@ -146,7 +156,7 @@ async function replyFlex(replyToken, flex, introText = null, context = "video") 
       messages: [
         ...(introText ? [{ type: "text", text: introText }] : []),
         // 輪播卡下方也附 Quick Reply，讓沒興趣的人有其他選項
-        { ...flex, quickReply: { items: quickReplyItems(context) } },
+        { ...flex, quickReply: { items: dedupeQuickReply(quickReplyItems(context)) } },
       ],
     }),
   });
@@ -157,11 +167,12 @@ async function replyFlex(replyToken, flex, introText = null, context = "video") 
 
 // 回覆多則訊息（可附 Quick Reply 在最後一則）
 async function replyMessages(replyToken, messages, withQuickReply = true) {
-  const msgs = messages.map((m, i) =>
-    withQuickReply && i === messages.length - 1
+  const msgs = messages.map((m, i) => {
+    const base = withQuickReply && i === messages.length - 1 && !m.quickReply
       ? { ...m, quickReply: { items: quickReplyItems(typeof withQuickReply === "string" ? withQuickReply : "default") } }
-      : m
-  );
+      : m;
+    return base.quickReply ? { ...base, quickReply: { items: dedupeQuickReply(base.quickReply.items) } } : base;
+  });
   const res = await lineFetch("https://api.line.me/v2/bot/message/reply", {
     method: "POST",
     headers: {
@@ -256,7 +267,7 @@ async function replyCouponLight(replyToken, text) {
   await replyMessages(replyToken, [{ type: "text", text,
     quickReply: { items: [
       { type: "action", action: { type: "message", label: "🎟️ 查看優惠券錢包", text: "coupon" } },
-      ...quickReplyItems().filter((q) => !/coupon|優惠券/i.test(q.action.label || "")),
+      ...quickReplyItems("travel").filter((q) => !/coupon|優惠券/i.test(q.action.label || "")),
     ] } }], false);
 }
 
@@ -628,7 +639,7 @@ async function handleMyStickers(replyToken, userId) {
     await replyMessages(replyToken, [
       ...(bubbles.length <= 48 ? [{ type: "text", text: `🖼️ 你做過的貼圖都在這裡（共 ${bubbles.length} 張），左右滑看，點圖片看大圖。` }] : []),
       ...carousels.map((c, i) => i === carousels.length - 1
-        ? { ...c, quickReply: { items: quickReplyItems("sticker") } } : c),
+        ? { ...c, quickReply: { items: dedupeQuickReply(quickReplyItems("sticker")) } } : c),
     ]);
   } catch (err) {
     console.error("my stickers failed", err.message);
@@ -673,7 +684,10 @@ async function handleGachaHome(replyToken, userId) {
       listMyCollection(db, userId), hasDonated(db, userId)]);
     const activeMine = mine.filter((x) => x.status === "available");
     const limit = drawLimit(donated);
-    const used = settings.is_open ? await countDraws(db, settings.event_id, userId) : 0;
+    const [used, mineUrls] = await Promise.all([
+      settings.is_open ? countDraws(db, settings.event_id, userId) : Promise.resolve(0),
+      activeMine.length ? signStickerImages(activeMine.map((x) => x.storage_path)) : Promise.resolve([]),
+    ]);
     const head = settings.is_open
       ? `🎰 扭蛋活動開放中！獎品池 ${pool.length} 張，你這場可抽 ${limit} 次（已抽 ${used} 次${donated ? "，含捐贈者多送 1 次" : ""}）。`
       : `🎰 扭蛋機獎品募集中（池裡 ${pool.length} 張），活動不定期開放，開放時每人可抽 3 次、捐過獎品多送 1 次。`;
@@ -686,8 +700,7 @@ async function handleGachaHome(replyToken, userId) {
     ];
     const msgs = [{ type: "text", text }];
     if (activeMine.length) {
-      const urls = await signStickerImages(activeMine.map((x) => x.storage_path));
-      const bubbles = activeMine.map((x, i) => urls[i] && gachaCard(urls[i],
+      const bubbles = activeMine.map((x, i) => mineUrls[i] && gachaCard(mineUrls[i],
         "🎁 我捐的獎品", "還沒被抽走，可撤回",
         [{ label: "↩️ 撤回捐贈", data: `gacha:withdraw:${x.id}`, text: "撤回捐贈" }])).filter(Boolean);
       if (bubbles.length) msgs.push({ type: "flex", altText: "我捐的扭蛋獎品",
@@ -1208,14 +1221,15 @@ export default async (req, context) => {
       } else if (event.type === "message" && event.message?.type === "location") {
         const locUserId = event.source?.userId || "";
         let intent = "parking";
-        try { const st = await getState(getClient(), locUserId);
+        let locSt = null;
+        try { const st = await getState(getClient(), locUserId); locSt = st;
           if (st?.data?.locIntent && stateFresh(st, LOC_WAIT_TTL_MS)) intent = st.data.locIntent;
           else if (st?.data?.locIntent) await setState(getClient(), locUserId, st.step || "idle", { ...st.data, locIntent: null, garbageAwait: false });
         } catch {}
         if (intent === "garbage") {
           try {
-            const db=getClient(); await ensureStickerUser(db,locUserId);
-            const prev=await getState(db,locUserId).catch(()=>null);
+            const db=getClient();
+            const prev=locSt || await (async () => { await ensureStickerUser(db,locUserId); return getState(db,locUserId).catch(()=>null); })();
             const addr=event.message.address||"我的位置";
             await setState(db,locUserId,prev?.step||"idle",{...(prev?.data||{}),locIntent:null,garbage:{address:addr,lat:event.message.latitude,lng:event.message.longitude}});
             await reply(event.replyToken, await garbageReport(addr,event.message.latitude,event.message.longitude), "life");
@@ -1266,12 +1280,12 @@ export default async (req, context) => {
           if (foodR.status === "rejected") console.error("food failed", foodR.reason?.message);
           if (scenicR.status === "rejected") console.error("scenic failed", scenicR.reason?.message);
           if (!foodList.length && !scenicList.length) {
-            await reply(event.replyToken, "🏞️ 附近目前查不到美食與景點，換個位置再試試。", true);
+            await reply(event.replyToken, "🏞️ 附近目前查不到美食與景點，換個位置再試試。", "life");
           } else {
             const msgs = [{ type: "text", text: `🏞️ 附近美食 ${foodList.length} 個＋景點 ${scenicList.length} 個（依距離排序）：` }];
             if (foodList.length) msgs.push(foodFlex(foodList));
             if (scenicList.length) msgs.push(scenicFlex(scenicList));
-            await replyMessages(event.replyToken, msgs, true);
+            await replyMessages(event.replyToken, msgs, "life");
           }
           return;
         }
@@ -1284,12 +1298,12 @@ export default async (req, context) => {
         if (parkingR.status === "rejected") console.error("parking failed", parkingR.reason?.message);
         if (convR.status === "rejected") console.error("convenience failed", convR.reason?.message);
         if (!parkingList.length && !convList.length) {
-          await reply(event.replyToken, "🅿️ 附近目前查不到有空位的停車場與便利商店，換個位置再試試。", true);
+          await reply(event.replyToken, "🅿️ 附近目前查不到有空位的停車場與便利商店，換個位置再試試。", "life");
         } else {
           const msgs = [{ type: "text", text: `🅿️ 附近停車場 ${parkingList.length} 個（即時空位）＋便利商店 ${convList.length} 間（依距離排序）：` }];
           if (parkingList.length) msgs.push(parkingFlex(parkingList));
           if (convList.length) msgs.push(convenienceFlex(convList));
-          await replyMessages(event.replyToken, msgs, true);
+          await replyMessages(event.replyToken, msgs, "life");
         }
       } else if (event.type === "message" && event.message?.type === "text") {
         const userId = event.source?.userId || "";
@@ -1424,9 +1438,17 @@ export default async (req, context) => {
           }
           return;
         }
+        // 狀態/用戶只查一次（平行），後面管理/扭蛋/coupon/引導/垃圾車/自訂等待共用，
+        // 原本非指令文字依序查 5-6 次 Supabase 才走到 AI，是最明顯的卡頓來源
+        let cachedUser = null, cachedState = null;
+        if (userId && !isMenuCommand) { // 選單指令已在前面清等待，不必多查
+          [cachedUser, cachedState] = await Promise.all([
+            getUser(getClient(), userId).catch(() => null),
+            getState(getClient(), userId).catch(() => null),
+          ]);
+        }
         if (userId) {
-          let u = null;
-          try { u = await getUser(getClient(), userId); } catch { u = null; }
+          const u = cachedUser;
           if (isAwaitingAdmin(u)) {
             const adminPw = process.env.ADMIN_PASSWORD || "";
             const ok = adminPw && event.message.text.trim() === adminPw;
@@ -1460,7 +1482,7 @@ export default async (req, context) => {
           return;
         }
         if (userId && !isMenuCommand) {
-          const stGacha = await getState(getClient(), userId).catch(() => null);
+          const stGacha = cachedState;
           if (stGacha?.data?.gachaAdminAwait) {
             const action = stGacha.data.gachaAdminAwait;
             const pwOk = (process.env.ADMIN_PASSWORD || "") && event.message.text.trim() === process.env.ADMIN_PASSWORD;
@@ -1468,9 +1490,11 @@ export default async (req, context) => {
             if (!pwOk && (isQuestionLike(rawText) || !stateFresh(stGacha, 10 * 60 * 1000))) {
               await setState(getClient(), userId, stGacha.step || "idle",
                 { ...(stGacha.data || {}), gachaAdminAwait: null }).catch(() => {});
+              cachedState = { ...stGacha, data: { ...(stGacha.data || {}), gachaAdminAwait: null } };
             } else {
               await setState(getClient(), userId, stGacha.step || "idle",
                 { ...(stGacha.data || {}), gachaAdminAwait: null }).catch(() => {});
+              cachedState = { ...stGacha, data: { ...(stGacha.data || {}), gachaAdminAwait: null } };
               if (pwOk) {
                 try {
                   const before = await getGachaSettings(getClient()).catch(() => null);
@@ -1511,13 +1535,13 @@ export default async (req, context) => {
           return;
         }
         if (userId && isQuestionLike(rawText)) {
-          try { const uq = await getUser(getClient(), userId);
-            if (isAwaiting(uq)) await upsertUser(getClient(), userId, { awaiting_until: null }).catch(() => {});
+          try { const uq = cachedUser;
+            if (isAwaiting(uq)) { await upsertUser(getClient(), userId, { awaiting_until: null }).catch(() => {}); if (cachedUser) cachedUser = { ...cachedUser, awaiting_until: null }; }
           } catch {}
         }
         // Coupon awaiting 狀態：8 位數字先驗 coupon 密碼（不影響貴賓謎題）
         if (/^\d{8}$/.test(rawText) && userId) {
-          const user = await getUser(getClient(), userId);
+          const user = cachedUser;
           if (isAwaiting(user)) {
             await handleCouponPassword(event.replyToken, userId, rawText);
             return;
@@ -1561,7 +1585,7 @@ export default async (req, context) => {
         // 貼圖引導中手打選項文字也要能前進，不要落入 AI 客服把流程弄丟
         if (userId && !isMenuCommand) {
           try {
-            const stG = await getState(getClient(), userId);
+            const stG = cachedState;
             if (stG?.step === "guided" && GUIDED_STEPS[stG.data?.step]?.options.includes(rawText)) {
               await handleStickerPick(event.replyToken, userId, stG.data.step, rawText, context);
               return;
@@ -1581,7 +1605,7 @@ export default async (req, context) => {
         }
         if (userId && !isMenuCommand) {
           try {
-            const st0 = await getState(getClient(), userId);
+            const st0 = cachedState;
             if (st0?.data?.garbageAwait && (!stateFresh(st0, LOC_WAIT_TTL_MS) || isQuestionLike(rawText))) {
               await setState(getClient(),userId,st0.step||"idle",{...st0.data,garbageAwait:false,locIntent:null});
             } else if (st0?.data?.garbageAwait && !isAddressLike(rawText)) {
@@ -1598,7 +1622,7 @@ export default async (req, context) => {
         }
         if (userId && !isMenuCommand) {
           try {
-            const st = await getState(getClient(), userId);
+            const st = cachedState;
             if (["awaiting_custom","awaiting_subject"].includes(st?.step)
                 && (isQuestionLike(rawText) || !stateFresh(st, STICKER_WAIT_TTL_MS))) {
               // 問句不是自訂內容；過期等待也不再劫持文字，清掉往下走 AI 客服
