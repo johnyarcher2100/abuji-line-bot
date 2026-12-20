@@ -676,7 +676,7 @@ async function handleMyStickers(replyToken, userId, batch = false) {
     await replyMessages(replyToken, [
       { type: "text", text: batch
         ? `🗑️ 批次刪除模式：左右滑勾選不要的（已勾 ${batchSel.length} 張），勾完點下方「刪除已勾選」一次清掉，刪錯可復原。勾選不會跳訊息，安心連續勾。`
-        : `🖼️ 你做過的貼圖都在這裡（共 ${bubbles.length} 張），左右滑看。要刪很多張點下方「🗑️ 批次刪除」一次勾選清理。按剔除不會跳訊息，可在同一列連續刪，刪錯按下方復原。` },
+        : `🖼️ 你做過的貼圖都在這裡（共 ${bubbles.length} 張），左右滑看。要刪很多張點下方「🗑️ 批次刪除」一次勾選清理。按剔除會回一行小確認，刪錯按下方復原；重開清單該張就看不到。` },
       ...carousels.map((c, i) => i === carousels.length - 1
         ? { ...c, quickReply: batch ? batchDelQR(batchSel.length)
             : { items: [pb("🗑️ 批次刪除","sticker:batchmode"), pb("↩️ 復原刪除","sticker:undodelete"), ...quickReplyItems("sticker")] } } : c),
@@ -1983,12 +1983,24 @@ export default async (req, context) => {
             const db = getClient();
             const st = await getState(db, uidDel).catch(() => null);
             const d = { ...(st?.data || {}) };
-            if ((d.trash||[]).some(t=>t.path===path)) return; // 已刪：靜默，不跳底
+            const undoQR = { items: [pb("↩️ 復原刪除", "sticker:undodelete"), ...quickReplyItems("sticker")] };
+            if ((d.trash||[]).some(t=>t.path===path)) {
+              // 已刪也回一行，免得用戶以為按了沒反應（舊卡還在畫面上是 LINE 限制）
+              const n0 = (d.lastTrashBatch || []).filter((x) => (d.trash || []).some((t) => t.path === x)).length;
+              await replyMessages(event.replyToken, [{ type: "text",
+                text: `🗑️ 這張已剔除${n0 ? `（這輪共 ${n0} 張）` : ""}，重開「我的貼圖」就看不到。`, quickReply: undoQR }], false);
+              return;
+            }
             const trash = await purgeTrash(db, uidDel, [...(d.trash||[]), { path, at: Date.now() }]);
             // 連續剔除累積成同一批，復原一次救回這輪刪的全部
             const prevBatch = (d.lastTrashBatch || []).filter((x) => (d.trash || []).some((t) => t.path === x));
-            await setState(db, uidDel, st?.step || "idle", { ...d, trash, lastTrashBatch: [...new Set([...prevBatch, path])] }, st);
-            return; // 靜默剔除：不回新訊息就不跳底，復原鈕在清單下方 QR
+            const batch = [...new Set([...prevBatch, path])];
+            await setState(db, uidDel, st?.step || "idle", { ...d, trash, lastTrashBatch: batch }, st);
+            console.log(`[sticker] delete ok trash=${trash.length} batch=${batch.length}`);
+            // 極短一行確認：有回饋、不重載整列；舊卡無法被機器人改掉，重開清單才消失
+            await replyMessages(event.replyToken, [{ type: "text",
+              text: `🗑️ 已剔除（這輪共 ${batch.length} 張），重開「我的貼圖」就看不到。`, quickReply: undoQR }], false);
+            return;
           } catch (err) {
             console.error("sticker delete failed", err.message);
             await reply(event.replyToken, "🗑️ 剔除失敗，請稍後再試。", "sticker");
@@ -2005,7 +2017,9 @@ export default async (req, context) => {
           const packPath = path.includes("/pack/") ? path
             : `${uidPick}/pack/${path.split("/").pop()}`;
           if (kind === "packremove") {
-            if (!pack.selected.includes(packPath) && !pack.selected.includes(path)) return; // 已移除：靜默不跳底
+            if (!pack.selected.includes(packPath) && !pack.selected.includes(path)) {
+              await replyPackLight(event.replyToken, pack, "❌ 這張已移除。", true); return;
+            }
             // 只從打包清單移除，不刪檔案（原圖入選時已刪，留著複製份避免誤按就永久遺失）
             pack.selected = pack.selected.filter((p) => p !== packPath && p !== path);
             if (pack.main === packPath || pack.main === path) pack.main = null;
@@ -2059,7 +2073,10 @@ export default async (req, context) => {
             }
             return;
           }
-          if (kind === "packremove") return; // 靜默移除不跳底，復原鈕在預覽下方 QR；連續移除累積見 lastPackRemoved
+          if (kind === "packremove") {
+            console.log(`[sticker] packremove ok selected=${pack.selected.length}`);
+            await replyPackLight(event.replyToken, pack, "❌ 已移除這張。", true); return;
+          }
           if (pack.selected.length >= 40) { await handlePackPreview(event.replyToken, event.source?.userId || "", "main", pack); return; }
           const n = pack.selected.length;
           const bar = "🟩".repeat(Math.round(n / 4)) + "⬜".repeat(10 - Math.round(n / 4));
