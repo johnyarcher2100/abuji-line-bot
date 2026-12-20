@@ -517,11 +517,68 @@ async function hardDeleteStickers(db, paths) {
 }
 // 舊版回收區留存的圖：一次真刪清掉，之後不再有回收區
 async function cleanLegacyTrash(db, uid, d) {
-  const paths = (d?.trash || []).map(t=>t.path).filter(x=>ownStickerPath(uid,x));
+  const inPack = new Set(d?.pack?.selected || []);
+  const paths = (d?.trash || []).map(t=>t.path).filter(x=>ownStickerPath(uid,x) && !inPack.has(x));
   if (paths.length) await hardDeleteStickers(db, paths);
   return paths.length;
 }
 function ownStickerPath(uid,path){return !!uid&&path.startsWith(uid+"/")&&!path.includes("/pack/")&&!path.split("/").pop().startsWith("photo-");}
+
+// ── 打包區校正（2026-12-20 洗歌實測：沒圖卻顯示 7/40）──
+// 數量來源是 state.data.pack.selected 路徑陣列，圖檔被刪（我的貼圖真刪/孤兒清理/
+// 舊版原圖路徑殘留）後路徑還在，預覽簽不到圖就跳過卡片、數字卻照算。
+// 開打包區先向 Storage 核對每個路徑真的存在，不存在的殘留清掉並存回；
+// 查詢失敗（暫時性）絕不亂刪，保留原清單。主圖/標籤不在清單內一併清掉。
+// [pack-reconcile:start]
+function normalizePack(raw) {
+  const selected = [...new Set((Array.isArray(raw?.selected) ? raw.selected : [])
+    .filter((x) => typeof x === "string" && x.includes("/")))];
+  return { selected,
+    main: selected.includes(raw?.main) ? raw.main : null,
+    tab: selected.includes(raw?.tab) ? raw.tab : null };
+}
+async function listStoragePaths(prefix) {
+  const base = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const headers = key.startsWith("sb_")
+    ? { apikey: key, "Content-Type": "application/json" }
+    : { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
+  const r = await lineFetch(`${base}/storage/v1/object/list/sticker-images`, {
+    method: "POST", headers,
+    body: JSON.stringify({ prefix, limit: 1000 }),
+  });
+  if (!r.ok) throw new Error(`storage list ${r.status}`);
+  const rows = await r.json();
+  return (rows || []).filter((f) => f.name?.endsWith(".png")).map((f) => prefix + f.name);
+}
+async function reconcilePack(db, userId, rawPack, st = null) {
+  let pack = normalizePack(rawPack);
+  let removed = 0;
+  if (pack.selected.length) {
+    const prefixes = [...new Set(pack.selected.map((x) => x.slice(0, x.lastIndexOf("/") + 1)))];
+    try {
+      const lists = await Promise.all(prefixes.map((pfx) => listStoragePaths(pfx)));
+      const existing = new Set(lists.flat());
+      const kept = pack.selected.filter((x) => existing.has(x));
+      removed = pack.selected.length - kept.length;
+      pack = normalizePack({ selected: kept, main: pack.main, tab: pack.tab });
+    } catch (e) {
+      console.error("[sticker] pack reconcile list failed, keep as-is", e.message);
+      return { pack, removed: 0, verified: false };
+    }
+  }
+  const before = JSON.stringify(normalizePack(rawPack));
+  if (JSON.stringify(pack) !== before || removed) {
+    const baseData = (st?.step === "pack" && !st?.data?.pack) ? {} : { ...(st?.data || {}) };
+    await setState(db, userId, st?.step || "pack",
+      { ...baseData, pack,
+        batchPack: (baseData.batchPack || []).filter((x) => pack.selected.includes(x)) }, st)
+      .catch((e) => console.error("[sticker] pack reconcile save failed", e.message));
+    console.log(`[sticker] pack reconcile kept=${pack.selected.length} removed=${removed}`);
+  }
+  return { pack, removed, verified: true };
+}
+// [pack-reconcile:end]
 
 // 打包輕量回應：移除/排序後只回確認+數量+Quick Reply，不重送整列 Flex、不重簽全部圖。
 // 舊預覽卡還在聊天裡，移除鈕帶 path、排序鈕帶 path，可直接連續點下一張。
@@ -540,11 +597,14 @@ async function replyPackLight(replyToken, pack, text) {
     ] } }], false);
 }
 async function handlePackPreview(replyToken, userId, stage = null, packOverride = null, batch = false) {
-  const pack = packOverride || await (async () => {
-    const st = await getState(getClient(), userId);
-    return st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null });
-  })();
-  const packBatchSel = batch ? ((await getState(getClient(), userId).catch(()=>null))?.data?.batchPack || []) : [];
+  const dbPack = getClient();
+  const stPack = await getState(dbPack, userId).catch(() => null);
+  const rawPack = packOverride || stPack?.data?.pack
+    || (stPack?.step === "pack" ? stPack.data : { selected: [], main: null, tab: null });
+  const { pack, removed: packRemoved } = await reconcilePack(dbPack, userId, rawPack, stPack);
+  if (stage && pack.selected.length < 40) stage = null; // 校正後不滿 40，不進選主圖/標籤
+  const packBatchSel = batch
+    ? (stPack?.data?.batchPack || []).filter((x) => pack.selected.includes(x)) : [];
   if (!pack.selected.length) {
     await reply(replyToken, "📦 打包區還是空的。在「🖼️ 我的貼圖」按「✅ 入選」，貼圖就會搬進打包區，集中滿 40 張再下載。", "sticker");
     return;
@@ -589,6 +649,10 @@ async function handlePackPreview(replyToken, userId, stage = null, packOverride 
       ]},
     });
   }
+  if (!bubbles.length) { // 圖都在 Storage 卻簽不到連結：明示讀取失敗，不顯示假數量
+    await reply(replyToken, "📦 打包區讀取失敗，請稍後再點一次「📦 打包區」。", "sticker");
+    return;
+  }
   const carousels = [];
   for (let i = 0; i < bubbles.length; i += 12)
     carousels.push({ type: "flex", altText: "打包預覽",
@@ -600,7 +664,7 @@ async function handlePackPreview(replyToken, userId, stage = null, packOverride 
       text: batch ? `🗑️ 批次移除模式：左右滑勾選不要的（已勾 ${packBatchSel.length} 張），勾完點下方「移除已勾選」，一次清掉。勾選不會跳訊息，安心連續勾。`
         : stage === "main" ? "📦 已滿 40 張！第一步：左右滑，選一張當主圖（商店主視覺 240×240）。"
         : stage === "tab" ? "⭐ 主圖確定！第二步：選一張當標籤圖（聊天室標籤 96×74）。"
-        : `📦 打包預覽：已選 ${pack.selected.length}/40 張。左右滑確認，⬅️➡️ 調順序，不喜歡按「❌ 移除」。` +
+        : `📦 打包預覽：已選 ${pack.selected.length}/40 張。${packRemoved ? `（已清掉 ${packRemoved} 張不存在的殘留）` : ""}左右滑確認，⬅️➡️ 調順序，不喜歡按「❌ 移除」。` +
           (full ? `已滿 40 張！點下方「${nextLabel}」進到下個階段。` : `還差 ${40 - pack.selected.length} 張。`) },
     ...carousels.slice(0, 4),
   ];
@@ -669,7 +733,9 @@ async function handleMyStickers(replyToken, userId, batch = false) {
     if (!totalImgs && !sets.some((x) => (x.status === "pending" || x.status === "generating")
         && Date.now() - new Date(x.created_at).getTime() < 15 * 60 * 1000)) {
       try {
-        const orphans = (await scanStickerStorage(userId)).filter((pp) => ownStickerPath(userId, pp));
+        const inPack = new Set(stMine?.data?.pack?.selected || []);
+        const orphans = (await scanStickerStorage(userId))
+          .filter((pp) => ownStickerPath(userId, pp) && !inPack.has(pp));
         if (orphans.length) {
           const gone = await hardDeleteStickers(db, orphans);
           console.log(`[sticker] orphan cleanup deleted=${gone.length}/${orphans.length}`);
@@ -907,7 +973,8 @@ async function handleGachaPostback(replyToken, userId, data, webhookEventId = nu
       const prize = collection.find((x) => x.id === prizeId);
       if (!prize) { await reply(replyToken, "🏆 這張不在你的收藏裡喔。", "sticker"); return; }
       const st = await getState(db, userId);
-      const pack = st?.data?.pack || { selected: [], main: null, tab: null };
+      const { pack } = await reconcilePack(db, userId,
+        st?.data?.pack || { selected: [], main: null, tab: null }, st);
       const packPath = `${userId}/pack/gacha-${prize.id}.png`;
       if (pack.selected.includes(packPath)) {
         await replyPackLight(replyToken, pack, "✅ 這張已在打包區。"); return;
@@ -1673,7 +1740,8 @@ export default async (req, context) => {
         if (["打包", "打包區", "打包下載", "打包狀態"].includes(rawText) && userId) {
           const db = getClient();
           const st = await getState(db, userId);
-          const pack = st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null });
+          const { pack } = await reconcilePack(db, userId,
+            st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null }), st);
           if (rawText === "打包下載") {
             if (pack.selected.length < 40) {
               await reply(event.replyToken, `📦 打包區目前 ${pack.selected.length}/40 張，還差 ${40 - pack.selected.length} 張。在「🖼️ 我的貼圖」按「✅ 入選」集中滿 40 張。`, "sticker");
@@ -1846,7 +1914,8 @@ export default async (req, context) => {
             const db = getClient();
             const uidN = event.source?.userId || "";
             const stN = await getState(db, uidN);
-            const packN = stN?.data?.pack || (stN?.step === "pack" ? stN.data : { selected: [], main: null, tab: null });
+            const { pack: packN } = await reconcilePack(db, uidN,
+              stN?.data?.pack || (stN?.step === "pack" ? stN.data : { selected: [], main: null, tab: null }), stN);
             if (packN.selected.length < 40) await handlePackPreview(event.replyToken, uidN, null, packN);
             else if (!packN.main) await handlePackPreview(event.replyToken, uidN, "main", packN);
             else if (!packN.tab) await handlePackPreview(event.replyToken, uidN, "tab", packN);
@@ -1941,7 +2010,12 @@ export default async (req, context) => {
             const db = getClient();
             const st = await getState(db, uidB).catch(() => null);
             const d = { ...(st?.data || {}) };
-            const packB = d.pack || (st?.step === "pack" ? d : { selected: [], main: null, tab: null });
+            let packB = d.pack || (st?.step === "pack" ? d : { selected: [], main: null, tab: null });
+            if (data.startsWith("sticker:packbatch")) {
+              const recB = await reconcilePack(db, uidB, packB, st);
+              packB = recB.pack; d.pack = packB;
+              d.batchPack = (d.batchPack || []).filter((x) => packB.selected.includes(x));
+            }
             const save = async (patch) => setState(db, uidB, st?.step || "idle", { ...d, ...patch }, st);
             const light = async (text, qr) => replyMessages(event.replyToken, [{ type:"text", text, quickReply: qr }], false);
             if (data === "sticker:batchmode") { await save({ batchDel: [] }); await handleMyStickers(event.replyToken, uidB, true); return; }
@@ -1975,7 +2049,9 @@ export default async (req, context) => {
               if (!paths.length) { await light("沒有可刪除的勾選貼圖。", batchDelQR(0)); return; }
               await cleanLegacyTrash(db, uidB, d);
               const deleted = await hardDeleteStickers(db, paths);
-              await save({ batchDel: [], trash: [], lastTrashBatch: [], __trashReplace: true });
+              const packAfterDel = normalizePack({ selected: (packB.selected || []).filter((x) => !paths.includes(x)),
+                main: packB.main, tab: packB.tab });
+              await save({ batchDel: [], trash: [], lastTrashBatch: [], __trashReplace: true, pack: packAfterDel });
               await light(deleted.length === paths.length ? `🗑️ 已刪除 ${deleted.length} 張。` : `🗑️ 已刪除 ${deleted.length}/${paths.length} 張，其餘請再試一次。`,
                 { items:[pb("🗑️ 批次刪除","sticker:batchmode"),...quickReplyItems("sticker")] }); return;
             }
@@ -2033,8 +2109,10 @@ export default async (req, context) => {
             await cleanLegacyTrash(db, uidDel, st?.data || {});
             const deleted = await hardDeleteStickers(db, [path]);
             if (!deleted.length) throw new Error("hard delete failed");
+            const packDel = normalizePack({ selected: (st?.data?.pack?.selected || []).filter((x) => x !== path),
+              main: st?.data?.pack?.main, tab: st?.data?.pack?.tab });
             await setState(db, uidDel, st?.step || "idle",
-              { ...(st?.data || {}), trash: [], lastTrashBatch: [], __trashReplace: true,
+              { ...(st?.data || {}), trash: [], lastTrashBatch: [], __trashReplace: true, pack: packDel,
                 batchDel: (st?.data?.batchDel || []).filter((x) => x !== path) }, st).catch(()=>{});
             console.log(`[sticker] delete ok hard=${path}`);
             await replyMessages(event.replyToken, [{ type: "text", text: "🗑️ 已剔除",
@@ -2051,8 +2129,9 @@ export default async (req, context) => {
           const path = decodeURIComponent(data.slice(data.indexOf(":", 8) + 1));
           const db = getClient();
           const st = await getState(db, event.source?.userId || "");
-          const pack = st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null });
           const uidPick = event.source?.userId || "";
+          const { pack } = await reconcilePack(db, uidPick,
+            st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null }), st);
           const packPath = path.includes("/pack/") ? path
             : `${uidPick}/pack/${path.split("/").pop()}`;
           if (kind === "packremove") {
@@ -2122,10 +2201,11 @@ export default async (req, context) => {
               pack.selected.push(packPath);
               await deleteOriginal();
             }
-          } else if (!pack.selected.includes(path) && pack.selected.length >= 40) {
-            await reply(event.replyToken, "📦 已選滿 40 張，先在「打包」預覽移除一張，再設主圖/標籤圖。", "sticker"); return;
-          } else if (kind === "main") { pack.main = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
-          else { pack.tab = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
+          } else if (!pack.selected.includes(path)) {
+            // 舊卡的主圖/標籤路徑已不在打包區（圖已刪）：不把殘留路徑塞回去
+            await replyPackLight(event.replyToken, pack, "這張已不在打包區。"); return;
+          } else if (kind === "main") { pack.main = path; }
+          else { pack.tab = path; }
           await setState(db, event.source?.userId || "", "pack", { ...keptStateData(st?.data || {}), photos: st?.data?.photos || [], pack,
             ...(kind === "packpick" ? { __trashReplace: true, trash: [], lastTrashBatch: [],
               batchDel: (st?.data?.batchDel || []).filter((x) => x !== path) } : {}), }, st);
