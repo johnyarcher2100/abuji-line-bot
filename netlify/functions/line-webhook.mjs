@@ -1115,10 +1115,23 @@ export default async (req, context) => {
           return;
         }
 
+        // 取消：清掉所有等待狀態（含垃圾車住址等待），避免之後文字被舊狀態吃掉
+        if (["取消","不用了","算了"].includes(rawText) && userId) {
+          try { const db=getClient(); const prev=await getState(db,userId).catch(()=>null);
+            if (prev) await setState(db,userId,"idle",{...(prev.data||{}),garbageAwait:false,locIntent:null}); } catch {}
+          await clearAwaitingAdmin(getClient(), userId).catch(() => {});
+          await reply(event.replyToken, "好的，已停止目前操作。若要重新開始，點上方圖文選單或輸入「功能」。", true);
+          return;
+        }
         if (userId && !isMenuCommand) {
           try {
             const st0 = await getState(getClient(), userId);
-            if (st0?.data?.garbageAwait && rawText.length>=6) {
+            // 垃圾車等待住址：只有像住址的文字才當住址；問句/功能意圖清除等待，往下走指令/AI客服
+            const looksLikeAddress = /(縣|市|區|鄉|鎮|路|街|巷|弄|號|段)/.test(rawText) && !/(嗎|呢|怎麼|如何|引導|幫我|可以|想|要做|貼圖|影片|停車|景點|電影|優惠|coupon)/i.test(rawText);
+            if (st0?.data?.garbageAwait && !looksLikeAddress) {
+              const db=getClient();
+              await setState(db,userId,st0.step||"idle",{...st0.data,garbageAwait:false,locIntent:null});
+            } else if (st0?.data?.garbageAwait && rawText.length>=6) {
               const g = await geocodeAddress(event.message.text.trim());
               if (!g) { await reply(event.replyToken,"🚛 找不到這個住址，請確認縣市+區+路名，或點「垃圾車」後傳位置給我。","life"); return; }
               const db=getClient();
