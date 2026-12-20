@@ -510,9 +510,16 @@ async function purgeTrash(db,uid,trash){
   const base=(process.env.SUPABASE_URL||"").replace(/\/+$/,"").replace(/\/rest\/v1$/,"");
   const key=process.env.SUPABASE_SERVICE_ROLE_KEY||"";
   const headers=key.startsWith("sb_")?{apikey:key}:{apikey:key,Authorization:`Bearer ${key}`};
-  await Promise.all(kill.flatMap(t=>[lineFetch(`${base}/storage/v1/object/sticker-images/${t.path}`,{method:"DELETE",headers}).catch(()=>{}),
-    db.rest(`sticker_images?storage_path=eq.${encodeURIComponent(t.path)}`,{method:"DELETE"}).catch(()=>{})]));
-  return (trash||[]).filter(t=>!kill.includes(t));
+  // 真刪失敗就保留 trash 紀錄下次再試，絕不先丟紀錄讓圖復活
+  const killed = new Set((await Promise.all(kill.map(async (t) => {
+    try {
+      const r = await lineFetch(`${base}/storage/v1/object/sticker-images/${t.path}`,{method:"DELETE",headers});
+      if (!r.ok) { console.error(`[sticker] purge storage failed ${r.status} ${t.path}`); return null; }
+      await db.rest(`sticker_images?storage_path=eq.${encodeURIComponent(t.path)}`,{method:"DELETE"});
+      return t;
+    } catch (e) { console.error(`[sticker] purge failed ${t.path}`, e.message); return null; }
+  }))).filter(Boolean));
+  return (trash||[]).filter(t=>!killed.has(t));
 }
 function ownStickerPath(uid,path){return !!uid&&path.startsWith(uid+"/")&&!path.includes("/pack/")&&!path.split("/").pop().startsWith("photo-");}
 
@@ -644,7 +651,7 @@ async function handleMyStickers(replyToken, userId, batch = false) {
     const promptBySet = Object.fromEntries(doneSets.map((x) => [x.id, x.prompt || ""]));
     const [allImgs, donatedPaths] = await Promise.all([
       doneSets.length ? db.select("sticker_images",
-        `set_id=in.(${doneSets.map((x) => x.id).join(",")})&select=set_id,storage_path&order=created_at.desc&limit=48`) : Promise.resolve([]),
+        `set_id=in.(${doneSets.map((x) => x.id).join(",")})&select=set_id,storage_path&order=created_at.desc&limit=${Math.min(48 + trashPaths.size, 240)}`) : Promise.resolve([]),
       listMyDonations(db, userId)
         .then((rows) => new Set(rows.filter((r) => r.status === "available").map((r) => r.source_path)))
         .catch(() => new Set()),
@@ -1940,8 +1947,8 @@ export default async (req, context) => {
               let sel = [];
               if (data === "sticker:batchall") {
                 const sets = await db.select("sticker_sets", `line_user_id=eq.${encodeURIComponent(uidB)}&status=eq.done&select=id`).catch(()=>[]);
-                const imgs = sets?.length ? await db.select("sticker_images", `set_id=in.(${sets.map(x=>x.id).join(",")})&select=storage_path&order=created_at.desc&limit=48`).catch(()=>[]) : [];
                 const trashSet = new Set((d.trash||[]).map(t=>t.path));
+                const imgs = sets?.length ? await db.select("sticker_images", `set_id=in.(${sets.map(x=>x.id).join(",")})&select=storage_path&order=created_at.desc&limit=${Math.min(48 + trashSet.size, 240)}`).catch(()=>[]) : [];
                 sel = (imgs||[]).map(x=>x.storage_path).filter(x=>ownStickerPath(uidB,x)&&!trashSet.has(x));
               }
               await save({ batchDel: sel });
@@ -1957,14 +1964,14 @@ export default async (req, context) => {
               const paths = [...new Set(d.batchDel||[])].filter(x=>ownStickerPath(uidB,x));
               if (!paths.length) { await light("沒有可刪除的勾選貼圖。", batchDelQR(0)); return; }
               const trash = await purgeTrash(db, uidB, [...(d.trash||[]).filter(t=>!paths.includes(t.path)), ...paths.map(path=>({path,at:Date.now()}))]);
-              await save({ batchDel: [], trash, lastTrashBatch: paths });
+              await save({ batchDel: [], trash, lastTrashBatch: paths, __trashReplace: true });
               await light(`🗑️ 已刪除 ${paths.length} 張（可復原）。`,
                 { items:[pb("↩️ 復原刪除","sticker:undodelete"),pb("🗑️ 批次刪除","sticker:batchmode"),...quickReplyItems("sticker")] }); return;
             }
             if (data === "sticker:undodelete") {
               const back = d.lastTrashBatch || [];
               if (!back.length) { await reply(event.replyToken,"沒有可復原的刪除。","sticker"); return; }
-              await save({ trash:(d.trash||[]).filter(t=>!back.includes(t.path)), lastTrashBatch: [] });
+              await save({ trash:(d.trash||[]).filter(t=>!back.includes(t.path)), lastTrashBatch: [], __trashReplace: true });
               await light(`↩️ 已復原 ${back.length} 張。`,
                 { items:[{type:"action",action:{type:"message",label:"🖼️ 我的貼圖",text:"我的貼圖"}},...quickReplyItems("sticker").filter(q=>q.action.label!=="🖼️ 我的貼圖")] }); return;
             }
@@ -2025,7 +2032,7 @@ export default async (req, context) => {
             // 連續剔除累積成同一批，復原一次救回這輪刪的全部
             const prevBatch = (d.lastTrashBatch || []).filter((x) => (d.trash || []).some((t) => t.path === x));
             const batch = [...new Set([...prevBatch, path])];
-            await setState(db, uidDel, st?.step || "idle", { ...d, trash, lastTrashBatch: batch }, st);
+            await setState(db, uidDel, st?.step || "idle", { ...d, trash, lastTrashBatch: batch, __trashReplace: true }, st);
             console.log(`[sticker] delete ok trash=${trash.length} batch=${batch.length}`);
             // 極短一行確認：有回饋、不重載整列；舊卡無法被機器人改掉，重開清單才消失
             await replyMessages(event.replyToken, [{ type: "text",
@@ -2081,7 +2088,7 @@ export default async (req, context) => {
             const cleanState = () => {
               const d0 = st?.data || {};
               return { ...keptStateData(d0), photos: d0.photos || [], pack,
-                trash: (d0.trash || []).filter((t) => t.path !== path),
+                trash: (d0.trash || []).filter((t) => t.path !== path), __trashReplace: true,
                 batchDel: (d0.batchDel || []).filter((x) => x !== path),
                 lastTrashBatch: (d0.lastTrashBatch || []).filter((x) => x !== path) };
             };
@@ -2118,7 +2125,7 @@ export default async (req, context) => {
           } else if (kind === "main") { pack.main = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           else { pack.tab = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           await setState(db, event.source?.userId || "", "pack", { ...keptStateData(st?.data || {}), photos: st?.data?.photos || [], pack,
-            ...(kind === "packpick" ? { trash: (st?.data?.trash || []).filter((t) => t.path !== path),
+            ...(kind === "packpick" ? { __trashReplace: true, trash: (st?.data?.trash || []).filter((t) => t.path !== path),
               batchDel: (st?.data?.batchDel || []).filter((x) => x !== path),
               lastTrashBatch: (st?.data?.lastTrashBatch || []).filter((x) => x !== path) } : {}),
             ...(kind === "packremove" ? { lastPackRemoved: [...new Set([...(st?.data?.lastPackRemoved || []).filter((x) => !(st?.data?.pack?.selected || []).includes(x) || x === path || x === packPath), (st?.data?.pack?.selected||[]).includes(packPath) ? packPath : path])] } : {}) }, st);

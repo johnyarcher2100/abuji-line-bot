@@ -77,13 +77,31 @@ export async function getState(db, userId) {
 // 打包選入清單存在 data.pack，任何流程切換狀態都不能把它洗掉，
 // 不然用戶選了幾張、去做新貼圖回來就全忘了。
 // prevOpt：呼叫端已查過狀態就傳進來，省一次重複 getState（undefined=未查、null=查過但無）
+// 回收區 trash 是刪除的唯一紀錄：任何流程切換狀態都不能把它洗掉，
+// 否則刪掉的貼圖會整批復活（2026-12-20 實測 bug：setState 只保留 pack/photos/garbage）。
+// data 沒帶的保留欄位一律從 prev 補回；data 帶了舊 trash（併發/舊卡 spread）則與最新 trash 取聯集，
+// 只有明確要縮小 trash 的路徑（復原刪除/入選清原圖/刪除當下算好）才帶 __trashReplace:true。
+const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "lastTrashBatch", "batchDel", "batchPack", "lastPackRemoved"];
 export async function setState(db, userId, step, data = {}, prevOpt = undefined) {
-  if (!data.pack || !data.photos || !data.garbage) {
-    const prev = prevOpt !== undefined ? prevOpt : await getState(db, userId).catch(() => null);
+  const trashReplace = data?.__trashReplace === true;
+  data = { ...data }; delete data.__trashReplace;
+  const missing = PRESERVE_KEYS.some((k) => !(k in data));
+  if (missing || (Array.isArray(data.trash) && !trashReplace)) {
+    // trash 聯集要看 DB 最新值，不能用呼叫端可能過期的 prevOpt，否則併發刪除仍會互相洗掉
+    const prev = (Array.isArray(data.trash) && !trashReplace)
+      ? await getState(db, userId).catch(() => prevOpt ?? null)
+      : (prevOpt !== undefined ? prevOpt : await getState(db, userId).catch(() => null));
     const prevPack = prev?.data?.pack || (prev?.step === "pack" ? prev.data : null);
     if (prevPack && !data.pack) data = { ...data, pack: prevPack };
-    if (prev?.data?.photos && !data.photos) data = { ...data, photos: prev.data.photos };
-    if (prev?.data?.garbage && !data.garbage) data = { ...data, garbage: prev.data.garbage };
+    for (const k of PRESERVE_KEYS) {
+      if (k === "pack") continue;
+      if (!(k in data) && prev?.data?.[k] !== undefined) data = { ...data, [k]: prev.data[k] };
+    }
+    if (Array.isArray(data.trash) && !trashReplace && Array.isArray(prev?.data?.trash)) {
+      const have = new Set(data.trash.map((t) => t.path));
+      const extra = prev.data.trash.filter((t) => !have.has(t.path));
+      if (extra.length) data = { ...data, trash: [...extra, ...data.trash] };
+    }
   }
   await db.upsert("sticker_state",
     { line_user_id: userId, step, data, updated_at: new Date().toISOString() },
@@ -92,8 +110,10 @@ export async function setState(db, userId, step, data = {}, prevOpt = undefined)
 export async function clearState(db, userId, prevOpt = undefined) {
   const prev = prevOpt !== undefined ? prevOpt : await getState(db, userId).catch(() => null);
   const prevPack = prev?.data?.pack || (prev?.step === "pack" ? prev.data : null);
+  const kept = {};
+  for (const k of PRESERVE_KEYS) if (k !== "pack" && prev?.data?.[k] !== undefined) kept[k] = prev.data[k];
   await db.upsert("sticker_state",
-    { line_user_id: userId, step: null, data: { ...(prevPack ? { pack: prevPack } : {}), ...(prev?.data?.photos ? { photos: prev.data.photos } : {}) },
+    { line_user_id: userId, step: null, data: { ...(prevPack ? { pack: prevPack } : {}), ...kept },
       updated_at: new Date().toISOString() },
     "line_user_id");
 }
