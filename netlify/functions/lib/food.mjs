@@ -42,7 +42,7 @@ export function nominatimSearch(query,viewbox,limit){
  return p;
 }
 // 排除：便利商店、速食/連鎖低品質感、無店名/太短/通用名
-const BLOCK=/7-?ELEVEN|統一超商|全家|FamilyMart|萊爾富|OK超商|麥當勞|McDonald|肯德基|KFC|摩斯|MOS Burger|漢堡王|Burger King|必勝客|Pizza Hut|達美樂|Domino|subway|星巴克|Starbucks|路易莎|Louisa|85度C|清心|五十嵐|CoCo|迷客夏|大苑子|50嵐|喫茶小舖|春水堂|八方雲集|四海遊龍|四海游龍|築間|老四川|禮坊|三媽|爭鮮|藏壽司|壽司郎|弘爺|拉亞|Q ?Burger|麥味登|早安有喜|すき家|Sukiya|王品|五花馬|早安美芝城|呷尚寶|胖老爹|拿坡里|美而美|瑞麟美|Mr\.? ?Wish|CAFE!N/i;
+const BLOCK=/7-?ELEVEN|統一超商|全家|FamilyMart|萊爾富|OK超商|麥當勞|McDonald|肯德基|KFC|摩斯|MOS Burger|漢堡王|Burger King|必勝客|Pizza Hut|達美樂|Domino|subway|星巴克|Starbucks|路易莎|Louisa|85度C|清心|五十嵐|CoCo|迷客夏|大苑子|50嵐|喫茶小舖|春水堂|八方雲集|四海遊龍|四海游龍|築間|老四川|禮坊|三媽|爭鮮|藏壽司|壽司郎|弘爺|拉亞|Q ?Burger|麥味登|早安有喜|すき家|Sukiya|王品|五花馬|早安美芝城|呷尚寶|胖老爹|拿坡里|美而美|瑞麟美|Mr\.? ?Wish|CAFE!N|松屋|吉野家|彌生軒|里歐歐式早餐|繼光香香雞|大塊牛排|艋舺雞排|薩莉亞|西堤牛排|丸亀|德克士|Mister Donut|頂呱呱|21風味館|停業/i;
 const GENERIC=/^(餐廳|小吃|小吃店|飲食店|美食|咖啡|咖啡店|早餐|早餐店|麵店|飯店|restaurant|cafe|food|vietnamese food)$/i;
 export async function findFood(lat,lng){
  const seen=new Map();
@@ -83,9 +83,11 @@ export async function findFood(lat,lng){
      open:tags.opening_hours||"",img:heroImage(e,la,lo),cls:tags.cuisine||(e.type!=="restaurant"?e.type:""),d,quality,score,importance});
    }
   }catch{}
-  if(seen.size>=10)break;
+  if(new Set([...seen.values()].map(p=>p.name.replace(/\s/g,""))).size>=10)break;
  }
- const all=[...seen.values()];
+ const byName=new Map();
+ for(const p of seen.values()){const k=p.name.replace(/\s/g,"");const ex=byName.get(k);if(!ex||p.quality>ex.quality||(p.quality===ex.quality&&p.d<ex.d))byName.set(k,p);}
+ const all=[...byName.values()];
  // 前2名優選：不以距離，依品質分+importance 選在地口碑
  const featPool=all.filter(p=>p.d<2000);
  const featured=[...(featPool.length>=2?featPool:all)].sort((a,b)=>((b.quality+Math.min(b.importance,0.1)*20-b.d/350)-(a.quality+Math.min(a.importance,0.1)*20-a.d/350))).slice(0,2)
