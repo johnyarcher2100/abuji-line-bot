@@ -67,8 +67,7 @@ function quickReplyItems(context = "default") {
     ],
     life: [
       { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" },
-      { label: "🔥 熱門影片", text: "熱門影片" }, { label: "🎟️ Coupon", text: "coupon" }, { label: "🚛 垃圾車", text: "垃圾車" },
-      { label: "🎬 電影情報站", text: "電影情報站" },
+      { label: "🚛 垃圾車", text: "垃圾車" }, { label: "🎬 電影情報站", text: "電影情報站" },
     ],
     travel: [
       { label: "🔥 熱門影片", text: "熱門影片" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "🏕️ 露營趣", text: "露營趣" },
@@ -1181,13 +1180,13 @@ export default async (req, context) => {
         if (data === "切換到生活助手") {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
             if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
-          await reply(event.replyToken, "🏞️ 生活助手：找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、電影情報站（票房/附近影院）、Coupon。", "life");
+          await reply(event.replyToken, "🏞️ 生活助手：找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、電影情報站（票房/附近影院）。", "life");
           return;
         }
         if (data === "切換到旅遊頻道") {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
             if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
-          await reply(event.replyToken, "✈️ 旅遊頻道：熱門影片、愛旅行、露營趣、居家改造、學料理、小教室。", "travel");
+          await reply(event.replyToken, "✈️ 旅遊頻道：熱門影片、愛旅行、露營趣、居家改造、學料理、小教室、Coupon。", "travel");
           return;
         }
         if (data === "切換到貼圖專區") {
