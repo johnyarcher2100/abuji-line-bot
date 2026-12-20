@@ -35,10 +35,21 @@ create table if not exists public.gacha_draws (
   event_id text not null,
   user_id text not null,
   prize_id uuid not null unique references public.gacha_prizes(id),
+  slot int,
+  webhook_event_id text,
   created_at timestamptz not null default now()
 );
+-- 已跑過舊版 SQL 的也能重跑這整段補欄位（idempotent）
+alter table public.gacha_draws add column if not exists slot int;
+alter table public.gacha_draws add column if not exists webhook_event_id text;
 create index if not exists gacha_draws_event_user_idx
   on public.gacha_draws (event_id, user_id);
+-- 每場每人第 slot 次只能有一筆：擋連點/併發超抽（3 次、捐贈者 4 次）
+create unique index if not exists gacha_draws_event_user_slot
+  on public.gacha_draws (event_id, user_id, slot) where slot is not null;
+-- 同一個 LINE webhook 事件只能抽一次：擋重送重複扣次數
+create unique index if not exists gacha_draws_webhook_event
+  on public.gacha_draws (webhook_event_id) where webhook_event_id is not null;
 
 -- 與其他表一致：開 RLS、不給公開 policy，只有後端 service role 能存取
 alter table public.gacha_settings enable row level security;

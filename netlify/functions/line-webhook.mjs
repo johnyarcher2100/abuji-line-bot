@@ -670,11 +670,11 @@ async function handleGachaCollection(replyToken, userId) {
     await reply(replyToken, "🏆 收藏讀取失敗，請稍後再試。", "sticker");
   }
 }
-async function handleGachaPostback(replyToken, userId, data) {
+async function handleGachaPostback(replyToken, userId, data, webhookEventId = null) {
   const db = getClient();
   try {
     if (data === "gacha:draw") {
-      const r = await drawPrize(db, userId);
+      const r = await drawPrize(db, userId, Math.random, webhookEventId);
       if (r.error) { await reply(replyToken, r.error, "sticker"); return; }
       const url = await signStickerImage(r.prize.storage_path).catch(() => null);
       const text = `🎉 恭喜抽到扭蛋貼圖！\n捐贈者：${r.prize.donor_label || "阿布吉朋友"}\n這場還可抽 ${r.remaining} 次。抽到的已收進「🏆 我的收藏」，可入選打包上架。`;
@@ -1201,9 +1201,9 @@ export default async (req, context) => {
           // 避免之後的文字或位置被舊等待誤判（pack/photos/已存住址保留）。
           try { const db=getClient(); const [prev,u0]=await Promise.all([getState(db,userId).catch(()=>null),getUser(db,userId).catch(()=>null)]);
             const locCmd = ["找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","附近電影院","電影院","找電影院","垃圾車","換住址"].includes(rawText);
-            if (prev && (prev.data?.locIntent || prev.data?.garbageAwait || ["awaiting_custom","awaiting_subject"].includes(prev.step))) {
+            if (prev && (prev.data?.locIntent || prev.data?.garbageAwait || prev.data?.gachaAdminAwait || ["awaiting_custom","awaiting_subject"].includes(prev.step))) {
               await setState(db,userId,["awaiting_custom","awaiting_subject"].includes(prev.step)?"idle":(prev.step||"idle"),
-                {...(prev.data||{}),locIntent:locCmd?(prev.data?.locIntent||null):null,garbageAwait:false});
+                {...(prev.data||{}),locIntent:locCmd?(prev.data?.locIntent||null):null,garbageAwait:false,gachaAdminAwait:null});
             }
             if (rawText !== "管理者" && isAwaitingAdmin(u0)) await clearAwaitingAdmin(db,userId).catch(()=>{});
             if (!["coupon","Coupon","COUPON","優惠券"].includes(rawText) && isAwaiting(u0)) await upsertUser(db,userId,{awaiting_until:null}).catch(()=>{});
@@ -1360,30 +1360,44 @@ export default async (req, context) => {
           const stGacha = await getState(getClient(), userId).catch(() => null);
           if (stGacha?.data?.gachaAdminAwait) {
             const action = stGacha.data.gachaAdminAwait;
-            await setState(getClient(), userId, stGacha.step || "idle",
-              { ...(stGacha.data || {}), gachaAdminAwait: null }).catch(() => {});
-            if ((process.env.ADMIN_PASSWORD || "") && event.message.text.trim() === process.env.ADMIN_PASSWORD) {
-              try {
-                const settings = await setGachaOpen(getClient(), action === "open");
-                const pool = await listAvailablePrizes(getClient()).catch(() => []);
-                await reply(event.replyToken, settings.is_open
-                  ? `🎰 扭蛋活動已開啟！獎品池 ${pool.length} 張，每人可抽 3 次（捐贈者 4 次）。用戶點「🎰 扭蛋機」就能抽。`
-                  : "🎰 扭蛋活動已關閉，回到獎品募集狀態。", "sticker");
-              } catch (e) {
-                console.error("gacha admin toggle failed", e.message);
-                await reply(event.replyToken, "🎰 開關失敗：獎品池資料表可能尚未建立，請先在 Supabase 執行 gacha.sql。", "sticker");
-              }
+            const pwOk = (process.env.ADMIN_PASSWORD || "") && event.message.text.trim() === process.env.ADMIN_PASSWORD;
+            // 問句或等待過期（10 分鐘）不是密碼嘗試：清等待、往下走 AI 客服/其他流程，不吃掉這句
+            if (!pwOk && (isQuestionLike(rawText) || !stateFresh(stGacha, 10 * 60 * 1000))) {
+              await setState(getClient(), userId, stGacha.step || "idle",
+                { ...(stGacha.data || {}), gachaAdminAwait: null }).catch(() => {});
             } else {
-              await reply(event.replyToken, "❌ 管理者密碼不正確，扭蛋活動未變更。", "sticker");
+              await setState(getClient(), userId, stGacha.step || "idle",
+                { ...(stGacha.data || {}), gachaAdminAwait: null }).catch(() => {});
+              if (pwOk) {
+                try {
+                  const before = await getGachaSettings(getClient()).catch(() => null);
+                  if (action === "open" && before?.is_open) {
+                    await reply(event.replyToken, "🎰 扭蛋活動已經開放中了，沒有重置大家的抽獎次數。要結束請打「關閉扭蛋」。", "sticker");
+                  } else if (action !== "open" && before && !before.is_open) {
+                    await reply(event.replyToken, "🎰 扭蛋活動本來就未開放，現在是獎品募集狀態。", "sticker");
+                  } else {
+                    const settings = await setGachaOpen(getClient(), action === "open");
+                    const pool = await listAvailablePrizes(getClient()).catch(() => []);
+                    await reply(event.replyToken, settings.is_open
+                      ? `🎰 扭蛋活動已開啟！獎品池 ${pool.length} 張，每人可抽 3 次（捐贈者 4 次）。用戶點「🎰 扭蛋機」就能抽。`
+                      : "🎰 扭蛋活動已關閉，回到獎品募集狀態。", "sticker");
+                  }
+                } catch (e) {
+                  console.error("gacha admin toggle failed", e.message);
+                  await reply(event.replyToken, "🎰 開關失敗：獎品池資料表可能尚未建立，請先在 Supabase 執行 gacha.sql。", "sticker");
+                }
+              } else {
+                await reply(event.replyToken, "❌ 管理者密碼不正確，扭蛋活動未變更。", "sticker");
+              }
+              return;
             }
-            return;
           }
         }
         if (["扭蛋機", "扭蛋"].includes(rawText) && userId) {
           await handleGachaHome(event.replyToken, userId); return;
         }
         if (rawText === "抽扭蛋" && userId) {
-          await handleGachaPostback(event.replyToken, userId, "gacha:draw"); return;
+          await handleGachaPostback(event.replyToken, userId, "gacha:draw", event.webhookEventId || null); return;
         }
         if (["我的收藏", "收藏"].includes(rawText) && userId) {
           await handleGachaCollection(event.replyToken, userId); return;
@@ -1558,7 +1572,7 @@ export default async (req, context) => {
           return;
         }
         if (data.startsWith("gacha:")) {
-          await handleGachaPostback(event.replyToken, event.source?.userId || "", data);
+          await handleGachaPostback(event.replyToken, event.source?.userId || "", data, event.webhookEventId || null);
           return;
         }
         if (data.startsWith("coupon:")) {

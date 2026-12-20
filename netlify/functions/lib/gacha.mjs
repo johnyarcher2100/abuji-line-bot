@@ -32,8 +32,11 @@ export async function getGachaSettings(db) {
 }
 export async function setGachaOpen(db, open) {
   const cur = await getGachaSettings(db).catch(() => ({ id: 1, is_open: false, event_id: null }));
+  // 已開放時再按「開啟」不重置 event_id，避免活動中誤觸把大家抽獎次數歸零重抽
+  if (open && cur.is_open && cur.event_id) return cur;
+  if (!open && !cur.is_open) return cur;
   const row = open
-    ? { id: 1, is_open: true, event_id: `ev-${Date.now()}`, updated_at: new Date().toISOString() }
+    ? { id: 1, is_open: true, event_id: `ev-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, updated_at: new Date().toISOString() }
     : { id: 1, is_open: false, event_id: cur.event_id || null, updated_at: new Date().toISOString() };
   const rows = await db.upsert("gacha_settings", row, "id");
   return rows?.[0] || row;
@@ -127,14 +130,32 @@ export async function withdrawPrize(db, userId, prizeId) {
   return rows?.[0] || null;
 }
 
+async function findDrawByWebhookEvent(db, webhookEventId) {
+  if (!webhookEventId) return null;
+  const rows = await db.select("gacha_draws",
+    `webhook_event_id=eq.${enc(webhookEventId)}&limit=1`).catch(() => []);
+  if (!rows?.length) return null;
+  const prizes = await db.select("gacha_prizes", `id=eq.${enc(rows[0].prize_id)}&limit=1`);
+  return prizes?.[0] ? { prize: prizes[0], draw: rows[0] } : null;
+}
+
 // 抽獎：原子搶獎（update where status=available），搶輸自動換一張，最多試 5 次
-export async function drawPrize(db, userId, random = Math.random) {
+// slot 唯一索引擋同用戶併發超抽；webhook_event_id 唯一索引擋 LINE 重送重複扣次數
+export async function drawPrize(db, userId, random = Math.random, webhookEventId = null) {
+  const dup = await findDrawByWebhookEvent(db, webhookEventId);
+  if (dup) {
+    const donated0 = await hasDonated(db, userId).catch(() => false);
+    const limit0 = drawLimit(donated0);
+    const used0 = await countDraws(db, dup.draw.event_id, userId).catch(() => dup.draw.slot || 1);
+    return { prize: dup.prize, limit: limit0, used: used0,
+      remaining: Math.max(0, limit0 - used0), duplicate: true };
+  }
   const settings = await getGachaSettings(db);
   if (!settings.is_open || !settings.event_id)
     return { error: "🎰 扭蛋活動目前沒開放喔，現在是獎品募集中。先捐一張有趣的貼圖，等活動開跑就能抽！" };
   const donated = await hasDonated(db, userId);
   const limit = drawLimit(donated);
-  const used = await countDraws(db, settings.event_id, userId);
+  let used = await countDraws(db, settings.event_id, userId);
   if (used >= limit)
     return { error: `🎰 這場活動你已抽滿 ${limit} 次${donated ? "（含捐贈者多送的 1 次）" : ""}，下場活動再來！抽到的在「🎁 我的收藏」。`, limit, used };
   const collection = await listMyCollection(db, userId);
@@ -153,11 +174,25 @@ export async function drawPrize(db, userId, random = Math.random) {
     if (!claimed?.length) continue; // 被別人先搶走，換一張
     try {
       await db.insert("gacha_draws",
-        { event_id: settings.event_id, user_id: userId, prize_id: prize.id });
+        { event_id: settings.event_id, user_id: userId, prize_id: prize.id,
+          slot: used + 1, webhook_event_id: webhookEventId || null });
     } catch (e) {
       await db.update("gacha_prizes", `id=eq.${enc(prize.id)}`,
         { status: "available", claimed_by: null, claimed_event: null, claimed_at: null }).catch(() => {});
-      throw e;
+      // 資料表還沒跑新版 gacha.sql（缺 slot/webhook_event_id 欄）就直接拋錯，不要假裝手速太快
+      if (/could not find the '(slot|webhook_event_id)' column|column .* does not exist|schema cache/i.test(String(e?.message || e))) throw e;
+      // 同一 LINE 事件重送併發進來：回傳第一次抽到的，不重複扣次數
+      const dup2 = await findDrawByWebhookEvent(db, webhookEventId);
+      if (dup2) {
+        const used2 = await countDraws(db, settings.event_id, userId);
+        return { prize: dup2.prize, limit, used: used2,
+          remaining: Math.max(0, limit - used2), duplicate: true };
+      }
+      // 同用戶併發抽獎搶同一個 slot：重算次數，滿了就擋、沒滿換下一格重試
+      used = await countDraws(db, settings.event_id, userId);
+      if (used >= limit)
+        return { error: `🎰 這場活動你已抽滿 ${limit} 次${donated ? "（含捐贈者多送的 1 次）" : ""}，下場活動再來！抽到的在「🎁 我的收藏」。`, limit, used };
+      continue;
     }
     return { prize: claimed[0], limit, used: used + 1, remaining: limit - used - 1 };
   }
