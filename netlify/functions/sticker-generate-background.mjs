@@ -6,7 +6,7 @@
 // 絕不 throw——Netlify 對失敗的 background function 會自動重試，throw 會造成重複生圖、重複扣費。
 import crypto from "node:crypto";
 import { getClient } from "./lib/coupon.mjs";
-import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage } from "./lib/sticker.mjs";
+import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage, photoSafeSubject } from "./lib/sticker.mjs";
 
 function keyOk(given) {
   const expected = process.env.ADMIN_PASSWORD || "";
@@ -25,7 +25,9 @@ export default async (req) => {
     }
     const body = await req.json().catch(() => ({}));
     setId = body.setId;
-    const { userId, style, subject, mode } = body;
+    const { userId, style, mode } = body;
+    // 有照片就鎖真人主角：subject 混入柴犬等舊動物主角一律換掉，絕不帶著動物 prompt 生圖
+    const subject = body.photoUrl ? photoSafeSubject(body.subject) : body.subject;
     if (!setId || !userId || !subject) return new Response("bad request", { status: 400 });
 
     const db = getClient();
@@ -54,7 +56,7 @@ export default async (req) => {
       return new Response("already claimed", { status: 200 });
     }
 
-    console.log("[sticker-bg] start", setId, style, subject, mode || "single");
+    console.log("[sticker-bg] start", setId, style, subject, mode || "single", "photoMode=", !!body.photoUrl);
     let urls;
     if (mode === "animate") {
       // 洗歌規則：做貼圖不用 MiniMax；動態暫停，舊卡觸發也明示失敗，不默默生成。

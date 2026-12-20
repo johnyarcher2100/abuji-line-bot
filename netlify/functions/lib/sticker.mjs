@@ -58,7 +58,8 @@ export function pickStickerExpressions(count = STICKERS_PER_SET, random = Math.r
 // 主角範例只示範「固定設定」的方法，不是把每個主角都套成同一個女孩；
 // 畫風跟著用戶選的風格走（可愛風才是 3D chibi，動漫/像素/簡約各走各的），
 // 不要在這裡再強制 3D，否則會跟用戶選的風格互相打架。
-const PHOTO_BIBLE = "CRITICAL PHOTO IDENTITY: the protagonist is the real person in the reference photo. Preserve their face as realistically as possible: same face shape, eyes, nose, mouth, hairstyle and skin tone, clearly recognizable as that person. Never turn the person into an animal, never add animal ears, fur, snout or tail. Only the body proportions, outfit, pose, expression and sticker rendering follow the selected style; the face stays faithful and realistic.";
+const PHOTO_BIBLE = "CRITICAL PHOTO IDENTITY LOCK: ignore and override any animal, dog, Shiba, cat or creature wording anywhere else in this prompt or style. The protagonist is a HUMAN person only, never an animal. " +
+  "CRITICAL PHOTO IDENTITY: the protagonist is the real person in the reference photo. Preserve their face as realistically as possible: same face shape, eyes, nose, mouth, hairstyle and skin tone, clearly recognizable as that person. Never turn the person into an animal, never add animal ears, fur, snout or tail. Only the body proportions, outfit, pose, expression and sticker rendering follow the selected style; the face stays faithful and realistic.";
 const CHARACTER_BIBLE = "CRITICAL: the protagonist is EXACTLY what the user subject says and nothing else. If the subject is a small robot, draw a small robot; if a cat, a cat; never substitute a human or any other character. If the protagonist is an animal or creature (dinosaur, cat, dog, otter, ghost, bubble tea), the body must clearly be that creature with its species features (for a dinosaur: dinosaur head, tail, spikes, claws), never a human child with ears. Outfit and accessories are worn BY that creature, they never change its species. Invent one complete consistent design for THAT protagonist (face, hairstyle or fur or metal body, signature accessory, outfit, main colors, proportions) and keep it identical in every sticker. Rendered in the selected style.";
 
 // ── Supabase（沿用 coupon 的 client 介面：select/insert/upsert/update）──
@@ -108,10 +109,32 @@ export async function consumeQuota() { /* 不扣額度 */ }
 // 中轉站參考圖走 /v1/images/edits（multipart 帶 image 檔），generations 不吃參考圖；
 // 照片主角若退回 generations 會生出完全不像照片的人，所以有 photoUrl 時只走 edits，
 // 失敗就拋錯讓這組標 failed，不要默默生錯主角。
+// 照片模式主角鎖定：subject 混入舊動物主角（柴犬/喵星人等）一律換成真人照片主角，
+// 風格若是擬人動物也中和掉，避免 prompt 互相打架生出動物。
+const ANIMAL_SUBJECT_RE = /戲精柴犬|傲嬌喵星人|軟爛水獺|暴走小恐龍|百變小幽靈|珍奶小萌物|柴犬|喵星人|水獺|恐龍/;
+export function photoSafeSubject(subject) {
+  if (!subject || ANIMAL_SUBJECT_RE.test(subject)) {
+    const rest = String(subject || "").split("，").filter((x) => x && !ANIMAL_SUBJECT_RE.test(x));
+    return ["照片裡的真人主角（照參考照片的長相、髮型固定設計）", ...rest].join("，");
+  }
+  return subject;
+}
+function photoSafeStylePrompt(styleKey, prompt) {
+  return styleKey === "animal"
+    ? "cute expressive sticker style with human emotions and gestures, playful daily interaction energy (the protagonist stays the human person in the reference photo, never an animal)"
+    : prompt;
+}
 async function relayEditImage(base, apiKey, prompt, size, photoUrl, fetchImpl) {
   const photo = await fetchImpl(photoUrl);
   if (!photo.ok) throw new Error(`reference photo download ${photo.status}`);
-  const buf = Buffer.from(await photo.arrayBuffer());
+  let buf = Buffer.from(await photo.arrayBuffer());
+  if (!buf.length) throw new Error("reference photo empty");
+  // 上傳照片原始 bytes 多為 JPEG、卻以 .png 路徑存放；送 edits 前轉成真 PNG，
+  // 避免中轉站因格式不符默默忽略參考圖、只照文字亂生主角。轉失敗就拋錯明示。
+  try {
+    const sharp = (await import("sharp")).default;
+    buf = await sharp(buf).rotate().png().toBuffer();
+  } catch (e) { throw new Error(`reference photo convert failed: ${e.message}`); }
   const form = new FormData();
   form.append("model", "gpt-image-2");
   form.append("prompt", prompt);
@@ -125,6 +148,7 @@ async function relayEditImage(base, apiKey, prompt, size, photoUrl, fetchImpl) {
 }
 
 export async function generateStickers({ style, subject, photoUrl = null, fetchImpl = fetch }) {
+  if (photoUrl) subject = photoSafeSubject(subject);
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
@@ -132,7 +156,7 @@ export async function generateStickers({ style, subject, photoUrl = null, fetchI
   const promptFor = (e) => [
     `Create one LINE sticker with strong emotional expression, humorous and instantly readable at small size.`,
     photoUrl ? PHOTO_BIBLE : CHARACTER_BIBLE,
-    `PROTAGONIST (must be exactly this): ${subject}. Style: ${s.prompt}. Rich expressive character design.`,
+    `PROTAGONIST (must be exactly this): ${subject}. Style: ${photoUrl ? photoSafeStylePrompt(style, s.prompt) : s.prompt}. Rich expressive character design.`,
     `Funny everyday scenario: ${e.scene}. Emotion: ${e.emotion}. Facial expression: ${e.face}. Body action: ${e.body}. The pose must clearly convey the emotion; never reuse the same pose.`,
     `Special effects: ${e.effect}.`,
     e.text ? `Sticker text: write ONLY the short Taiwan Traditional Chinese text: ${e.text} in VERY LARGE bold round cute font (at least 15% of image height), in a varied playful layout that fits the scene: choose per sticker among text above the head, vertical text on the left or right side, horizontal text at the bottom, diagonal tilted text, text curved around the character, or inside a cute speech bubble; vary text color to match the emotion (red for excitement, pink for love, gray-blue for sadness). Never use the same fixed position every time. Do not draw quote marks or brackets around the text. Absolutely no other text: no numbers, no scene descriptions, no captions, no small text anywhere. No wrong or garbled characters.` : `No text at all in this sticker: the exaggerated expression and visual gag alone must convey the emotion. Absolutely no letters, numbers or captions anywhere.`,
@@ -518,13 +542,14 @@ export async function toLineTabImage(stickerPng) {
 // ── 一組 12 張：生成一張 4×3 素材圖再裁切 ──
 export const SET_EXPRESSIONS = ["開心笑","大笑","比讚OK","謝謝鞠躬","驚訝","想睡","加油歡呼","愛心眼","哭哭","生氣","害羞","揮手掰掰"];
 export async function generateStickerSheet({ style, subject, photoUrl = null, fetchImpl = fetch }) {
+  if (photoUrl) subject = photoSafeSubject(subject);
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
   const s = STYLES[style] || STYLES.korean;
   const sheetTexts = [...MEME_TEXTS].sort(() => Math.random() - 0.5).slice(0, 12);
   const prompt = `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white background. ` +
-    `PROTAGONIST (must be exactly this): ${subject}. ${photoUrl ? PHOTO_BIBLE : CHARACTER_BIBLE} Subject again: ${subject}. Style: ${s.prompt}. Rich expressive character design. ` +
+    `PROTAGONIST (must be exactly this): ${subject}. ${photoUrl ? PHOTO_BIBLE : CHARACTER_BIBLE} Subject again: ${subject}. Style: ${photoUrl ? photoSafeStylePrompt(style, s.prompt) : s.prompt}. Rich expressive character design. ` +
     `Keep the exact same character identity in every cell: identical face outline, eyes, mouth style, body proportions, clothing, accessories, main colors and line style. Change only the facial expression and body pose per cell. ` +
     `Each cell contains exactly one complete character, centered, with generous white space around it, never touching neighboring cells, never cropped. ` +
     `No grid lines, no borders, no shadows, no background scenery, no extra characters, no merged characters. ` +

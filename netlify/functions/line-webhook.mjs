@@ -379,6 +379,18 @@ async function handleStickerStyle(replyToken, userId, style) {
     const db = getClient();
     const [, prev] = await Promise.all([
       ensureStickerUser(db, userId), getState(db, userId).catch(() => null)]);
+    // 已在照片引導中（選裝扮/場景）誤點舊風格按鈕：只換風格、保留照片主角與目前步驟，
+    // 絕不跳回選主角讓舊柴犬等主角覆蓋照片。
+    if (prev?.step === "guided" && prev?.data?.photoPath) {
+      const cur = Math.min(Math.max(prev.data.step || 1, 1), GUIDED_STEPS.length - 1);
+      await setState(db, userId, "guided", { ...prev.data, style, step: cur }, prev);
+      await replyMessages(replyToken, [{
+        type: "text",
+        text: `📸 風格換好了，照片主角不變。\n\n${GUIDED_STEPS[cur].question}`,
+        quickReply: guidedQuickReply(cur),
+      }], false);
+      return;
+    }
     // 照片先傳、還沒選風格的：選完風格直接接裝扮，不跳回選主角把照片弄丟
     if (prev?.step === "awaiting_photo_style" && prev?.data?.photoUrl) {
       await setState(db, userId, "guided",
@@ -407,6 +419,18 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context, we
     const db = getClient();
     const st = await getState(db, userId);
     const data = { ...(st?.data || {}) };
+    // 舊卡/舊 QR 防覆蓋：引導已走到裝扮/場景時，舊的主角按鈕（例如戲精柴犬）
+    // 不能再改主角、更不能把照片主角洗掉。只接受目前步驟的選擇。
+    if (st?.step === "guided" && Number.isInteger(data.step) && stepIdx !== data.step) {
+      console.log("[sticker] stale guided pick ignored", stepIdx, value, "current", data.step, "photo", !!data.photoPath);
+      const cur = Math.min(Math.max(data.step, 0), GUIDED_STEPS.length - 1);
+      await replyMessages(replyToken, [{
+        type: "text",
+        text: `${data.photoPath ? "📸 照片主角已鎖定，不會被舊按鈕改掉。" : "這是舊的選項喔。"}請接著選：\n\n${GUIDED_STEPS[cur].question}`,
+        quickReply: guidedQuickReply(cur),
+      }], false);
+      return;
+    }
     if (value === "📸 用照片當主角") {
       await setState(db, userId, "awaiting_photo", { ...data }, st);
       const photos = (data.photos || []).slice(0, 5);
@@ -452,6 +476,8 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context, we
       }], false);
     } else {
       let photoUrl = data.photoUrl || null;
+      // 有照片就以照片為準：subject 就算被舊狀態寫成柴犬等動物，也強制鎖回照片主角
+      if (data.photoPath || photoUrl) data.subject = PHOTO_SUBJECT;
       if (data.subject === PHOTO_SUBJECT) {
         // 生成前用 photoPath 重新簽名，避免舊簽名 URL 過期；沒照片絕不默默文字生成
         if (data.photoPath) photoUrl = await signStickerImage(data.photoPath).catch(() => photoUrl);
@@ -463,6 +489,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context, we
           return;
         }
       }
+      console.log("[sticker] guided final subject=", data.subject, "photoMode=", !!photoUrl, "photoPath=", data.photoPath || null);
       await handleStickerSubject(replyToken, userId, buildSubject(data), data.style || "korean", context, "set", photoUrl, webhookEventId);
     }
   } catch (err) {
@@ -499,7 +526,7 @@ async function replyPackLight(replyToken, pack, text, undo=false) {
   await replyMessages(replyToken, [{ type: "text",
     text: `${text} 📦 ${n}/40 ${bar}` + (full ? ` 已滿，點「${nextLabel}」。` : ""),
     quickReply: { items: [
-      ...(full ? [{ type: "action", action: { type: "postback", label: nextLabel, data: "sticker:packnext", displayText: nextLabel } }] : []),
+      ...(full ? [pb(nextLabel, "sticker:packnext")] : []),
       ...(undo ? [pb("↩️ 復原移除","sticker:packundo")] : []),
       ...(n ? [pb("🗑️ 批次移除","sticker:packbatchmode")] : []),
       { type: "action", action: { type: "message", label: "📦 查看打包預覽", text: "打包區" } },
@@ -652,7 +679,7 @@ async function handleMyStickers(replyToken, userId, batch = false) {
         const btns = path ? (batch ? [
           { label: batchSel.includes(path) ? "✅ 已勾選(再點取消)" : "☑️ 勾選刪除", data: `sticker:batchtoggle:${encodeURIComponent(path)}` },
         ] : [
-          { label: "✅ 入選", data: `sticker:packpick:${encodeURIComponent(path)}`, text: "入選打包" },
+          { label: "✅ 入選", data: `sticker:packpick:${encodeURIComponent(path)}` }, // 無 displayText：不產生用戶泡泡，可在同一列連續入選不跳底
           { label: "🗑️ 剔除", data: `sticker:delete:${encodeURIComponent(path)}` },
           ...(!isPhotoPrompt(prompt) && !donatedPaths.has(path)
             ? [{ label: "🎁 捐扭蛋獎品", data: `gacha:donate:${encodeURIComponent(path)}`, text: "捐出當扭蛋獎品" }] : []),
@@ -676,7 +703,7 @@ async function handleMyStickers(replyToken, userId, batch = false) {
     await replyMessages(replyToken, [
       { type: "text", text: batch
         ? `🗑️ 批次刪除模式：左右滑勾選不要的（已勾 ${batchSel.length} 張），勾完點下方「刪除已勾選」一次清掉，刪錯可復原。勾選不會跳訊息，安心連續勾。`
-        : `🖼️ 你做過的貼圖都在這裡（共 ${bubbles.length} 張），左右滑看。要刪很多張點下方「🗑️ 批次刪除」一次勾選清理。按剔除會回一行小確認，刪錯按下方復原；重開清單該張就看不到。` },
+        : `🖼️ 你做過的貼圖都在這裡（共 ${bubbles.length} 張），左右滑看。要刪很多張點下方「🗑️ 批次刪除」一次勾選清理。按入選/剔除只回一行小確認，可在同一列連續操作；刪錯按下方復原。` },
       ...carousels.map((c, i) => i === carousels.length - 1
         ? { ...c, quickReply: batch ? batchDelQR(batchSel.length)
             : { items: [pb("🗑️ 批次刪除","sticker:batchmode"), pb("↩️ 復原刪除","sticker:undodelete"), ...quickReplyItems("sticker")] } } : c),
@@ -714,7 +741,7 @@ function gachaCard(url, title, sub, buttons) {
       { type: "text", text: sub || " ", size: "xs", color: "#888888", wrap: true } ] },
     footer: { type: "box", layout: "vertical", spacing: "sm", contents: buttons.map((b) => ({
       type: "button", style: b.primary ? "primary" : "secondary", height: "sm",
-      action: { type: "postback", label: b.label, data: b.data, displayText: b.text || b.label } })) } };
+      action: { type: "postback", label: b.label, data: b.data, ...(b.text ? { displayText: b.text } : {}) } })) } };
 }
 async function handleGachaHome(replyToken, userId) {
   try {
@@ -766,7 +793,7 @@ async function handleGachaCollection(replyToken, userId) {
     const urls = await signStickerImages(shown.map((x) => x.storage_path));
     const bubbles = shown.map((x, i) => urls[i] && gachaCard(urls[i],
       "🏆 扭蛋收藏", `捐贈者：${x.donor_label || "阿布吉朋友"}`,
-      [{ label: "✅ 入選打包", data: `gacha:pack:${x.id}`, text: "入選打包", primary: true }])).filter(Boolean);
+      [{ label: "✅ 入選打包", data: `gacha:pack:${x.id}`, primary: true }])).filter(Boolean);
     const carousels = [];
     for (let i = 0; i < bubbles.length; i += 12)
       carousels.push({ type: "flex", altText: "我的扭蛋收藏",
@@ -806,7 +833,7 @@ async function handleGachaPostback(replyToken, userId, data, webhookEventId = nu
         { type: "text", text },
         { type: "flex", altText: "扭蛋抽獎結果", contents: { type: "carousel", contents: [
           gachaCard(url, "🎉 抽到了！", `捐贈者：${r.prize.donor_label || "阿布吉朋友"}`, [
-            { label: "✅ 入選打包", data: `gacha:pack:${r.prize.id}`, text: "入選打包", primary: true },
+            { label: "✅ 入選打包", data: `gacha:pack:${r.prize.id}`, primary: true },
             ...(r.remaining > 0 ? [{ label: "🎰 再抽一次", data: "gacha:draw", text: "抽扭蛋" }] : []),
           ])] } },
       ], "sticker");
@@ -865,16 +892,15 @@ async function handleGachaPostback(replyToken, userId, data, webhookEventId = nu
       const pack = st?.data?.pack || { selected: [], main: null, tab: null };
       const packPath = `${userId}/pack/gacha-${prize.id}.png`;
       if (pack.selected.includes(packPath)) {
-        await reply(replyToken, `✅ 這張收藏已經在打包區了（${pack.selected.length}/40）。可直接在上方舊卡繼續入選其他收藏。`, "sticker"); return;
+        await replyPackLight(replyToken, pack, "✅ 這張已在打包區。"); return;
       }
       if (pack.selected.length >= 40) {
-        await reply(replyToken, "📦 打包區已滿 40 張，先移除一張再入選。", "sticker"); return;
+        await replyPackLight(replyToken, pack, "📦 已滿，先移除一張。"); return;
       }
       const ok = await copyStickerObject(prize.storage_path, packPath);
       pack.selected.push(ok ? packPath : prize.storage_path);
       await setState(db, userId, "pack", { ...(st?.data || {}), pack });
-      await reply(replyToken,
-        `✅ 收藏貼圖已入選打包區（${pack.selected.length}/40）。可直接在上方舊卡繼續入選其他收藏，集滿 40 張點「📦 打包區」選主圖標籤就能下載上架。`, "sticker");
+      await replyPackLight(replyToken, pack, "✅ 收藏已入選。"); // 一行確認+數量，滿40自動帶下一步QR，不跳整列
       return;
     }
     if (data === "gacha:cancel") { await reply(replyToken, "已取消捐贈。", "sticker"); return; }
@@ -2028,12 +2054,10 @@ export default async (req, context) => {
             if (pack.selected.includes(packPath) || pack.selected.includes(path)) {
               // 入選是搬移不是開關：LINE 重送或連點舊卡都不能把已入選的移出打包區
               // （原圖已刪，移出就等於遺失）。已在打包區就只回確認，數量不變。
-              const n0 = pack.selected.length;
-              const bar0 = "🟩".repeat(Math.round(n0 / 4)) + "⬜".repeat(10 - Math.round(n0 / 4));
-              await reply(event.replyToken, `✅ 這張已經在打包區了。打包區 ${n0}/40 張 ${bar0}\n可直接在上方舊卡繼續入選/剔除其他張，點「📦 打包區」隨時看。`, "sticker");
+              await replyPackLight(event.replyToken, pack, "✅ 這張已在打包區。");
               return;
             }
-            else if (pack.selected.length >= 40) { await reply(event.replyToken, "📦 已選滿 40 張，先取消一張再選。輸入「打包」看狀態。", "sticker"); return; }
+            else if (pack.selected.length >= 40) { await replyPackLight(event.replyToken, pack, "📦 已滿，先移除一張。"); return; }
             else {
               // 選入即複製一份到打包區，之後在我的貼圖刪除原圖也不影響打包
               const supaBase = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
@@ -2077,12 +2101,9 @@ export default async (req, context) => {
             console.log(`[sticker] packremove ok selected=${pack.selected.length}`);
             await replyPackLight(event.replyToken, pack, "❌ 已移除這張。", true); return;
           }
-          if (pack.selected.length >= 40) { await handlePackPreview(event.replyToken, event.source?.userId || "", "main", pack); return; }
-          const n = pack.selected.length;
-          const bar = "🟩".repeat(Math.round(n / 4)) + "⬜".repeat(10 - Math.round(n / 4));
-          await reply(event.replyToken, n >= 40
-            ? `📦 已選滿 40 張！${bar}\n輸入「打包」看預覽，或「打包下載」取得 zip。`
-            : `✅ 已入選，打包區 ${n}/40 張 ${bar}\n可直接在上方舊卡繼續入選/剔除，想看最新清單再點「🖼️ 我的貼圖」；點「📦 打包區」隨時看。`, "sticker");
+          // 入選只回一行確認+數量條（滿40帶下一步QR），不跳整列預覽，用戶可在上方舊卡連續入選
+          console.log(`[sticker] packpick ok selected=${pack.selected.length}`);
+          await replyPackLight(event.replyToken, pack, "✅ 已入選。");
           return;
         }
         if (data.startsWith("sticker:animate:")) {
