@@ -629,7 +629,7 @@ async function handleMyStickers(replyToken, userId, batch = false) {
     const trashPaths = new Set();
     const batchSel = batch ? (stMine?.data?.batchDel || []) : [];
     const sets = await db.select("sticker_sets",
-      `line_user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=60`);
+      `line_user_id=eq.${encodeURIComponent(userId)}&select=id,status,prompt,created_at&order=created_at.desc&limit=1000`);
     if (!sets?.length) {
       await reply(replyToken, "🖼️ 你還沒有生成過貼圖，點「🎨 做貼圖」做第一組吧！", "sticker");
       return;
@@ -652,25 +652,34 @@ async function handleMyStickers(replyToken, userId, batch = false) {
     const promptBySet = Object.fromEntries(doneSets.map((x) => [x.id, x.prompt || ""]));
     const [allImgs, donatedPaths] = await Promise.all([
       doneSets.length ? db.select("sticker_images",
-        `set_id=in.(${doneSets.map((x) => x.id).join(",")})&select=set_id,storage_path&order=created_at.desc&limit=${Math.min(48 + trashPaths.size, 240)}`) : Promise.resolve([]),
+        `set_id=in.(${doneSets.map((x) => x.id).join(",")})&select=set_id,storage_path&order=created_at.desc&limit=1000`) : Promise.resolve([]),
       listMyDonations(db, userId)
         .then((rows) => new Set(rows.filter((r) => r.status === "available").map((r) => r.source_path)))
         .catch(() => new Set()),
     ]);
-    const signedUrls = await signStickerImages((allImgs || []).map((im) => im.storage_path));
-    const urls = (allImgs || []).map((im, i) => signedUrls[i] && !trashPaths.has(im.storage_path)
+    const totalImgs = (allImgs || []).length;
+    const shownImgs = (allImgs || []).slice(0, 48);
+    const signedUrls = await signStickerImages(shownImgs.map((im) => im.storage_path));
+    const urls = shownImgs.map((im, i) => signedUrls[i]
       ? { url: signedUrls[i], prompt: promptBySet[im.set_id] || "", path: im.storage_path, setId: im.set_id }
       : null).filter(Boolean);
-    if (!urls.length) {
-      // 資料表沒紀錄就掃 Storage（原貼圖大亨的作法）
+    // DB 是唯一清單來源。刪空後絕不掃 Storage 撈圖，否則舊版軟刪除留下的
+    // 孤兒檔會冒回來（掃描舊版只回 2 張，正是「刪完又出現2張」）。
+    // DB 空了就順手真刪孤兒檔，刪完真的空；生成中的組不碰，避免刪到上傳中檔案。
+    if (!totalImgs && !sets.some((x) => (x.status === "pending" || x.status === "generating")
+        && Date.now() - new Date(x.created_at).getTime() < 15 * 60 * 1000)) {
       try {
-        const paths = await scanStickerStorage(userId);
-        const signed = await signStickerImages(paths);
-        paths.forEach((pp, i) => { if (signed[i] && !trashPaths.has(pp)) urls.push({ url: signed[i], prompt: "", path: pp }); });
-      } catch {}
+        const orphans = (await scanStickerStorage(userId)).filter((pp) => ownStickerPath(userId, pp));
+        if (orphans.length) {
+          const gone = await hardDeleteStickers(db, orphans);
+          console.log(`[sticker] orphan cleanup deleted=${gone.length}/${orphans.length}`);
+        }
+      } catch (e) { console.error("[sticker] orphan cleanup failed", e.message); }
     }
     if (!urls.length) {
-      await reply(replyToken, "🖼️ 我的貼圖目前是空的（0/48）。點下方「🎨 做貼圖」做第一組吧！", "sticker");
+      await reply(replyToken, totalImgs
+        ? "🖼️ 貼圖讀取失敗，請稍後再試。"
+        : "🖼️ 我的貼圖目前是空的（0 張）。點下方「🎨 做貼圖」做第一組吧！", "sticker");
       return;
     }
     const bubbles = urls.slice(0, 48).map(({ url: u, prompt, path }, i) => ({
@@ -712,7 +721,7 @@ async function handleMyStickers(replyToken, userId, batch = false) {
     await replyMessages(replyToken, [
       { type: "text", text: batch
         ? `🗑️ 批次刪除模式：左右滑勾選不要的（已勾 ${batchSel.length} 張），勾完點下方「刪除已勾選」確認後一次真刪、無法復原。`
-        : `🖼️ 你做過的貼圖都在這裡（共 ${bubbles.length} 張），左右滑看。要刪很多張點下方「🗑️ 批次刪除」一次勾選清理。按入選/剔除只回一行小確認，可在同一列連續操作。剔除就是真刪、無法復原。` },
+        : `🖼️ 你做過的貼圖都在這裡（共 ${totalImgs} 張${totalImgs > bubbles.length ? `，先顯示最新 ${bubbles.length} 張` : ""}），左右滑看。要刪很多張點下方「🗑️ 批次刪除」→「全選」一次全刪。按入選/剔除只回一行小確認，可在同一列連續操作。剔除就是真刪、無法復原。` },
       ...carousels.map((c, i) => i === carousels.length - 1
         ? { ...c, quickReply: batch ? batchDelQR(batchSel.length)
             : { items: [pb("🗑️ 批次刪除","sticker:batchmode"), ...quickReplyItems("sticker")] } } : c),
@@ -1947,10 +1956,10 @@ export default async (req, context) => {
             if (data === "sticker:batchall" || data === "sticker:batchclear") {
               let sel = [];
               if (data === "sticker:batchall") {
-                const sets = await db.select("sticker_sets", `line_user_id=eq.${encodeURIComponent(uidB)}&status=eq.done&select=id`).catch(()=>[]);
-                const trashSet = new Set((d.trash||[]).map(t=>t.path));
-                const imgs = sets?.length ? await db.select("sticker_images", `set_id=in.(${sets.map(x=>x.id).join(",")})&select=storage_path&order=created_at.desc&limit=${Math.min(48 + trashSet.size, 240)}`).catch(()=>[]) : [];
-                sel = (imgs||[]).map(x=>x.storage_path).filter(x=>ownStickerPath(uidB,x)&&!trashSet.has(x));
+                const sets = await db.select("sticker_sets", `line_user_id=eq.${encodeURIComponent(uidB)}&status=eq.done&select=id&limit=1000`).catch(()=>[]);
+                // 全選就是全部，不可只選最新 48 張，否則刪完更舊的又被擠出來
+                const imgs = sets?.length ? await db.select("sticker_images", `set_id=in.(${sets.map(x=>x.id).join(",")})&select=storage_path&order=created_at.desc&limit=1000`).catch(()=>[]) : [];
+                sel = (imgs||[]).map(x=>x.storage_path).filter(x=>ownStickerPath(uidB,x));
               }
               await save({ batchDel: sel });
               await light(sel.length ? `☑️ 已全選 ${sel.length} 張，點下方「刪除已勾選」確認刪除。` : "🧹 已清除勾選。", batchDelQR(sel.length)); return;

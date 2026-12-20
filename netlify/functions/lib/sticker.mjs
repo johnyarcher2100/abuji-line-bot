@@ -384,7 +384,9 @@ export async function signStickerImages(paths, fetchImpl = fetch) {
   }
 }
 
-// 原貼圖大亨的作法：資料表沒紀錄時，直接掃 Storage 資料夾找圖
+// 掃 Storage 使用者資料夾頂層的 png（不含 pack/ 複製份與 photo- 原照）。
+// 只用來清理孤兒檔，絕不可當「我的貼圖」清單來源：DB 刪空後掃 Storage
+// 會把舊版軟刪除留下的檔案撈回來，刪完又冒出來（2026-12-20 實測冒 2 張）。
 export async function scanStickerStorage(userId, fetchImpl = fetch) {
   const base = String(process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
@@ -394,13 +396,13 @@ export async function scanStickerStorage(userId, fetchImpl = fetch) {
   const res = await fetchImpl(`${base}/storage/v1/object/list/sticker-images`, {
     signal: AbortSignal.timeout(8000),
     method: "POST", headers,
-    body: JSON.stringify({ prefix: `${userId}/`, limit: 50,
+    body: JSON.stringify({ prefix: `${userId}/`, limit: 1000,
       sortBy: { column: "created_at", order: "desc" } }),
   });
   if (!res.ok) throw new Error(`storage list ${res.status}`);
   // 主角原照不是貼圖，不可混進「我的貼圖」掃描結果
   const files = (await res.json()).filter((f) => f.name?.endsWith(".png") && !f.name.startsWith("photo-"));
-  return files.slice(0, 2).map((f) => `${userId}/${f.name}`);
+  return files.map((f) => `${userId}/${f.name}`);
 }
 
 // LINE 貼圖規格處理（修正版，2026-12-18）
