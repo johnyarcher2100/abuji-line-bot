@@ -83,6 +83,23 @@ async function mcpSearch(args) {
   return JSON.parse(inner);
 }
 
+// 司法院案件公告詳情直連：ToEstate 的 photo_url 其實是 kpic 案件詳情頁
+// （WHD1A02_DETAIL.htm?para=base64(Big5「年|:字|:案號|:法院代碼」)），
+// 有照片才回傳；無照片時用案號組同一格式。字別 Big5 對照（實測司執/司執助），
+// 未知字別不亂組，退回司法院查詢首頁。公告 PDF 檔名無法由案號推得，不假造直連。
+const CASE_WORD_BIG5 = { "司執": "a571b0f5", "司執助": "a571b0f5a755" };
+export function judicialCaseUrl(x) {
+  const photo = String(x?.photo_url || "");
+  if (/^https:\/\/kpic\.judicial\.gov\.tw\/judkp\/wkw\/WHD1A02_DETAIL\.htm\?para=[A-Za-z0-9%+/=]+$/.test(photo)) return photo;
+  const wordHex = CASE_WORD_BIG5[x?.case_word];
+  if (!wordHex || !x?.case_year || !x?.case_no || !x?.court_code) return JUDICIAL_URL;
+  const raw = Buffer.concat([
+    Buffer.from(`${x.case_year}|:`, "ascii"), Buffer.from(wordHex, "hex"),
+    Buffer.from(`|:${x.case_no}|:${x.court_code}`, "ascii")]);
+  return "https://kpic.judicial.gov.tw/judkp/wkw/WHD1A02_DETAIL.htm?para=" +
+    encodeURIComponent(raw.toString("base64"));
+}
+
 export function looksWholeBuilding(title) {
   return !/[0-9一二三四五六七八九十百]+樓|地下一樓|地下[0-9一二三四五六七八九十]+層/.test(String(title || ""));
 }
@@ -122,7 +139,7 @@ export async function fetchUpcoming(county, district = "") {
       handover: x.check_label || "點交", vacant: x.empty_yn === "Y",
       whole: x.is_full !== false, wholeBuilding,
       notComparable: x.not_comparable_reason || "",
-      url: x.photo_url || JUDICIAL_URL,
+      url: judicialCaseUrl(x),
     });
   }
   const data = { list, dataAsOf: "", sources: d.sources || [] };
@@ -325,7 +342,7 @@ export function upcomingFlex(list) {
       t(x.wholeBuilding ? "🏘️ 整棟推估（門牌無樓層，無法確認透天）" : `🏢 無法確認透天${x.notComparable ? "（" + x.notComparable + "）" : "（門牌有樓層）"}`,
         { size: "xs", color: "#888888" }),
       t(`${x.court} ${x.caseNo}・來源 ToEstate 整理司法院公告，以法院公告為準`, { size: "xs", color: "#888888" }),
-    ], { label: "📄 看案件/官方公告", uri: x.url })) } };
+    ], { label: "📄 看案件公告", uri: x.url })) } };
 }
 
 export function soldFlex(list) {
