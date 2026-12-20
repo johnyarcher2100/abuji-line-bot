@@ -63,31 +63,33 @@ const CHARACTER_BIBLE = "CRITICAL: the protagonist is EXACTLY what the user subj
 
 // ── Supabase（沿用 coupon 的 client 介面：select/insert/upsert/update）──
 export async function ensureStickerUser(db, userId) {
-  const rows = await db.select("sticker_users", `line_user_id=eq.${encodeURIComponent(userId)}`);
+  const rows = await db.select("sticker_users", `line_user_id=eq.${encodeURIComponent(userId)}&select=line_user_id&limit=1`);
   if (rows?.length) return rows[0];
   const inserted = await db.insert("sticker_users", { line_user_id: userId });
   return inserted[0];
 }
 
 export async function getState(db, userId) {
-  const rows = await db.select("sticker_state", `line_user_id=eq.${encodeURIComponent(userId)}`);
+  const rows = await db.select("sticker_state", `line_user_id=eq.${encodeURIComponent(userId)}&limit=1`);
   return rows?.[0] || null;
 }
 // 打包選入清單存在 data.pack，任何流程切換狀態都不能把它洗掉，
 // 不然用戶選了幾張、去做新貼圖回來就全忘了。
-export async function setState(db, userId, step, data = {}) {
-  if (!data.pack || !data.photos) {
-    const prev = await getState(db, userId).catch(() => null);
+// prevOpt：呼叫端已查過狀態就傳進來，省一次重複 getState（undefined=未查、null=查過但無）
+export async function setState(db, userId, step, data = {}, prevOpt = undefined) {
+  if (!data.pack || !data.photos || !data.garbage) {
+    const prev = prevOpt !== undefined ? prevOpt : await getState(db, userId).catch(() => null);
     const prevPack = prev?.data?.pack || (prev?.step === "pack" ? prev.data : null);
     if (prevPack && !data.pack) data = { ...data, pack: prevPack };
     if (prev?.data?.photos && !data.photos) data = { ...data, photos: prev.data.photos };
+    if (prev?.data?.garbage && !data.garbage) data = { ...data, garbage: prev.data.garbage };
   }
   await db.upsert("sticker_state",
     { line_user_id: userId, step, data, updated_at: new Date().toISOString() },
     "line_user_id");
 }
-export async function clearState(db, userId) {
-  const prev = await getState(db, userId).catch(() => null);
+export async function clearState(db, userId, prevOpt = undefined) {
+  const prev = prevOpt !== undefined ? prevOpt : await getState(db, userId).catch(() => null);
   const prevPack = prev?.data?.pack || (prev?.step === "pack" ? prev.data : null);
   await db.upsert("sticker_state",
     { line_user_id: userId, step: null, data: { ...(prevPack ? { pack: prevPack } : {}), ...(prev?.data?.photos ? { photos: prev.data.photos } : {}) },
@@ -303,6 +305,7 @@ export async function signStickerImage(path, fetchImpl = fetch) {
   const headers = { apikey: key, "Content-Type": "application/json",
     ...(isJwt ? { Authorization: `Bearer ${key}` } : {}) };
   const sign = await fetchImpl(`${base}/storage/v1/object/sign/sticker-images/${path}`, {
+    signal: AbortSignal.timeout(8000),
     method: "POST", headers, body: JSON.stringify({ expiresIn: 7 * 24 * 3600 }),
   });
   if (!sign.ok) throw new Error(`storage sign ${sign.status}`);
@@ -321,6 +324,7 @@ export async function signStickerImages(paths, fetchImpl = fetch) {
     ...(isJwt ? { Authorization: `Bearer ${key}` } : {}) };
   try {
     const res = await fetchImpl(`${base}/storage/v1/object/sign/sticker-images`, {
+      signal: AbortSignal.timeout(8000),
       method: "POST", headers,
       body: JSON.stringify({ expiresIn: 7 * 24 * 3600, paths }),
     });
@@ -344,6 +348,7 @@ export async function scanStickerStorage(userId, fetchImpl = fetch) {
   const headers = { apikey: key, "Content-Type": "application/json",
     ...(isJwt ? { Authorization: `Bearer ${key}` } : {}) };
   const res = await fetchImpl(`${base}/storage/v1/object/list/sticker-images`, {
+    signal: AbortSignal.timeout(8000),
     method: "POST", headers,
     body: JSON.stringify({ prefix: `${userId}/`, limit: 50,
       sortBy: { column: "created_at", order: "desc" } }),
@@ -643,19 +648,29 @@ export async function buildPackZip(userId, selected, mainPath, tabPath) {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
   const headers = key.startsWith("sb_") ? { apikey: key } : { apikey: key, Authorization: `Bearer ${key}` };
   const dl = async (p) => Buffer.from(await (await fetch(
-    `${base}/storage/v1/object/sticker-images/${p}`, { headers })).arrayBuffer());
-  const files = [];
-  for (let i = 0; i < selected.length; i++)
-    files.push({ name: `${String(i + 1).padStart(2, "0")}.png`, data: await dl(selected[i]) });
-  files.push({ name: "main.png", data: await toLineMainImage(await dl(mainPath || selected[0])) });
-  files.push({ name: "tab.png", data: await toLineTabImage(await dl(tabPath || selected[0])) });
+    `${base}/storage/v1/object/sticker-images/${p}`,
+    { headers, signal: AbortSignal.timeout(15000) })).arrayBuffer());
+  // 40 張平行下載（併發 8）：原本逐張 await 是打包最卡的一段；主圖/標籤在清單內就重用不重抓
+  const bufs = new Array(selected.length);
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(8, selected.length) }, async () => {
+    while (cursor < selected.length) { const i = cursor++; bufs[i] = await dl(selected[i]); }
+  }));
+  const files = selected.map((_, i) => ({ name: `${String(i + 1).padStart(2, "0")}.png`, data: bufs[i] }));
+  const reuse = async (p) => { const i = selected.indexOf(p); return i >= 0 ? bufs[i] : dl(p); };
+  const [mainBuf, tabBuf] = await Promise.all([reuse(mainPath || selected[0]), reuse(tabPath || selected[0])]);
+  const [mainImg, tabImg] = await Promise.all([toLineMainImage(mainBuf), toLineTabImage(tabBuf)]);
+  files.push({ name: "main.png", data: mainImg });
+  files.push({ name: "tab.png", data: tabImg });
   const zip = makeZip(files);
   const path = `${userId}/pack-${Date.now()}.zip`;
   const up = await fetch(`${base}/storage/v1/object/sticker-images/${path}`,
-    { method: "POST", headers: { ...headers, "Content-Type": "application/zip" }, body: zip });
+    { signal: AbortSignal.timeout(30000),
+      method: "POST", headers: { ...headers, "Content-Type": "application/zip" }, body: zip });
   if (!up.ok) throw new Error(`zip upload failed ${up.status}`);
   const sign = await fetch(`${base}/storage/v1/object/sign/sticker-images/${path}`,
-    { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+    { signal: AbortSignal.timeout(8000),
+      method: "POST", headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({ expiresIn: 604800 }) });
   const signed = (await sign.json()).signedURL;
   return signed ? `${base}/storage/v1${signed}` : null;

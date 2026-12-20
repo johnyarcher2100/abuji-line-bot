@@ -16,6 +16,19 @@ const UA =
 
 const SHELF_TIMEOUT_MS = 8000;
 const DETAIL_TIMEOUT_MS = 6000;
+// 效能：分類/熱門清單 10 分鐘記憶體快取（影片清單不常變），重複點分類不再重抓整頁+6支介紹；
+// 單支介紹快取 1 小時。冷啟動清空屬正常。失敗不快取。
+const listCache = new Map();
+const descCache = new Map();
+function cachedList(key, fn) {
+  const hit = listCache.get(key);
+  if (hit && Date.now() - hit.at < 600000) return Promise.resolve(hit.data);
+  return fn().then((data) => {
+    listCache.set(key, { at: Date.now(), data });
+    if (listCache.size > 30) listCache.delete(listCache.keys().next().value);
+    return data;
+  });
+}
 
 // ─────────────────────────────────────────────
 // 底層 fetch
@@ -171,6 +184,8 @@ export async function fetchHotVideos(channelUrl, shelfTitle = "熱門影片", li
  * 所以先對頻道頁取一次 cookie 帶著打。
  */
 export async function fetchVideoDescription(videoId, cookieHeader = null) {
+  const hit = descCache.get(videoId);
+  if (hit && Date.now() - hit.at < 3600000) return hit.data;
   try {
     const res = await fetchWithTimeout(
       "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
@@ -191,7 +206,10 @@ export async function fetchVideoDescription(videoId, cookieHeader = null) {
     );
     const data = await res.json();
     const desc = data?.videoDetails?.shortDescription;
-    return typeof desc === "string" && desc.trim() ? desc.trim() : null;
+    const out = typeof desc === "string" && desc.trim() ? desc.trim() : null;
+    if (out) { descCache.set(videoId, { at: Date.now(), data: out });
+      if (descCache.size > 200) descCache.delete(descCache.keys().next().value); }
+    return out;
   } catch {
     return null;
   }
@@ -204,7 +222,11 @@ export async function fetchVideoDescription(videoId, cookieHeader = null) {
  * 頻道頁只打一次，cookie 同時拿回來（shelf 在 HTML、cookie 在 header），
  * 省掉一次請求 —— Netlify 冷啟動時這很關鍵。
  */
-export async function fetchHotVideosWithDetails(channelUrl, shelfTitle = "熱門影片", limit = 6) {
+export function fetchHotVideosWithDetails(channelUrl, shelfTitle = "熱門影片", limit = 6) {
+  return cachedList(`hot|${channelUrl}|${shelfTitle}|${limit}`,
+    () => fetchHotVideosWithDetailsFresh(channelUrl, shelfTitle, limit));
+}
+async function fetchHotVideosWithDetailsFresh(channelUrl, shelfTitle = "熱門影片", limit = 6) {
   const { html, cookie } = await fetchChannelPage(channelUrl);
   const initial = extractInitialData(html);
 
@@ -270,7 +292,11 @@ function parsePlaylistVideo(pv) {
   };
 }
 
-export async function fetchPlaylistVideosWithDetails(playlistId, limit = 6, excludeIds = []) {
+export function fetchPlaylistVideosWithDetails(playlistId, limit = 6, excludeIds = []) {
+  return cachedList(`pl|${playlistId}|${limit}|${(excludeIds || []).join(",")}`,
+    () => fetchPlaylistVideosWithDetailsFresh(playlistId, limit, excludeIds));
+}
+async function fetchPlaylistVideosWithDetailsFresh(playlistId, limit = 6, excludeIds = []) {
   const url = `https://www.youtube.com/playlist?list=${playlistId}`;
   const res = await fetchWithTimeout(url, { timeout: SHELF_TIMEOUT_MS });
   const html = await res.text();

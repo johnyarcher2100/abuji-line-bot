@@ -50,6 +50,7 @@ export function createClient({
   };
   async function rest(path, { method = "GET", body, prefer } = {}) {
     const res = await fetchImpl(`${base}/rest/v1/${path}`, {
+      signal: AbortSignal.timeout(8000), // Supabase 卡住不要拖到 reply token 過期
       method,
       headers: {
         ...authHeaders,
@@ -80,6 +81,7 @@ export function createClient({
     // Storage：上傳 QR 圖到 private bucket
     async uploadImage(path, buffer, contentType) {
       const res = await fetchImpl(`${base}/storage/v1/object/coupons/${path}`, {
+        signal: AbortSignal.timeout(15000),
         method: "POST",
         headers: {
           ...authHeaders,
@@ -94,6 +96,7 @@ export function createClient({
     // Storage：產生 signed URL（private bucket 顯示用）
     async signedUrl(path, expiresIn = SIGNED_URL_SECONDS) {
       const res = await fetchImpl(`${base}/storage/v1/object/sign/coupons/${path}`, {
+        signal: AbortSignal.timeout(8000),
         method: "POST",
         headers: {
           ...authHeaders,
@@ -106,6 +109,27 @@ export function createClient({
       const signed = data.signedURL || data.signedUrl;
       if (!signed) throw new Error("Storage sign: no signedURL");
       return signed.startsWith("http") ? signed : `${base}/storage/v1${signed}`;
+    },
+    // 批次簽名：整個錢包一次請求，不逐張簽 QR；失敗退回逐張並行
+    async signedUrls(paths, expiresIn = SIGNED_URL_SECONDS) {
+      if (!paths.length) return [];
+      try {
+        const res = await fetchImpl(`${base}/storage/v1/object/sign/coupons`, {
+          signal: AbortSignal.timeout(8000),
+          method: "POST",
+          headers: { ...authHeaders, "Content-Type": "application/json" },
+          body: JSON.stringify({ expiresIn, paths }),
+        });
+        if (!res.ok) throw new Error(`Storage batch sign ${res.status}`);
+        const rows = await res.json();
+        const byPath = new Map((rows || []).map((r) => [r.path, r.signedURL || r.signedUrl]));
+        return paths.map((pp) => {
+          const signed = byPath.get(pp);
+          return signed ? (signed.startsWith("http") ? signed : `${base}/storage/v1${signed}`) : null;
+        });
+      } catch {
+        return Promise.all(paths.map((pp) => this.signedUrl(pp, expiresIn).catch(() => null)));
+      }
     },
   };
 }

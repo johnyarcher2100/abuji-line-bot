@@ -1,21 +1,8 @@
 // 阿布吉找便利商店：OpenStreetMap Nominatim (免金鑰) -> 最近10間四大超商
-// Nominatim 公開服務上限每秒1次：共用序列化佇列，查詢間隔至少1.1秒
+// 與美食/景點/電影院共用 food.mjs 的 Nominatim 序列化佇列+快取：
+// 原本自己一條佇列，兩邊同時查會突破公開服務每秒1次上限；共用後也一起吃快取。
 import { dist } from "./parking.mjs";
-let queue = Promise.resolve();
-let lastAt = 0;
-function nominatim(url) {
-  const run = async () => {
-    const wait = Math.max(0, lastAt + 1100 - Date.now());
-    if (wait) await new Promise(r => setTimeout(r, wait));
-    lastAt = Date.now();
-    const r = await fetch(url, { headers: { "User-Agent": "abuji-line-bot" }, signal: AbortSignal.timeout(8000) });
-    if (!r.ok) throw new Error("Nominatim convenience " + r.status);
-    return r.json();
-  };
-  const p = queue.then(run, run);
-  queue = p.catch(() => {});
-  return p;
-}
+import { nominatimSearch } from "./food.mjs";
 // 只留四大超商，排除蝦皮店到店等非超商
 // 各品牌對應色帶標示（Flex box 背景色，不用 logo 圖檔、不用共通符號）
 const BRANDS = [
@@ -30,18 +17,9 @@ function brandHeader(brand) {
     { type: "box", layout: "vertical", paddingAll: "md", backgroundColor: brand.bg, contents: [{ type: "text", text: brand.banner, weight: "bold", size: "xl", color: brand.color, align: "center" }] },
   ] };
 }
-const convCache = new Map(); // 原始結果快取10分鐘（距離仍以實際位置重算）
 export async function findConvenience(lat, lng) {
   const viewbox = `${lng - 0.04},${lat + 0.03},${lng + 0.04},${lat - 0.03}`;
-  const cacheKey = viewbox.split(",").map(v => Number(v).toFixed(3)).join(",");
-  const hit = convCache.get(cacheKey);
-  let data;
-  if (hit && Date.now() - hit.at < 600000) data = hit.data;
-  else {
-    const url = `https://nominatim.openstreetmap.org/search?q=convenience%20store&format=json&limit=50&extratags=1&viewbox=${viewbox}&bounded=1`;
-    data = await nominatim(url);
-    if (data?.length) { convCache.set(cacheKey, { at: Date.now(), data }); if (convCache.size > 100) convCache.delete(convCache.keys().next().value); }
-  }
+  const data = await nominatimSearch("convenience store", viewbox, 50);
   const seen = new Set();
   const list = [];
   for (const e of data || []) {

@@ -104,8 +104,12 @@ function quickReplyItems(context = "default") {
   });
 }
 
+// LINE API 卡住不要拖到函式逾時：回覆類 8 秒放棄（reply token 本來也只有約1分鐘）
+function lineFetch(url, opts = {}, ms = 8000) {
+  return fetch(url, { ...opts, signal: AbortSignal.timeout(ms) });
+}
 async function reply(replyToken, text, withQuickReply = false) {
-  const res = await fetch("https://api.line.me/v2/bot/message/reply", {
+  const res = await lineFetch("https://api.line.me/v2/bot/message/reply", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -131,7 +135,7 @@ async function reply(replyToken, text, withQuickReply = false) {
 
 // 回覆 Flex Message（Carousel）
 async function replyFlex(replyToken, flex, introText = null, context = "video") {
-  const res = await fetch("https://api.line.me/v2/bot/message/reply", {
+  const res = await lineFetch("https://api.line.me/v2/bot/message/reply", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -158,7 +162,7 @@ async function replyMessages(replyToken, messages, withQuickReply = true) {
       ? { ...m, quickReply: { items: quickReplyItems(typeof withQuickReply === "string" ? withQuickReply : "default") } }
       : m
   );
-  const res = await fetch("https://api.line.me/v2/bot/message/reply", {
+  const res = await lineFetch("https://api.line.me/v2/bot/message/reply", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -175,7 +179,7 @@ async function replyMessages(replyToken, messages, withQuickReply = true) {
 
 // 推播（reply token 過期時的備援；會計入每月推播額度，只在必要時用）
 async function pushMessages(userId, messages) {
-  const res = await fetch("https://api.line.me/v2/bot/message/push", {
+  const res = await lineFetch("https://api.line.me/v2/bot/message/push", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
     body: JSON.stringify({ to: userId, messages }),
@@ -193,21 +197,23 @@ const COUPON_SUCCESS =
   "🎉 優惠券密碼驗證成功！\n\n歡迎進入你的專屬優惠券錢包。\n以下是目前可使用的優惠券：";
 
 async function sendWallet(replyToken, db, userId, intro) {
-  const used = await getUsedSet(db, userId);
-  const coupons = visibleCoupons(await listCoupons(db), userId, used);
+  const [used, all] = await Promise.all([getUsedSet(db, userId), listCoupons(db)]);
+  const coupons = visibleCoupons(all, userId, used);
   if (!coupons.length) {
     await replyMessages(replyToken, [
       { type: "text", text: (intro ? intro + "\n\n" : "") + "🎟️ 目前沒有可使用的優惠券，有新券會再通知你喔！" },
     ]);
     return;
   }
-  // QR 圖在 private bucket，逐張產生 signed URL（1 小時）給 LINE 顯示
-  const withImages = await Promise.all(
-    coupons.map(async (c) => ({
-      ...c,
-      image_url: c.qr_image_path ? await db.signedUrl(c.qr_image_path).catch(() => null) : null,
-    }))
-  );
+  // QR 圖在 private bucket，批次簽名一次請求（原本逐張簽，券多就慢）
+  const qrPaths = coupons.map((c) => c.qr_image_path).filter(Boolean);
+  const qrUrls = qrPaths.length && db.signedUrls
+    ? await db.signedUrls(qrPaths).catch(() => [])
+    : [];
+  const urlByPath = new Map(qrPaths.map((pp, i) => [pp, qrUrls[i] || null]));
+  const withImages = coupons.map((c) => ({
+    ...c, image_url: c.qr_image_path ? urlByPath.get(c.qr_image_path) || null : null,
+  }));
   await replyMessages(replyToken, [
     ...(intro ? [{ type: "text", text: intro }] : []),
     buildCouponCarousel(withImages),
@@ -218,8 +224,7 @@ async function sendWallet(replyToken, db, userId, intro) {
 async function handleCouponEntry(replyToken, userId) {
   try {
   const db = getClient();
-  const settings = await getSettings(db);
-  const user = await getUser(db, userId);
+  const [settings, user] = await Promise.all([getSettings(db), getUser(db, userId)]);
   if (isVerified(user, settings)) {
     await sendWallet(replyToken, db, userId, "🎟️ 你的優惠券錢包：");
     return;
@@ -245,11 +250,20 @@ async function handleCouponPassword(replyToken, userId, text) {
   }
 }
 
+// Coupon 輕量回應：取消/用完刪除後只回確認+Quick Reply，不重載整包錢包、不逐張重簽 QR。
+// 舊錢包卡還在聊天裡，查看/刪除鈕帶 coupon id，可直接連續操作其他券；想看最新再點錢包入口。
+async function replyCouponLight(replyToken, text) {
+  await replyMessages(replyToken, [{ type: "text", text,
+    quickReply: { items: [
+      { type: "action", action: { type: "message", label: "🎟️ 查看優惠券錢包", text: "coupon" } },
+      ...quickReplyItems().filter((q) => !/coupon|優惠券/i.test(q.action.label || "")),
+    ] } }], false);
+}
+
 // postback coupon:*（先檢查已驗證，防偽造）
 async function handleCouponPostback(replyToken, userId, data) {
   const db = getClient();
-  const settings = await getSettings(db);
-  const user = await getUser(db, userId);
+  const [settings, user] = await Promise.all([getSettings(db), getUser(db, userId)]);
   if (!isVerified(user, settings)) {
     await setAwaiting(db, userId);
     await reply(replyToken, COUPON_WELCOME, true);
@@ -257,11 +271,12 @@ async function handleCouponPostback(replyToken, userId, data) {
   }
   const [, action, id] = data.split(":");
   if (action === "cancel") {
-    await sendWallet(replyToken, db, userId, "好的，優惠券保留著 🎟️");
+    await replyCouponLight(replyToken,
+      "好的，優惠券保留著 🎟️\n可直接在上方舊卡繼續查看其他券，或點「🎟️ 查看優惠券錢包」看最新錢包。");
     return;
   }
-  const coupon = id ? await getCoupon(db, id) : null;
-  const used = await getUsedSet(db, userId);
+  const [coupon, used] = await Promise.all([
+    id ? getCoupon(db, id) : Promise.resolve(null), getUsedSet(db, userId)]);
   const visible = coupon ? visibleCoupons([coupon], userId, used).length > 0 : false;
   if (action === "view") {
     if (!visible || !coupon.qr_image_path) {
@@ -294,8 +309,15 @@ async function handleCouponPostback(replyToken, userId, data) {
       },
     ], false);
   } else if (action === "confirm") {
+    // 重送/連點舊卡：已刪除（或過期/不存在）就不重複 markUsed，只回輕量確認
+    if (!visible) {
+      await replyCouponLight(replyToken,
+        "🎟️ 這張優惠券已經不在錢包裡了。\n可直接在上方舊卡繼續使用其他券，或點「🎟️ 查看優惠券錢包」看最新錢包。");
+      return;
+    }
     await markUsed(db, userId, id);
-    await sendWallet(replyToken, db, userId, "🗑️ 已從你的錢包移除，謝謝使用！");
+    await replyCouponLight(replyToken,
+      "🗑️ 已從你的錢包移除，謝謝使用！\n可直接在上方舊卡繼續使用其他券，或點「🎟️ 查看優惠券錢包」看最新錢包。");
   }
 }
 
@@ -322,8 +344,9 @@ function keptStateData(data = {}) {
 async function handleStickerEntry(replyToken, userId) {
   try {
     const db = getClient();
-    const user = await ensureStickerUser(db, userId);
-    await setState(db, userId, "mode", { mode: "set" });
+    const [, prev] = await Promise.all([
+      ensureStickerUser(db, userId), getState(db, userId).catch(() => null)]);
+    await setState(db, userId, "mode", { mode: "set" }, prev);
     await replyMessages(replyToken, [{
       type: "text",
       text: `🎨 歡迎來到貼圖大亨！免費生成專屬貼圖，一次一組 12 張。\n\n先選一個風格：`,
@@ -338,12 +361,12 @@ async function handleStickerEntry(replyToken, userId) {
 async function handleStickerStyle(replyToken, userId, style) {
   try {
     const db = getClient();
-    await ensureStickerUser(db, userId);
-    const prev = await getState(db, userId).catch(() => null);
+    const [, prev] = await Promise.all([
+      ensureStickerUser(db, userId), getState(db, userId).catch(() => null)]);
     // 照片先傳、還沒選風格的：選完風格直接接裝扮，不跳回選主角把照片弄丟
     if (prev?.step === "awaiting_photo_style" && prev?.data?.photoUrl) {
       await setState(db, userId, "guided",
-        { ...prev.data, style, step: 1, mode: "set" });
+        { ...prev.data, style, step: 1, mode: "set" }, prev);
       await replyMessages(replyToken, [{
         type: "text",
         text: `${STYLES[style]?.label || ""} 好選擇！\n\n${GUIDED_STEPS[1].question}`,
@@ -351,7 +374,7 @@ async function handleStickerStyle(replyToken, userId, style) {
       }], false);
       return;
     }
-    await setState(db, userId, "guided", { style, step: 0, mode: "set" });
+    await setState(db, userId, "guided", { style, step: 0, mode: "set" }, prev);
     await replyMessages(replyToken, [{
       type: "text",
       text: `${STYLES[style]?.label || ""} 好選擇！\n\n${GUIDED_STEPS[0].question}`,
@@ -369,7 +392,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
     const st = await getState(db, userId);
     const data = { ...(st?.data || {}) };
     if (value === "📸 用照片當主角") {
-      await setState(db, userId, "awaiting_photo", { ...data });
+      await setState(db, userId, "awaiting_photo", { ...data }, st);
       const photos = (data.photos || []).slice(0, 5);
       if (photos.length) {
         const urls = await signStickerImages(photos.map((p) => p.path));
@@ -406,7 +429,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
     data[GUIDED_STEPS[stepIdx].key] = value;
     const next = stepIdx + 1;
     if (next < GUIDED_STEPS.length) {
-      await setState(db, userId, "guided", { ...data, step: next });
+      await setState(db, userId, "guided", { ...data, step: next }, st);
       await replyMessages(replyToken, [{
         type: "text", text: GUIDED_STEPS[next].question,
         quickReply: guidedQuickReply(next),
@@ -417,7 +440,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
         // 生成前用 photoPath 重新簽名，避免舊簽名 URL 過期；沒照片絕不默默文字生成
         if (data.photoPath) photoUrl = await signStickerImage(data.photoPath).catch(() => photoUrl);
         if (!photoUrl) {
-          await setState(db, userId, "awaiting_photo", { ...data });
+          await setState(db, userId, "awaiting_photo", { ...data }, st);
           await replyMessages(replyToken, [{ type: "text",
             text: "📸 照片不見了，請重新上傳一張主角照片，我再接著做：",
             quickReply: photoQuickReply() }], false);
@@ -546,11 +569,13 @@ async function handleMyStickers(replyToken, userId) {
     // 呈現所有做過的貼圖（最新在前），不只最近一組
     const doneSets = sets.filter((x) => x.status === "done");
     const promptBySet = Object.fromEntries(doneSets.map((x) => [x.id, x.prompt || ""]));
-    const allImgs = doneSets.length ? await db.select("sticker_images",
-      `set_id=in.(${doneSets.map((x) => x.id).join(",")})&order=created_at.desc&limit=48`) : [];
-    const donatedPaths = new Set(await listMyDonations(db, userId)
-      .then((rows) => rows.filter((r) => r.status === "available").map((r) => r.source_path))
-      .catch(() => []));
+    const [allImgs, donatedPaths] = await Promise.all([
+      doneSets.length ? db.select("sticker_images",
+        `set_id=in.(${doneSets.map((x) => x.id).join(",")})&select=set_id,storage_path&order=created_at.desc&limit=48`) : Promise.resolve([]),
+      listMyDonations(db, userId)
+        .then((rows) => new Set(rows.filter((r) => r.status === "available").map((r) => r.source_path)))
+        .catch(() => new Set()),
+    ]);
     const signedUrls = await signStickerImages((allImgs || []).map((im) => im.storage_path));
     const urls = (allImgs || []).map((im, i) => signedUrls[i]
       ? { url: signedUrls[i], prompt: promptBySet[im.set_id] || "", path: im.storage_path }
@@ -558,9 +583,9 @@ async function handleMyStickers(replyToken, userId) {
     if (!urls.length) {
       // 資料表沒紀錄就掃 Storage（原貼圖大亨的作法）
       try {
-        for (const p of await scanStickerStorage(userId)) {
-          try { urls.push({ url: await signStickerImage(p), prompt: "" }); } catch {}
-        }
+        const paths = await scanStickerStorage(userId);
+        const signed = await signStickerImages(paths);
+        paths.forEach((pp, i) => { if (signed[i]) urls.push({ url: signed[i], prompt: "" }); });
       } catch {}
     }
     if (!urls.length) {
@@ -573,7 +598,7 @@ async function handleMyStickers(replyToken, userId) {
         backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: u } },
       body: { type: "box", layout: "vertical", contents: [
         { type: "text", text: `貼圖 ${i + 1}`, weight: "bold", size: "md" },
-        { type: "text", text: prompt || "我的貼圖", size: "xs", color: "#888888", wrap: true },
+        { type: "text", text: (prompt || "我的貼圖").slice(0, 80), size: "xs", color: "#888888", wrap: true }, // prompt 是長篇生成描述，截短讓 Flex 載入快
         ...(isPhotoPrompt(prompt) ? [{ type: "text", text: "📸 真人照片貼圖不可捐扭蛋", size: "xs", color: "#CC6600", wrap: true }] : []),
         ...(path && donatedPaths.has(path) ? [{ type: "text", text: "🎁 已捐出當扭蛋獎品", size: "xs", color: "#009944", wrap: true }] : []),
       ]},
@@ -613,11 +638,19 @@ async function handleMyStickers(replyToken, userId) {
 
 
 // ── 扭蛋機 ──
+const donorLabelCache = new Map(); // 暱稱不常變，捐贈時不要每次打 LINE profile
 async function gachaDonorLabel(userId) {
+  const hit = donorLabelCache.get(userId);
+  if (hit && Date.now() - hit.at < 3600000) return hit.label;
   try {
-    const res = await fetch(`https://api.line.me/v2/bot/profile/${encodeURIComponent(userId)}`,
-      { headers: { Authorization: `Bearer ${TOKEN}` } });
-    if (res.ok) { const p = await res.json(); if (p.displayName) return String(p.displayName).slice(0, 20); }
+    const res = await lineFetch(`https://api.line.me/v2/bot/profile/${encodeURIComponent(userId)}`,
+      { headers: { Authorization: `Bearer ${TOKEN}` } }, 5000);
+    if (res.ok) { const p = await res.json(); if (p.displayName) {
+      const label = String(p.displayName).slice(0, 20);
+      donorLabelCache.set(userId, { at: Date.now(), label });
+      if (donorLabelCache.size > 200) donorLabelCache.delete(donorLabelCache.keys().next().value);
+      return label;
+    } }
   } catch {}
   return "阿布吉朋友";
 }
@@ -675,8 +708,10 @@ async function handleGachaCollection(replyToken, userId) {
       await reply(replyToken, "🏆 我的收藏還是空的。扭蛋活動開放時抽獎，抽到的貼圖會收在這裡，還能入選打包上架喔！", "sticker");
       return;
     }
-    const urls = await signStickerImages(collection.map((x) => x.storage_path));
-    const bubbles = collection.map((x, i) => urls[i] && gachaCard(urls[i],
+    // 先 slice 再簽名：畫面最多 4 輪播=48 張，超過的不要白簽
+    const shown = collection.slice(0, 48);
+    const urls = await signStickerImages(shown.map((x) => x.storage_path));
+    const bubbles = shown.map((x, i) => urls[i] && gachaCard(urls[i],
       "🏆 扭蛋收藏", `捐贈者：${x.donor_label || "阿布吉朋友"}`,
       [{ label: "✅ 入選打包", data: `gacha:pack:${x.id}`, text: "入選打包", primary: true }])).filter(Boolean);
     const carousels = [];
@@ -684,7 +719,7 @@ async function handleGachaCollection(replyToken, userId) {
       carousels.push({ type: "flex", altText: "我的扭蛋收藏",
         contents: { type: "carousel", contents: bubbles.slice(i, i + 12) } });
     await replyMessages(replyToken, [
-      { type: "text", text: `🏆 我的收藏共 ${collection.length} 張，點「✅ 入選打包」就能跟自己的貼圖一起打包上架。` },
+      { type: "text", text: `🏆 我的收藏共 ${collection.length} 張${collection.length > 48 ? "（先顯示前 48 張）" : ""}，點「✅ 入選打包」就能跟自己的貼圖一起打包上架。` },
       ...carousels.slice(0, 4),
     ], "sticker");
   } catch (err) {
@@ -735,13 +770,13 @@ async function handleGachaPostback(replyToken, userId, data, webhookEventId = nu
       if (check.error) { await reply(replyToken, check.error, "sticker"); return; }
       await donatePrize(db, userId, path, await gachaDonorLabel(userId));
       await reply(replyToken,
-        `🎁 捐贈成功！已捐 ${check.activeCount + 1}/${GACHA_MAX_DONATE} 張，活動時多送你 1 次抽獎。`, "sticker");
+        `🎁 捐贈成功！已捐 ${check.activeCount + 1}/${GACHA_MAX_DONATE} 張，活動時多送你 1 次抽獎。\n可直接在上方舊卡繼續入選/剔除/捐其他張，想看最新清單再點「🖼️ 我的貼圖」。`, "sticker");
       return;
     }
     if (data.startsWith("gacha:withdraw:")) {
       const row = await withdrawPrize(db, userId, data.slice(15));
       await reply(replyToken, row
-        ? "↩️ 已撤回捐贈，這張離開獎品池了。想再捐隨時從「🖼️ 我的貼圖」捐出。"
+        ? "↩️ 已撤回捐贈，這張離開獎品池了。可直接在上方舊卡繼續撤回其他捐贈，想再捐隨時從「🖼️ 我的貼圖」捐出。"
         : "↩️ 這張已經被抽走或撤回了，不能再撤回喔。", "sticker");
       return;
     }
@@ -754,7 +789,7 @@ async function handleGachaPostback(replyToken, userId, data, webhookEventId = nu
       const pack = st?.data?.pack || { selected: [], main: null, tab: null };
       const packPath = `${userId}/pack/gacha-${prize.id}.png`;
       if (pack.selected.includes(packPath)) {
-        await reply(replyToken, `✅ 這張收藏已經在打包區了（${pack.selected.length}/40）。`, "sticker"); return;
+        await reply(replyToken, `✅ 這張收藏已經在打包區了（${pack.selected.length}/40）。可直接在上方舊卡繼續入選其他收藏。`, "sticker"); return;
       }
       if (pack.selected.length >= 40) {
         await reply(replyToken, "📦 打包區已滿 40 張，先移除一張再入選。", "sticker"); return;
@@ -763,7 +798,7 @@ async function handleGachaPostback(replyToken, userId, data, webhookEventId = nu
       pack.selected.push(ok ? packPath : prize.storage_path);
       await setState(db, userId, "pack", { ...(st?.data || {}), pack });
       await reply(replyToken,
-        `✅ 收藏貼圖已入選打包區（${pack.selected.length}/40）。集滿 40 張點「📦 打包區」選主圖標籤就能下載上架。`, "sticker");
+        `✅ 收藏貼圖已入選打包區（${pack.selected.length}/40）。可直接在上方舊卡繼續入選其他收藏，集滿 40 張點「📦 打包區」選主圖標籤就能下載上架。`, "sticker");
       return;
     }
     if (data === "gacha:cancel") { await reply(replyToken, "已取消捐贈。", "sticker"); return; }
@@ -781,11 +816,13 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
   let setId = null;
   try {
     const db = getClient();
-    await ensureStickerUser(db, userId);
-    await clearState(db, userId);
-    // 防重複：webhook 重送會讓同一事件進來多次，3 分鐘內同用戶同主題只生成一次
-    const recent = await db.select("sticker_sets",
-      `line_user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=1`).catch(() => []);
+    const [, prev, recent] = await Promise.all([
+      ensureStickerUser(db, userId),
+      getState(db, userId).catch(() => null),
+      db.select("sticker_sets",
+        `line_user_id=eq.${encodeURIComponent(userId)}&select=status,created_at&order=created_at.desc&limit=1`).catch(() => []),
+    ]);
+    await clearState(db, userId, prev);
     // 同用戶 2 分鐘內已有生成中/剛完成的組就擋下（重送與連點都算），避免一次生很多組
     if (recent?.[0] && Date.now() - new Date(recent[0].created_at).getTime() < 2 * 60 * 1000
         && recent[0].status !== "failed") {
@@ -807,12 +844,12 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
   if (!setId) return;
   try {
     const site = (process.env.URL || "https://abuji-line-bot.netlify.app").replace(/\/+$/, "");
-    const res = await fetch(`${site}/.netlify/functions/sticker-generate-background`, {
+    const res = await lineFetch(`${site}/.netlify/functions/sticker-generate-background`, {
       method: "POST",
       headers: { "Content-Type": "application/json",
                  "x-internal-key": process.env.ADMIN_PASSWORD || "" },
       body: JSON.stringify({ setId, userId, style, subject, mode, photoUrl }),
-    });
+    }, 10000);
     if (res.status !== 202 && !res.ok) throw new Error(`background trigger ${res.status}`);
   } catch (err) {
     console.error("sticker background trigger failed", err.message);
@@ -908,10 +945,8 @@ function youtubeId(url) {
 
 async function fetchOEmbedTitle(url) {
   try {
-    const res = await fetch(
-      "https://www.youtube.com/oembed?format=json&url=" +
-        encodeURIComponent(url)
-    );
+    const res = await lineFetch(
+      "https://www.youtube.com/oembed?format=json&url=" + encodeURIComponent(url), {}, 5000);
     if (!res.ok) return null;
     const data = await res.json();
     return data?.title || null;
@@ -1099,9 +1134,9 @@ export default async (req, context) => {
           // webhook 重送同一張照片：不要重存、也不要把已選到一半的步驟打回裝扮
           if (prevData.photoMessageId === event.message.id && prevData.photoUrl) return;
           await ensureStickerUser(db, uid);
-          const content = await fetch(
+          const content = await lineFetch(
             `https://api-data.line.me/v2/bot/message/${event.message.id}/content`,
-            { headers: { Authorization: `Bearer ${TOKEN}` } });
+            { headers: { Authorization: `Bearer ${TOKEN}` } }, 15000);
           if (!content.ok) throw new Error(`line content ${content.status}`);
           const buf = Buffer.from(await content.arrayBuffer());
           if (buf.length > 8 * 1024 * 1024) {
@@ -1249,8 +1284,8 @@ export default async (req, context) => {
           return;
         }
         if (["找景點", "景點", "附近景點", "找景點去玩"].includes(rawText)) {
-          try { const db=getClient(); await ensureStickerUser(db,userId); const prev=await getState(db,userId).catch(()=>null);
-            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"scenic"}); } catch {}
+          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId).catch(()=>null)]);
+            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"scenic"},prev); } catch {}
           await replyMessages(event.replyToken, [{
             type: "text",
             text: "🏞️ 傳位置，給你附近美食 10＋景點 10（含照片/距離/導航）：",
@@ -1259,8 +1294,8 @@ export default async (req, context) => {
           return;
         }
         if (["找美食", "美食", "附近吃的", "找吃的", "吃什麼"].includes(rawText)) {
-          try { const db=getClient(); await ensureStickerUser(db,userId); const prev=await getState(db,userId).catch(()=>null);
-            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"scenic"}); } catch {}
+          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId).catch(()=>null)]);
+            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"scenic"},prev); } catch {}
           await replyMessages(event.replyToken, [{
             type: "text",
             text: "🏞️ 傳位置，給你附近美食 10＋景點 10（含照片/距離/導航）：",
@@ -1269,8 +1304,8 @@ export default async (req, context) => {
           return;
         }
         if (["找停車", "停車", "停車場", "找車位"].includes(rawText)) {
-          try { const db=getClient(); await ensureStickerUser(db,userId); const prev=await getState(db,userId).catch(()=>null);
-            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"parking"}); } catch {}
+          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId).catch(()=>null)]);
+            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"parking"},prev); } catch {}
           await replyMessages(event.replyToken, [{
             type: "text",
             text: "🅿️ 傳位置，給你最近 10 個有空位停車場（價格/當日上限）＋10 間超商（廁所/ATM）：",
@@ -1308,8 +1343,8 @@ export default async (req, context) => {
           return;
         }
         if (["附近電影院", "電影院", "找電影院"].includes(rawText)) {
-          try { const db=getClient(); await ensureStickerUser(db,userId); const prev=await getState(db,userId).catch(()=>null);
-            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"movie"}); } catch {}
+          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId).catch(()=>null)]);
+            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"movie"},prev); } catch {}
           await replyMessages(event.replyToken, [{
             type: "text",
             text: "🎬 傳位置，給你附近 10 間電影院（距離/地址/導航，場次請點官方連結）：",
@@ -1319,15 +1354,14 @@ export default async (req, context) => {
         }
         if (["垃圾車","換住址"].includes(rawText) && userId) {
           try {
-            const db=getClient(); await ensureStickerUser(db,userId);
-            const prev=await getState(db,userId).catch(()=>null);
+            const db=getClient();
+            const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId).catch(()=>null)]);
             const saved=prev?.data?.garbage;
             if (rawText==="垃圾車" && saved?.lat) {
               await reply(event.replyToken, await garbageReport(saved.address,saved.lat,saved.lng), "life");
             } else {
-              await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),garbageAwait:true});
+              await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"garbage",garbageAwait:true},prev);
               await replyMessages(event.replyToken,[{type:"text",text:"🚛 輸入住址（縣市+區+路名+號）或傳位置，查整週班表＋即時狀態，住址會存起來。",quickReply:{items:[{type:"action",action:{type:"location",label:"📍 傳送位置"}}]}}],false);
-              try{const db2=getClient();const p2=await getState(db2,userId).catch(()=>null);await setState(db2,userId,p2?.step||"idle",{...(p2?.data||{}),locIntent:"garbage",garbageAwait:true});}catch{}
             }
           } catch(e){ console.error("garbage failed",e.message); await reply(event.replyToken,"🚛 垃圾車查詢失敗，請稍後再試。","life"); }
           return;
@@ -1548,9 +1582,9 @@ export default async (req, context) => {
       } else if (event.type === "message" && event.message?.type === "audio") {
         // 語音訊息：MiniMax ASR 辨識後走同一套客服；辨識不可用時回文字引導
         try {
-          const content = await fetch(
+          const content = await lineFetch(
             `https://api-data.line.me/v2/bot/message/${event.message.id}/content`,
-            { headers: { Authorization: `Bearer ${TOKEN}` } });
+            { headers: { Authorization: `Bearer ${TOKEN}` } }, 15000);
           if (!content.ok) throw new Error(`line content ${content.status}`);
           const buf = Buffer.from(await content.arrayBuffer());
           const transcript = await transcribeAudio(buf);
@@ -1577,19 +1611,19 @@ export default async (req, context) => {
         const data = event.postback?.data || "";
         if (data === "切換到生活助手") {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
-            if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
+            if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null},prev); } catch {}
           await reply(event.replyToken, "🏞️ 生活助手：找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、電影情報站（票房/附近影院）。", "life");
           return;
         }
         if (data === "切換到旅遊頻道") {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
-            if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
+            if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null},prev); } catch {}
           await reply(event.replyToken, "✈️ 旅遊頻道：熱門影片、愛旅行、露營趣、居家改造、學料理、小教室、Coupon。", "travel");
           return;
         }
         if (data === "切換到貼圖專區") {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
-            if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
+            if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null},prev); } catch {}
           await reply(event.replyToken, "🎨 貼圖專區：做貼圖一次 12 張，挑滿 40 打包上架，新手先看貼圖教學。", "sticker");
           return;
         }
@@ -1608,7 +1642,7 @@ export default async (req, context) => {
         if (data === "sticker:cancel") {
           try { const db = getClient(); const uidC = event.source?.userId || "";
             const prevC = await getState(db, uidC).catch(() => null);
-            await setState(db, uidC, "idle", keptStateData(prevC?.data || {}));
+            await setState(db, uidC, "idle", keptStateData(prevC?.data || {}), prevC);
           } catch {}
           await reply(event.replyToken, "好的，已取消做貼圖。想再做點「🎨 做貼圖」就好。", "sticker");
           return;
@@ -1651,7 +1685,7 @@ export default async (req, context) => {
               return;
             }
             [pack3.selected[idx], pack3.selected[j]] = [pack3.selected[j], pack3.selected[idx]];
-            await setState(db, uid3, st3?.step || "pack", { ...(st3?.data || {}), photos: st3?.data?.photos || [], pack: pack3 });
+            await setState(db, uid3, st3?.step || "pack", { ...(st3?.data || {}), photos: st3?.data?.photos || [], pack: pack3 }, st3);
             await replyPackLight(event.replyToken, pack3, `↔️ 已${dir3 < 0 ? "左" : "右"}移，現在第 ${j + 1} 張。`);
           } catch (err) {
             console.error("packmove failed", err.message);
@@ -1677,13 +1711,13 @@ export default async (req, context) => {
               subject: PHOTO_SUBJECT, photoUrl: photoUrl2, photoPath: path2 };
             if (!st2?.data?.style) {
               // 狀態被重啟洗掉風格時先補選，不要默默用預設風格
-              await setState(db, uid2, "awaiting_photo_style", base2);
+              await setState(db, uid2, "awaiting_photo_style", base2, st2);
               await replyMessages(event.replyToken, [{ type: "text",
                 text: "📸 好，用這張照片！先選一個風格（一組 12 張）：",
                 quickReply: styleQuickReply() }], false);
               return;
             }
-            await setState(db, uid2, "guided", { ...base2, step: 1 });
+            await setState(db, uid2, "guided", { ...base2, step: 1 }, st2);
             await replyMessages(event.replyToken, [{
               type: "text", text: `📸 好，用這張照片！\n\n${GUIDED_STEPS[1].question}`,
               quickReply: guidedQuickReply(1),
@@ -1704,7 +1738,7 @@ export default async (req, context) => {
           try {
             const db = getClient();
             const st = await getState(db, event.source?.userId || "");
-            await setState(db, event.source?.userId || "", "awaiting_custom", { ...(st?.data || {}), step: idx });
+            await setState(db, event.source?.userId || "", "awaiting_custom", { ...(st?.data || {}), step: idx }, st);
           } catch {}
           await reply(event.replyToken, "✏️ 請打字輸入你的想法：", "sticker");
           return;
@@ -1717,9 +1751,11 @@ export default async (req, context) => {
             const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
             const headers = key.startsWith("sb_") ? { apikey: key }
               : { apikey: key, Authorization: `Bearer ${key}` };
-            await fetch(`${supaBase}/storage/v1/object/sticker-images/${path}`,
-              { method: "DELETE", headers }).catch(() => {});
-            await db.rest(`sticker_images?storage_path=eq.${encodeURIComponent(path)}`, { method: "DELETE" }).catch(() => {});
+            await Promise.all([
+              lineFetch(`${supaBase}/storage/v1/object/sticker-images/${path}`,
+                { method: "DELETE", headers }).catch(() => {}),
+              db.rest(`sticker_images?storage_path=eq.${encodeURIComponent(path)}`, { method: "DELETE" }).catch(() => {}),
+            ]);
             const uidDel = event.source?.userId || "";
             const setsDel = await db.select("sticker_sets",
               `line_user_id=eq.${encodeURIComponent(uidDel)}&status=eq.done&select=id`).catch(() => []);
@@ -1730,7 +1766,9 @@ export default async (req, context) => {
               remain = Math.min(imgsDel?.length || 0, 48);
             }
             const barDel = "🟩".repeat(Math.round(remain / 48 * 10)) + "⬜".repeat(10 - Math.round(remain / 48 * 10));
-            await reply(event.replyToken, `🗑️ 已剔除。我的貼圖 ${remain}/48 張 ${barDel}\n點「🖼️ 我的貼圖」繼續整理。`, "sticker");
+            await reply(event.replyToken, `🗑️ 已剔除。我的貼圖 ${remain}/48 張 ${barDel}\n` +
+              (remain ? "可直接在上方舊卡繼續入選/剔除，想看最新清單再點「🖼️ 我的貼圖」。"
+                      : "我的貼圖已清空，點「🎨 做貼圖」做新的一組吧！"), "sticker");
           } catch (err) {
             console.error("sticker delete failed", err.message);
             await reply(event.replyToken, "🗑️ 剔除失敗，請稍後再試。", "sticker");
@@ -1762,7 +1800,7 @@ export default async (req, context) => {
               // （原圖已刪，移出就等於遺失）。已在打包區就只回確認，數量不變。
               const n0 = pack.selected.length;
               const bar0 = "🟩".repeat(Math.round(n0 / 4)) + "⬜".repeat(10 - Math.round(n0 / 4));
-              await reply(event.replyToken, `✅ 這張已經在打包區了。打包區 ${n0}/40 張 ${bar0}\n點「📦 打包區」隨時看。`, "sticker");
+              await reply(event.replyToken, `✅ 這張已經在打包區了。打包區 ${n0}/40 張 ${bar0}\n可直接在上方舊卡繼續入選/剔除其他張，點「📦 打包區」隨時看。`, "sticker");
               return;
             }
             else if (pack.selected.length >= 40) { await reply(event.replyToken, "📦 已選滿 40 張，先取消一張再選。輸入「打包」看狀態。", "sticker"); return; }
@@ -1772,23 +1810,25 @@ export default async (req, context) => {
               const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
               const headers = key.startsWith("sb_") ? { apikey: key, "Content-Type": "application/json" }
                 : { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
-              const cp = await fetch(`${supaBase}/storage/v1/object/copy`, {
+              const cp = await lineFetch(`${supaBase}/storage/v1/object/copy`, {
                 method: "POST", headers,
                 body: JSON.stringify({ bucketId: "sticker-images", sourceKey: path, destinationKey: packPath }),
               }).catch(() => null);
               pack.selected.push(cp && (cp.ok || cp.status === 409) ? packPath : path);
               // 入選後從我的貼圖區刪掉原圖，打包區的複製份保留等滿 40 下載
               if (cp && (cp.ok || cp.status === 409)) {
-                await fetch(`${supaBase}/storage/v1/object/sticker-images/${path}`,
-                  { method: "DELETE", headers }).catch(() => {});
-                await db.rest(`sticker_images?storage_path=eq.${encodeURIComponent(path)}`, { method: "DELETE" }).catch(() => {});
+                await Promise.all([
+                  lineFetch(`${supaBase}/storage/v1/object/sticker-images/${path}`,
+                    { method: "DELETE", headers }).catch(() => {}),
+                  db.rest(`sticker_images?storage_path=eq.${encodeURIComponent(path)}`, { method: "DELETE" }).catch(() => {}),
+                ]);
               }
             }
           } else if (!pack.selected.includes(path) && pack.selected.length >= 40) {
             await reply(event.replyToken, "📦 已選滿 40 張，先在「打包」預覽移除一張，再設主圖/標籤圖。", "sticker"); return;
           } else if (kind === "main") { pack.main = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           else { pack.tab = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
-          await setState(db, event.source?.userId || "", "pack", { ...keptStateData(st?.data || {}), photos: st?.data?.photos || [], pack });
+          await setState(db, event.source?.userId || "", "pack", { ...keptStateData(st?.data || {}), photos: st?.data?.photos || [], pack }, st);
           if (kind === "main") { await handlePackPreview(event.replyToken, event.source?.userId || "", "tab", pack); return; }
           if (kind === "tab") {
             // 主圖＋標籤＋40 張齊了就自動打包，不用用戶再輸入
@@ -1808,7 +1848,7 @@ export default async (req, context) => {
           const bar = "🟩".repeat(Math.round(n / 4)) + "⬜".repeat(10 - Math.round(n / 4));
           await reply(event.replyToken, n >= 40
             ? `📦 已選滿 40 張！${bar}\n輸入「打包」看預覽，或「打包下載」取得 zip。`
-            : `✅ 已入選，打包區 ${n}/40 張 ${bar}\n繼續點「🖼️ 我的貼圖」入選，點「📦 打包區」隨時看。`, "sticker");
+            : `✅ 已入選，打包區 ${n}/40 張 ${bar}\n可直接在上方舊卡繼續入選/剔除，想看最新清單再點「🖼️ 我的貼圖」；點「📦 打包區」隨時看。`, "sticker");
           return;
         }
         if (data.startsWith("sticker:animate:")) {

@@ -42,15 +42,15 @@ export async function setGachaOpen(db, open) {
   return rows?.[0] || row;
 }
 export async function listAvailablePrizes(db) {
-  return (await db.select("gacha_prizes", "status=eq.available&order=created_at.asc&limit=500")) || [];
+  return (await db.select("gacha_prizes", "status=eq.available&select=id,donor_id,donor_label,source_path,storage_path,status&order=created_at.asc&limit=500")) || [];
 }
 export async function listMyDonations(db, userId) {
   return (await db.select("gacha_prizes",
-    `donor_id=eq.${enc(userId)}&status=in.(available,claimed)&order=created_at.desc&limit=20`)) || [];
+    `donor_id=eq.${enc(userId)}&status=in.(available,claimed)&select=id,source_path,storage_path,status,donor_label&order=created_at.desc&limit=20`)) || [];
 }
 export async function listMyCollection(db, userId) {
   return (await db.select("gacha_prizes",
-    `claimed_by=eq.${enc(userId)}&status=eq.claimed&order=claimed_at.desc&limit=48`)) || [];
+    `claimed_by=eq.${enc(userId)}&status=eq.claimed&select=id,source_path,storage_path,donor_label&order=claimed_at.desc&limit=48`)) || [];
 }
 export async function countDraws(db, eventId, userId) {
   if (!eventId) return 0;
@@ -69,15 +69,16 @@ export async function checkDonatable(db, userId, path) {
   if (!path || !path.startsWith(`${userId}/`) || path.includes("/pack/") ||
       path.split("/").pop().startsWith("photo-"))
     return { error: "🎁 這張貼圖不能捐贈喔，請從「🖼️ 我的貼圖」挑一張。" };
-  const imgs = await db.select("sticker_images",
-    `storage_path=eq.${enc(path)}&select=set_id`);
+  const [imgs, mine] = await Promise.all([
+    db.select("sticker_images", `storage_path=eq.${enc(path)}&select=set_id`),
+    listMyDonations(db, userId),
+  ]);
   if (!imgs?.length) return { error: "🎁 找不到這張貼圖，可能已被入選打包或剔除了。" };
   const sets = await db.select("sticker_sets",
     `id=eq.${enc(imgs[0].set_id)}&line_user_id=eq.${enc(userId)}&select=prompt`);
   if (!sets?.length) return { error: "🎁 只能捐自己做的貼圖喔。" };
   if (isPhotoPrompt(sets[0].prompt))
     return { error: "🎁 真人照片主角的貼圖不能當扭蛋獎品，保護你的肖像。挑一張非真人的吧！" };
-  const mine = await listMyDonations(db, userId);
   const active = mine.filter((p) => p.status === "available");
   if (active.some((p) => p.source_path === path))
     return { error: "🎁 這張已經捐出去了，在獎品池裡等抽獎喔。" };
@@ -97,6 +98,7 @@ export function supaBase() {
 }
 export async function copyStickerObject(sourceKey, destinationKey, fetchImpl = fetch) {
   const res = await fetchImpl(`${supaBase()}/storage/v1/object/copy`, {
+    signal: AbortSignal.timeout(15000),
     method: "POST", headers: storageHeaders(),
     body: JSON.stringify({ bucketId: "sticker-images", sourceKey, destinationKey }),
   });
@@ -104,7 +106,7 @@ export async function copyStickerObject(sourceKey, destinationKey, fetchImpl = f
 }
 export async function deleteStickerObject(path, fetchImpl = fetch) {
   await fetchImpl(`${supaBase()}/storage/v1/object/sticker-images/${path}`,
-    { method: "DELETE", headers: storageHeaders() }).catch(() => {});
+    { signal: AbortSignal.timeout(8000), method: "DELETE", headers: storageHeaders() }).catch(() => {});
 }
 
 // 捐贈：複製一份進獎品池（原圖保留），同意條款由呼叫端確認後才進來
@@ -150,15 +152,14 @@ export async function drawPrize(db, userId, random = Math.random, webhookEventId
     return { prize: dup.prize, limit: limit0, used: used0,
       remaining: Math.max(0, limit0 - used0), duplicate: true };
   }
-  const settings = await getGachaSettings(db);
+  const [settings, donated, collection] = await Promise.all([
+    getGachaSettings(db), hasDonated(db, userId), listMyCollection(db, userId)]);
   if (!settings.is_open || !settings.event_id)
     return { error: "🎰 扭蛋活動目前沒開放喔，現在是獎品募集中。先捐一張有趣的貼圖，等活動開跑就能抽！" };
-  const donated = await hasDonated(db, userId);
   const limit = drawLimit(donated);
   let used = await countDraws(db, settings.event_id, userId);
   if (used >= limit)
     return { error: `🎰 這場活動你已抽滿 ${limit} 次${donated ? "（含捐贈者多送的 1 次）" : ""}，下場活動再來！抽到的在「🎁 我的收藏」。`, limit, used };
-  const collection = await listMyCollection(db, userId);
   const claimedSources = collection.map((p) => p.source_path);
   for (let attempt = 0; attempt < 5; attempt++) {
     const pool = await listAvailablePrizes(db);
