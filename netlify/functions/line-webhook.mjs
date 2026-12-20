@@ -433,17 +433,39 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context) {
 }
 
 
-async function handlePackPreview(replyToken, userId, stage = null) {
-  const db = getClient();
-  const st = await getState(db, userId);
-  const pack = st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null });
+// 打包輕量回應：移除/排序後只回確認+數量+Quick Reply，不重送整列 Flex、不重簽全部圖。
+// 舊預覽卡還在聊天裡，移除鈕帶 path、排序鈕帶 path，可直接連續點下一張。
+async function replyPackLight(replyToken, pack, text) {
+  const n = pack.selected.length;
+  const bar = "🟩".repeat(Math.round(n / 4)) + "⬜".repeat(10 - Math.round(n / 4));
+  const full = n >= 40;
+  const nextLabel = !pack.main ? "➡️ 下一步：選主圖" : !pack.tab ? "➡️ 下一步：選標籤" : "➡️ 下一步：打包下載";
+  await replyMessages(replyToken, [{ type: "text",
+    text: `${text}\n📦 打包區 ${n}/40 張 ${bar}` +
+      (full ? `\n已滿 40 張！點下方「${nextLabel}」。` : n ? "\n可直接在上方舊卡繼續移除/排序，或點「📦 查看打包預覽」看最新順序。" : "\n打包區已清空，去「🖼️ 我的貼圖」入選吧。"),
+    quickReply: { items: [
+      ...(full ? [{ type: "action", action: { type: "postback", label: nextLabel, data: "sticker:packnext", displayText: nextLabel } }] : []),
+      { type: "action", action: { type: "message", label: "📦 查看打包預覽", text: "打包區" } },
+      ...quickReplyItems("sticker").filter((q) => q.action.label !== "📦 打包區"),
+    ] } }], false);
+}
+async function handlePackPreview(replyToken, userId, stage = null, packOverride = null) {
+  const pack = packOverride || await (async () => {
+    const st = await getState(getClient(), userId);
+    return st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null });
+  })();
   if (!pack.selected.length) {
     await reply(replyToken, "📦 打包區還是空的。在「🖼️ 我的貼圖」按「✅ 入選」，貼圖就會搬進打包區，集中滿 40 張再下載。", "sticker");
     return;
   }
   let signed = await signStickerImages(pack.selected);
-  // 簽連結偶爾失敗不代表圖不見了，絕不自動從打包清單扣除（主圖/標籤只是另外做格式，40 張不變）
-  if (signed.some((u) => !u)) signed = await signStickerImages(pack.selected);
+  // 簽連結偶爾失敗不代表圖不見了，絕不自動從打包清單扣除；只重簽失敗的那幾張，不全部重簽
+  const missing = pack.selected.filter((_, i) => !signed[i]);
+  if (missing.length) {
+    const retry = await signStickerImages(missing);
+    let k = 0;
+    signed = signed.map((u) => u || retry[k++]);
+  }
   const bubbles = [];
   for (let i = 0; i < pack.selected.length; i++) {
     const path = pack.selected[i];
@@ -458,9 +480,9 @@ async function handlePackPreview(replyToken, userId, stage = null) {
       footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
         ...(stage ? [] : [{ type: "box", layout: "horizontal", spacing: "sm", contents: [
           { type: "button", style: "secondary", height: "sm", flex: 1,
-            action: { type: "postback", label: "⬅️ 左移", data: `sticker:packmove:${i}:-1`, displayText: "左移一位" } },
+            action: { type: "postback", label: "⬅️ 左移", data: `sticker:packmove:${encodeURIComponent(path)}:-1`, displayText: "左移一位" } },
           { type: "button", style: "secondary", height: "sm", flex: 1,
-            action: { type: "postback", label: "右移 ➡️", data: `sticker:packmove:${i}:1`, displayText: "右移一位" } },
+            action: { type: "postback", label: "右移 ➡️", data: `sticker:packmove:${encodeURIComponent(path)}:1`, displayText: "右移一位" } },
         ]}]),
         stage === "main"
           ? { type: "button", style: "primary", height: "sm", flex: 1,
@@ -1597,9 +1619,9 @@ export default async (req, context) => {
             const uidN = event.source?.userId || "";
             const stN = await getState(db, uidN);
             const packN = stN?.data?.pack || (stN?.step === "pack" ? stN.data : { selected: [], main: null, tab: null });
-            if (packN.selected.length < 40) await handlePackPreview(event.replyToken, uidN);
-            else if (!packN.main) await handlePackPreview(event.replyToken, uidN, "main");
-            else if (!packN.tab) await handlePackPreview(event.replyToken, uidN, "tab");
+            if (packN.selected.length < 40) await handlePackPreview(event.replyToken, uidN, null, packN);
+            else if (!packN.main) await handlePackPreview(event.replyToken, uidN, "main", packN);
+            else if (!packN.tab) await handlePackPreview(event.replyToken, uidN, "tab", packN);
             else {
               const url = await buildPackZip(uidN, packN.selected.slice(0, 40), packN.main, packN.tab);
               await reply(event.replyToken,
@@ -1617,13 +1639,20 @@ export default async (req, context) => {
             const uid3 = event.source?.userId || "";
             const st3 = await getState(db, uid3);
             const pack3 = st3?.data?.pack || { selected: [], main: null, tab: null };
-            const [, , idxS, dirS] = data.split(":");
-            const idx = Number(idxS), j = idx + Number(dirS);
-            if (idx >= 0 && j >= 0 && idx < pack3.selected.length && j < pack3.selected.length) {
-              [pack3.selected[idx], pack3.selected[j]] = [pack3.selected[j], pack3.selected[idx]];
-              await setState(db, uid3, st3?.step || "pack", { ...(st3?.data || {}), pack: pack3 });
+            const rest3 = data.slice("sticker:packmove:".length);
+            const cut3 = rest3.lastIndexOf(":");
+            const target3 = decodeURIComponent(rest3.slice(0, cut3));
+            const dir3 = Number(rest3.slice(cut3 + 1));
+            // 新卡帶 path（舊預覽卡可連續移動同一張）；舊卡帶數字 index 仍相容
+            const idx = /^\d+$/.test(target3) ? Number(target3) : pack3.selected.indexOf(target3);
+            const j = idx + dir3;
+            if (idx < 0 || j < 0 || idx >= pack3.selected.length || j >= pack3.selected.length) {
+              await replyPackLight(event.replyToken, pack3, idx < 0 ? "📦 這張已經不在打包區了。" : "📦 已經在最邊邊，移不動了。");
+              return;
             }
-            await handlePackPreview(event.replyToken, uid3);
+            [pack3.selected[idx], pack3.selected[j]] = [pack3.selected[j], pack3.selected[idx]];
+            await setState(db, uid3, st3?.step || "pack", { ...(st3?.data || {}), photos: st3?.data?.photos || [], pack: pack3 });
+            await replyPackLight(event.replyToken, pack3, `↔️ 已${dir3 < 0 ? "左" : "右"}移，現在第 ${j + 1} 張。`);
           } catch (err) {
             console.error("packmove failed", err.message);
             await reply(event.replyToken, "📦 移動失敗，請輸入「打包」再試。", "sticker");
@@ -1718,6 +1747,11 @@ export default async (req, context) => {
           const packPath = path.includes("/pack/") ? path
             : `${uidPick}/pack/${path.split("/").pop()}`;
           if (kind === "packremove") {
+            if (!pack.selected.includes(packPath) && !pack.selected.includes(path)) {
+              // 連點/重送舊卡：已移除就只回確認，不寫狀態、不重載預覽
+              await replyPackLight(event.replyToken, pack, "❌ 這張已經移除了。");
+              return;
+            }
             // 只從打包清單移除，不刪檔案（原圖入選時已刪，留著複製份避免誤按就永久遺失）
             pack.selected = pack.selected.filter((p) => p !== packPath && p !== path);
             if (pack.main === packPath || pack.main === path) pack.main = null;
@@ -1754,8 +1788,8 @@ export default async (req, context) => {
             await reply(event.replyToken, "📦 已選滿 40 張，先在「打包」預覽移除一張，再設主圖/標籤圖。", "sticker"); return;
           } else if (kind === "main") { pack.main = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
           else { pack.tab = path; if (!pack.selected.includes(path)) pack.selected.push(path); }
-          await setState(db, event.source?.userId || "", "pack", { pack });
-          if (kind === "main") { await handlePackPreview(event.replyToken, event.source?.userId || "", "tab"); return; }
+          await setState(db, event.source?.userId || "", "pack", { ...keptStateData(st?.data || {}), photos: st?.data?.photos || [], pack });
+          if (kind === "main") { await handlePackPreview(event.replyToken, event.source?.userId || "", "tab", pack); return; }
           if (kind === "tab") {
             // 主圖＋標籤＋40 張齊了就自動打包，不用用戶再輸入
             try {
@@ -1768,8 +1802,8 @@ export default async (req, context) => {
             }
             return;
           }
-          if (kind === "packremove") { await handlePackPreview(event.replyToken, event.source?.userId || ""); return; }
-          if (pack.selected.length >= 40) { await handlePackPreview(event.replyToken, event.source?.userId || "", "main"); return; }
+          if (kind === "packremove") { await replyPackLight(event.replyToken, pack, "❌ 已移除這張。"); return; }
+          if (pack.selected.length >= 40) { await handlePackPreview(event.replyToken, event.source?.userId || "", "main", pack); return; }
           const n = pack.selected.length;
           const bar = "🟩".repeat(Math.round(n / 4)) + "⬜".repeat(10 - Math.round(n / 4));
           await reply(event.replyToken, n >= 40
