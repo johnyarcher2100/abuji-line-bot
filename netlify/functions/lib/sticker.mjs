@@ -71,9 +71,8 @@ export function pickStickerExpressions(count = STICKERS_PER_SET, random = Math.r
     const j = Math.floor(random() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
-  const texts = pickMemeTexts(count, [], random);
-  return pool.slice(0, count).map((e, i) => e.text && random() < 0.75
-    ? { ...e, text: texts[i] } : e);
+  // 文字與動作強綁定：情境池的 text 本來就配它的 face/body，不再隨機換梗字造成文圖不符。
+  return pool.slice(0, count);
 }
 // 主角範例只示範「固定設定」的方法，不是把每個主角都套成同一個女孩；
 // 畫風跟著用戶選的風格走（可愛風才是 3D chibi，動漫/像素/簡約各走各的），
@@ -105,7 +104,7 @@ export async function getState(db, userId) {
 // 否則刪掉的貼圖會整批復活（2026-12-20 實測 bug：setState 只保留 pack/photos/garbage）。
 // data 沒帶的保留欄位一律從 prev 補回；data 帶了舊 trash（併發/舊卡 spread）則與最新 trash 取聯集，
 // 只有清舊回收區/入選清原圖才帶 __trashReplace:true。
-const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack", "recentMemeTexts"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
+const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack", "recentMemeTexts", "recentPoseIds"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
 export async function setState(db, userId, step, data = {}, prevOpt = undefined) {
   const trashReplace = data?.__trashReplace === true;
   data = { ...data }; delete data.__trashReplace;
@@ -607,23 +606,438 @@ export async function toLineTabImage(stickerPng) {
     .png({ compressionLevel: 9 }).toBuffer();
 }
 
+// ── 姿勢庫（2026-12-20 洗歌回報動作千篇一律後定版）──
+// 舊版 12 格姿勢寫死同一組、同一順序，不管選什麼風格/主角/裝扮/場景都一樣；
+// 且主角描述若含固定動作（如「騎著老虎」）會在 prompt 出現兩次，蓋過姿勢清單，
+// 變成每格都騎虎坐姿。定版：姿勢庫抽選＋同組不重複＋跨組避近期＋類別上限，
+// 裝扮/場景/夥伴只做造型與裝飾，不決定構圖；每格構圖以該格姿勢為準。
+// [id, 類別, 英文姿勢描述（含取景）]
+export const POSE_POOL = [
+  ["jump-celebrate","move","jumping high with both arms up, full body, front view"],
+  ["run-toward","move","running toward the viewer, arms swinging, full body, slight low angle"],
+  ["run-side","move","sprinting in side profile with speed lines, full body"],
+  ["dance-spin","move","spinning dance move, one leg kicked out, arms wide, full body"],
+  ["skip-happy","move","skipping happily, one knee lifted, side three-quarter view"],
+  ["slide-in","move","sliding in from the left edge on knees, arms spread, dynamic diagonal"],
+  ["fall-back","move","falling backward with arms flailing, viewed from front, dynamic tilt"],
+  ["bow-deep","stand","bowing deeply with hands together, full body, front view"],
+  ["salute","stand","standing straight saluting, chest out, full body"],
+  ["hands-on-hips","stand","standing hands on hips, chin up, confident, full body"],
+  ["point-forward","stand","pointing straight at the viewer, other hand on hip, medium shot"],
+  ["shrug","stand","shrugging with both palms up, head tilted, medium shot"],
+  ["stretch-up","stand","stretching both arms overhead on tiptoes, full body"],
+  ["lean-wall","stand","leaning sideways against an invisible wall, arms crossed, side view"],
+  ["tiptoe-sneak","stand","tiptoeing sneakily, hunched, side profile"],
+  ["sit-crosslegged","sit","sitting cross-legged on the floor, hands on knees, front view"],
+  ["sit-hug-knees","sit","sitting hugging knees, chin resting on knees, front view"],
+  ["sit-chair-spin","sit","sitting backwards on a chair, arms over the chair back"],
+  ["sit-swing-legs","sit","sitting on an edge swinging legs, three-quarter view"],
+  ["kneel-beg","sit","kneeling with hands clasped begging, looking up, low angle"],
+  ["crouch-hide","sit","crouching low covering head with both hands"],
+  ["squat-think","sit","squatting with chin on fist, thinking pose, side view"],
+  ["lie-blanket","lie","lying flat under a blanket, only head and feet out, top-down view"],
+  ["lie-side-phone","lie","lying on side propped on one elbow looking at phone"],
+  ["lie-face-down","lie","lying face down flat, arms spread, top-down view"],
+  ["lie-roll","lie","rolling on the floor laughing, legs in the air"],
+  ["lie-star","lie","lying on back in star shape, arms and legs spread, top-down view"],
+  ["lie-pillow-hug","lie","lying curled around a big pillow, side view"],
+  ["closeup-face","closeup","extreme close-up of face filling the cell, huge expression"],
+  ["closeup-hands","closeup","both hands reaching toward camera, face behind, forced perspective"],
+  ["closeup-wink-ok","closeup","winking with OK hand sign next to face, close-up"],
+  ["closeup-nose-pinch","closeup","pinching nose with eyes rolling, close-up"],
+  ["closeup-cheeks","closeup","squishing own cheeks with both hands, close-up"],
+  ["closeup-peek-hands","closeup","face peeking between spread fingers, close-up"],
+  ["back-wave","angle","back view walking away waving one hand high"],
+  ["back-turn","angle","back view turning head over shoulder to look back"],
+  ["topdown-bowl","angle","top-down view sitting holding a bowl with both hands"],
+  ["lowangle-hero","angle","low-angle hero shot looking down at viewer, hands on hips"],
+  ["side-profile","angle","pure side profile, nose up, arms crossed"],
+  ["diagonal-tilt","angle","whole body tilted diagonally as if sliding, playful angle"],
+  ["peek-bottom","peek","peeking up from the bottom edge, only eyes and hands visible"],
+  ["peek-side","peek","peeking from behind the right edge, half body hidden"],
+  ["peek-top","peek","hanging upside down from the top edge, head and arms down"],
+  ["peek-blanket","peek","peeking out from under a blanket edge, only eyes showing"],
+  ["peek-box","peek","popping out of a cardboard box, arms up"],
+  ["peek-door","peek","peeking around an invisible door frame, one hand waving"],
+  ["thumbs-up","gesture","double thumbs up leaning toward camera, medium shot"],
+  ["heart-hands","gesture","making a big heart shape with arms over head"],
+  ["throw-hearts","gesture","throwing hearts and petals with both hands"],
+  ["facepalm","gesture","facepalm, one hand covering face, shoulders slumped"],
+  ["head-in-hands","gesture","sitting with head buried in both hands, elbows on knees"],
+  ["pray-hands","gesture","palms pressed together pleading, eyes sparkling"],
+  ["flex-muscle","gesture","flexing both arms showing muscles, side stance"],
+  ["chef-kiss","gesture","chef kiss gesture, eyes closed, satisfied"],
+  ["phone-selfie","prop","holding phone up taking a selfie, peace sign"],
+  ["coffee-sip","prop","holding a big coffee cup with both hands sipping"],
+  ["notebook-write","prop","writing in a notebook, tongue out concentrating, side view"],
+  ["umbrella-rain","prop","holding an umbrella, looking up at rain"],
+  ["balloon-float","prop","holding a balloon string, feet lifting off ground"],
+  ["gift-present","prop","presenting a gift box with both hands, bowing slightly"],
+  ["magnify-search","prop","looking through a magnifying glass, one huge eye"],
+  ["megaphone-shout","prop","shouting into a megaphone, leaning forward"],
+  ["sleepy-yawn","emotion","yawning huge with one hand covering mouth, eyes shut"],
+  ["laugh-belly","emotion","laughing holding belly, leaning back, tears flying"],
+  ["cry-river","emotion","crying with waterfall tears, sitting on floor"],
+  ["angry-stomp","emotion","stomping one foot, fists clenched, steam from head"],
+  ["shy-hide","emotion","hiding blushing face behind both hands, peeking through fingers"],
+  ["star-eyes","emotion","star-shaped eyes, hands clasped under chin, leaning in"],
+  ["dizzy-spiral","emotion","dizzy with spiral eyes, body swaying, stars circling head"],
+  ["melt-puddle","emotion","melting into a puddle shape on the floor, only head and arms solid"],
+  ["soul-out","emotion","slumped sitting, small soul wisp floating out of mouth"],
+  ["freeze-statue","emotion","frozen stiff like a statue, blank stare, arms stuck mid-air"],
+  ["cat-stretch","move","on all fours stretching back in an arch, side view"],
+  ["superman-fly","move","flying pose horizontal, one fist forward, cape-like motion"],
+];
+const POSE_BY_ID = new Map(POSE_POOL.map(([id, cat, en]) => [id, { id, cat, en }]));
+// 姿勢抽選：Fisher-Yates、同組不重複、跨組避近期（recentPoseIds 存 sticker_state）、
+// 同類別每組最多 2 格，保證站/坐/躺/動/特寫/角度/探頭混搭，不整組同一模態。
+export function pickPoses(count = 12, recent = [], random = Math.random) {
+  const recentSet = new Set(recent || []);
+  const fresh = POSE_POOL.filter(([id]) => !recentSet.has(id));
+  const pool = [...(fresh.length >= count ? fresh : POSE_POOL)];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const picked = [], catCount = {};
+  for (const [id, cat, en] of pool) {
+    if (picked.length >= count) break;
+    if ((catCount[cat] || 0) >= 2) continue;
+    picked.push({ id, cat, en }); catCount[cat] = (catCount[cat] || 0) + 1;
+  }
+  for (const [id, cat, en] of pool) { // 類別上限讓名額不足時才放寬補滿
+    if (picked.length >= count) break;
+    if (!picked.some((p) => p.id === id)) picked.push({ id, cat, en });
+  }
+  return picked;
+}
+// ── 梗字→動作強綁定（2026-12-20 洗歌定版）──
+// 動作不是隨機姿勢：先看梗字意思，再從該類動作變體抽一個演出來。
+// 442 梗字全分類（classifyMemeText），每類多種動作變體，同組不重複、跨組避近期。
+// 動作描述零動物字眼（照片鐵則）；id 存 recentPoseIds 沿用既有避重複欄位。
+export const TEXT_ACTION_CATEGORIES = {
+  sleep: { label: "睡覺", match: /睡|晚安|躺平|賴床|夢|鬧鐘|起不來|站著睡|躺著贏/, actions: [
+    "lying flat under a blanket with only the head out, eyes closed, peaceful sleeping face, top-down view",
+    "hugging a big pillow on the side, curled up asleep, soft moon and stars above",
+    "peeking sleepily from under a blanket edge, one eye half open, yawning",
+    "sitting and nodding off, head drooping then jerking up, sleepy bubbles",
+    "stretching in bed with arms overhead, messy hair, just waking up",
+    "face buried in a pillow, one arm waving weakly, refusing to get up",
+    "sleeping sitting up with head tilted back, mouth open, Zzz floating",
+    "rolling over in a blanket cocoon, only feet sticking out, top-down view",
+    "wearing a sleep mask pushed up on forehead, rubbing eyes, yawning",
+    "hugging knees in bed with blanket over shoulders, dozing off",
+    "lying diagonally across the bed, one leg hanging off, fast asleep",
+    "sitting up in bed with messy hair, eyes still closed, alarm clock beside"] },
+  eat: { label: "吃喝", match: /吃|餓|珍奶|咖啡|夜市|美食|甜點|下午茶|宵夜|火鍋|燒烤|壽司|拉麵|雞排|滷肉|牛肉麵|小籠包|蔥油餅|蚵仔煎|芒果冰|鳳梨酥|太陽餅|便當|喝|嘴饞/, actions: [
+    "holding a big bowl with both hands, cheeks stuffed full, blissful chewing face, close-up",
+    "lifting noodles high with chopsticks, mouth wide open about to slurp, steam swirling",
+    "hugging an oversized bubble tea cup, sipping through a straw with sparkling eyes",
+    "holding a skewer in each hand at a night market stall, biting one happily",
+    "presenting a steaming dish toward the viewer with both hands, proud chef pose",
+    "rubbing a round full belly, leaning back satisfied, empty plates beside",
+    "reaching eagerly toward a dessert with a spoon, drooling with anticipation",
+    "sipping coffee with both hands, eyes closed in relief, steam heart above",
+    "holding chopsticks ready over a steaming hot pot, eyes locked on the food",
+    "biting a big burger with both hands, cheeks bulging, happy eyes",
+    "licking an ice cream cone, eyes closed in sweet bliss",
+    "raising a skewer triumphantly before the first bite, drooling"] },
+  money: { label: "金錢購物", match: /錢|月底|發薪|吃土|紅包|請客|你請|省到|AA|記帳|省錢|剁手|買|購物|快遞|包裹|下單|出貨|到貨|取貨|退貨|換貨|划算|超值|賺|中獎|抽中|撿到寶|財源|恭喜發財|加薪|薪水/, actions: [
+    "shaking an upside-down empty wallet, one coin falling out, teary broke face",
+    "hugging a big red envelope to the chest, eyes sparkling with joy",
+    "carrying a tower of shopping bags and boxes, wobbling under the weight",
+    "opening a delivery box with both hands, amazed surprised face, packing paper flying",
+    "counting coins one by one on the floor, serious calculating expression",
+    "holding a piggy bank upside down, patting its bottom hopefully",
+    "throwing money bills in the air celebrating, arms wide, confetti falling",
+    "kneeling presenting an empty bowl, pleading puppy eyes, broke gag",
+    "holding a receipt long as a scarf, shocked at the total",
+    "fanning out a few bills proudly, sunglasses on, rich pose",
+    "pushing a shopping cart overflowing with items, determined face",
+    "staring at an empty fridge with one sad egg inside, broke gag"] },
+  work: { label: "工作", match: /上班|下班|加班|會議|開會|報告|簡報|客戶|老闆|同事|業績|升職|面試|考試|趕工|忙碌|假裝忙|裝忙|摸魚|開工|打卡|星期一|週五|收假/, actions: [
+    "typing frantically at a laptop, papers flying, sweating with deadline panic",
+    "slumped over a desk with head on arms, exhausted office burnout pose",
+    "standing presenting with a pointer, confident pointing at an invisible chart",
+    "running with a stack of documents, tie flying, rushing to a meeting",
+    "sitting in a meeting nodding seriously, holding a notebook and pen",
+    "celebrating leaving work, throwing papers up, jumping with briefcase in hand",
+    "hiding behind a monitor peeking out, avoiding the boss, nervous eyes",
+    "giving a thumbs up at a desk with a finished report, proud relieved grin",
+    "carrying coffee cups for the whole team, balancing carefully",
+    "staring at a clock on the wall, counting minutes to leave",
+    "hiding under a desk with a laptop, avoiding another meeting",
+    "stretching neck and shoulders at a desk, stiff from sitting"] },
+  laugh: { label: "大笑", match: /哈哈|笑|好笑|笑死|笑瘋|先笑|強顏歡笑/, actions: [
+    "laughing holding the belly, leaning back, tears of laughter flying, eyes squeezed shut",
+    "rolling on the floor laughing, legs kicking in the air, top-down view",
+    "pointing and laughing with mouth wide open, other hand on knee",
+    "covering the mouth giggling, shoulders shaking, eyes curved into crescents",
+    "laughing so hard falling backward, arms flailing, ha-ha marks around",
+    "wiping laughing tears with one hand, still chuckling, close-up face",
+    "bent over double laughing, hands on knees, shoulders shaking",
+    "slapping the table laughing, head thrown back, mouth wide open",
+    "giggling behind a phone screen, eyes peeking over the top",
+    "laughing with both hands on cheeks, rocking side to side"] },
+  angry: { label: "生氣警告", match: /生氣|別逼|出手|翻白眼|別鬧|別吵|走開|不理你|警告|哄我|踩雷|避雷/, actions: [
+    "stomping one foot with fists clenched, steam puffing from the head, angry pout",
+    "arms crossed turning away with a huff, chin up, side profile",
+    "pointing a warning finger at the viewer, one eyebrow raised, close-up",
+    "pinching the nose and rolling the eyes, annoyed sigh, close-up",
+    "holding up a stop hand toward the viewer, serious stern face",
+    "cheeks puffed up sulking, hugging knees, waiting to be comforted",
+    "turning the back to the viewer, arms crossed, refusing to look",
+    "slamming a palm on an invisible table, glaring, anger mark on forehead"] },
+  sad: { label: "難過委屈", match: /委屈|崩潰|心累|哭|眼淚|被罵|被打趴|融化|靈魂|救命|不行了|放過我|無奈|傻眼|內心|裝沒事|表面淡定|一言難盡|無話可說/, actions: [
+    "sitting hugging knees in a corner, big teary eyes, small rain cloud above",
+    "kneeling with head buried in both hands, total meltdown pose",
+    "lying face down flat with arms spread, knocked down by life, top-down view",
+    "melting into a puddle shape on the floor, only head and arms solid",
+    "slumped sitting with a small soul wisp floating out of the mouth, blank eyes",
+    "wiping tears with both fists like a child, trembling lip, close-up",
+    "frozen stiff with blank stare and mouth slightly open, speechless statue pose",
+    "facepalm with shoulders slumped, long sigh, sweat drop",
+    "sitting under a spotlight alone, head bowed, dramatic sad pose",
+    "holding a broken heart shape with both hands, teary eyes",
+    "dragging feet walking slowly, shoulders drooping, sigh marks",
+    "curled on side hugging a cushion, staring blankly"] },
+  love: { label: "愛心撒嬌", match: /愛你|愛心|想你|想我|抱抱|抱緊|親一個|拜託|黏著|摸摸頭|情人節|夢到你|需要抱抱/, actions: [
+    "making a big heart shape with arms over the head, blushing sweet smile",
+    "throwing hearts and petals with both hands toward the viewer",
+    "hugging a huge heart cushion, cheek pressed against it, heart-shaped eyes",
+    "hands clasped under the chin leaning in close, sparkling pleading eyes",
+    "arms spread wide asking for a hug, leaning toward the viewer",
+    "blowing a kiss with one hand, winking, small hearts floating",
+    "clinging to an invisible arm, looking up with puppy eyes",
+    "patting an invisible head gently, warm comforting smile",
+    "drawing a heart in the air with a sparkler, sweet smile",
+    "holding a bouquet behind back, shy blushing surprise pose",
+    "leaning cheek on hands daydreaming, hearts floating",
+    "running with open arms toward viewer for a hug"] },
+  thanks: { label: "感謝道歉", match: /謝謝|感恩|抱歉|辛苦了|珍惜|誠意|溫柔|貼心|細心|用心|真心|暖男|暖女/, actions: [
+    "bowing deeply with hands together, grateful sincere expression",
+    "presenting a gift box with both hands, bowing slightly, warm smile",
+    "palms pressed together with teary guilty eyes, apologizing pose",
+    "holding a thank-you card toward the viewer with both hands, close-up",
+    "kneeling with head bowed and hands on floor, exaggerated apology gag",
+    "offering a warm drink with both hands, gentle caring expression",
+    "holding a warm bowl of soup offering it forward, caring smile",
+    "placing hand over heart with grateful teary smile",
+    "giving a deep ninety-degree bow, hands on knees",
+    "holding a small potted plant as a gift, gentle expression"] },
+  hurry: { label: "催促等待", match: /等我|在線等|急|遲到|快到|衝啊|快跑|馬上|快好|請稍候|回覆我|打給我|傳訊息|不回訊息|已讀|催/, actions: [
+    "running toward the viewer with arms flailing, speed lines, panicked face",
+    "staring at a phone hugging knees, anxious sweating, waiting for a reply",
+    "tapping a wristwatch impatiently, foot tapping, annoyed waiting pose",
+    "sprinting in side profile with motion blur legs, bag flying behind",
+    "peeking at a phone screen close-up, eyes wide hoping for a message",
+    "waving both arms urgently overhead, shouting hurry expression",
+    "sliding in from the side on knees, arms spread, just arrived pose",
+    "holding a phone to the ear pacing in a circle, worried expression",
+    "checking phone repeatedly while bouncing on toes, impatient",
+    "holding a stopwatch up, counting down expression",
+    "leaning out of a window waving hurry-up gesture",
+    "tying shoelaces in a rush, bag already on back"] },
+  greet: { label: "問候", match: /早安|午安|好久不見|在幹嘛|吃飯了嗎|睡了嗎|大家|掰掰|出門了|到家了|在路上/, actions: [
+    "waving one hand high with a cheerful smile, small hop, front view",
+    "stretching arms overhead holding a coffee, sleepy morning smile",
+    "peeking in from the side edge waving, half body hidden, playful greeting",
+    "both hands waving excitedly, jumping, reunion joy expression",
+    "back view walking away waving one hand high over the shoulder",
+    "leaning in close with a curious tilted head, asking what is up",
+    "opening arms wide for a reunion hug, joyful surprised face",
+    "tipping an imaginary hat with a polite smile, slight bow",
+    "popping up from below the frame waving, cheerful hello pose",
+    "holding a door open gesturing welcome, warm inviting smile"] },
+  celebrate: { label: "慶祝節日", match: /太好了|恭喜|生日|新年|聖誕|母親節|父親節|中秋|端午|萬聖節|鼓掌|撒花|成功|勝利|冠軍|第一名|搞定|完成|完美|穩了|放假|連假|週末|開工大吉|驚喜|禮物/, actions: [
+    "jumping high with both arms up, confetti and sparkles falling, full body",
+    "clapping hands overhead with a huge grin, celebration pose",
+    "holding a birthday cake with candles toward the viewer, party hat on",
+    "spinning dance move with one leg kicked out, arms wide, joyful",
+    "raising a trophy overhead with both hands, proud champion stance",
+    "throwing flower petals in the air, twirling happily",
+    "fist pump with one arm, other hand on hip, victory pose, low angle",
+    "popping out of a gift box with arms up, surprise celebration",
+    "showering in falling confetti, arms raised, eyes closed joyfully",
+    "holding sparklers in both hands, drawing light circles",
+    "wearing a party hat blowing a party horn, cheeks puffed",
+    "leaping with a graduation-style cap toss, arms wide"] },
+  encourage: { label: "加油打氣", match: /加油|沒事了|勇敢|相信|你可以|我陪你|別怕|有我在|靠我|交給我|包在我|小事|輕鬆|沒問題|OK|會好的|一切順利|好運|福氣|平安|心想事成|夢想|振作|明天會更好|慢慢來|沒關係|放鬆|深呼吸|冷靜|先別急|療癒|幸福|快樂|開心|滿足/, actions: [
+    "flexing both arms showing muscles, determined encouraging grin, side stance",
+    "double thumbs up leaning toward the camera, confident reassuring smile",
+    "winking with an OK hand sign next to the face, close-up",
+    "standing hands on hips chin up, heroic confident pose, low angle",
+    "holding a cheering banner overhead with both hands, shouting encouragement",
+    "sitting cross-legged meditating with deep breath, calm peaceful face",
+    "patting own chest with one fist, leave-it-to-me confident pose",
+    "arms open wide in a warm welcoming gesture, gentle reassuring smile",
+    "holding an umbrella over an invisible friend, protective warm smile",
+    "giving a firm handshake with a trustworthy grin",
+    "standing like a lighthouse with arms spread, guiding light pose",
+    "kneeling tying shoelaces ready to run, determined start pose"] },
+  question: { label: "疑問驚訝", match: /真的假的|哈囉|最好是|有事嗎|真的嗎|騙人|不可能|太扯|認真嗎|不會吧|天啊|喔買尬|好誇張|所以咧|然後呢|重點|長話短說|慢慢說|我聽著|繼續說|說重點/, actions: [
+    "head tilted with one eyebrow raised, arms crossed, skeptical side-eye close-up",
+    "both hands on cheeks, mouth in a big O, shocked surprised face close-up",
+    "leaning in with a magnifying glass, one huge eye inspecting closely",
+    "shrugging with both palms up, confused head tilt, medium shot",
+    "pointing at the viewer with a questioning stare, other hand on hip",
+    "cupping one ear leaning in, listening intently, curious expression",
+    "scratching the head with question marks floating above, puzzled face",
+    "jaw dropped frozen still, eyes wide, speechless shock pose",
+    "tilting head so far it nearly touches shoulder, utterly confused",
+    "holding up both hands in a wait-what gesture, eyebrows raised",
+    "staring blankly with a loading spinner above the head",
+    "leaning back with arms crossed, unconvinced squint"] },
+  agree: { label: "同意懂了", match: /懂了|懂你|我也是|同感|收到|絕對是|沒錯|就是這樣|原來如此|長知識|學到了|筆記|收藏|分享|傳給|推薦|推推|大推|真心推|評價|口袋名單|私藏|必吃|回購|看到了|收到了嗎|就是它|選這個|完美|剛剛好/, actions: [
+    "nodding seriously while writing in a notebook, light bulb above the head",
+    "saluting straight with chest out, confirming a message, full body",
+    "pointing at an invisible list with a pen, checking items off proudly",
+    "holding up a phone showing a saved item, thumbs up, recommending pose",
+    "adjusting glasses with sparkling knowledgeable eyes, expert pose close-up",
+    "both index fingers pointing forward in agreement, confident grin",
+    "stamping a big approval seal gesture, satisfied nod",
+    "ticking an invisible checkbox in the air, done expression",
+    "holding a book open pointing at a highlighted line, learned it pose",
+    "recording a voice note nodding, confirming received"] },
+  decide: { label: "猶豫選擇", match: /下次一定|改天|再考慮|再想想|隨便|都可以|你決定|聽你的|沒意見|不要這個|換一個|再來一次|重來|先這樣|就這樣|算了|隨緣|佛系|差不多了/, actions: [
+    "squatting with chin on fist, deep thinking pose, side view",
+    "looking left then right between two choices, hands weighing options like a scale",
+    "shrugging with a carefree smile, palms up, whatever-you-say pose",
+    "spinning a decision wheel gesture, eyes closed pointing randomly",
+    "sitting on the floor surrounded by crumpled paper balls, undecided",
+    "waving one hand dismissively with a relaxed smile, let-it-be pose",
+    "flipping a coin mid-air, eyes following it nervously",
+    "pointing back and forth between two doors, torn expression",
+    "lying on floor staring at ceiling, thinking it over",
+    "waving a white flag of surrender, fine-whatever smile"] },
+  travel: { label: "旅遊外出", match: /出去玩|說走就走|約起來|旅行|環島|墾丁|花蓮|台南|台中|台北|九份|阿里山|日月潭|太魯閣|澎湖|金門|馬祖|綠島|蘭嶼|海邊|露營|爬山|度假|老街|台灣味|伴手禮|夜市人生|機車|捷運|公車|高鐵|塞車|迷路|等紅燈|找車位|停好了|寄出了|買好了/, actions: [
+    "wearing sunglasses holding a camera, taking a selfie with a peace sign",
+    "riding pose leaning forward gripping handlebars, wind in hair, speed lines",
+    "holding a map upside down looking lost, scratching head, suitcase beside",
+    "standing with arms spread wide facing a sunrise, backpack on, scenic pose",
+    "sitting on a suitcase waving, travel-ready excited expression",
+    "holding a local snack in one hand and a souvenir bag in the other, tourist grin",
+    "looking through binoculars, explorer pose, one foot on a rock",
+    "floating on a swim ring with sunglasses, relaxed vacation pose",
+    "holding a boarding pass and passport, rushing with rolling suitcase",
+    "sitting on a train window seat watching scenery, relaxed smile",
+    "wearing a straw hat holding a coconut drink, beach vacation pose",
+    "pointing at a landmark with a tour flag, guide pose"] },
+  tech: { label: "手機科技", match: /手機|網路|訊息|貼圖支援|表情包|截圖|低頭族|滑手機|電量|充電|訊號|WiFi|更新|當機|重開機|存檔|備份|錄影|直播|上線|下線|隱身|勿擾|飛航|靜音|震動|鈴聲|追劇|打電動|八卦|吃瓜|看戲|群組/, actions: [
+    "lying on side propped on one elbow scrolling a phone, lazy focused face",
+    "holding a phone up high searching for signal, tiptoeing, desperate expression",
+    "hugging a phone with a low battery icon above, panicked protective pose",
+    "sitting cross-legged with popcorn watching a screen, gossip excited face",
+    "holding a game controller leaning side to side, intense gaming expression",
+    "face lit by phone screen in the dark, eyes wide at a message, close-up",
+    "plugging in a charging cable with relief, battery filling above head",
+    "peeking at a phone from under a blanket, only eyes and screen glow visible",
+    "wearing big headphones nodding to music, eyes closed",
+    "holding phone with both hands thumbs flying, fast typing pose",
+    "showing phone screen toward viewer, sharing a funny post",
+    "sitting in a gaming chair with headset, victory fist pump"] },
+  weather: { label: "天氣身體", match: /下雨|熱爆|冷死|減肥|健身|運動|跑步|先洗澡|精神百倍|電力滿格|需要咖啡|需要珍奶|需要宵夜|需要放假|需要加薪|需要好運/, actions: [
+    "holding an umbrella looking up at rain, puddle splashing at feet",
+    "fanning self with both hands, tongue out, melting from heat",
+    "bundled in a thick scarf and coat shivering, teeth chattering",
+    "running in place with sweatband, determined exercise expression",
+    "lifting a dumbbell with one arm flexing, proud fitness pose",
+    "standing under a shower of sparkles with a towel on head, refreshed face",
+    "jumping rope mid-air, hair bouncing, energetic grin",
+    "stretching one leg on a step, touching toes, workout warm-up pose",
+    "holding a water bottle overhead pouring, cooling down after exercise",
+    "sweating with a towel around neck, giving a tired thumbs up"] },
+  cool: { label: "耍帥可愛", match: /超有料|太強|佩服|大神|高手|學霸|天才|可愛|萌翻|帥翻|美翻|酷斃|潮爆|閃亮|主角光環|氣場|霸氣|新衣服|新髮型|變漂亮|變帥|減肥成功/, actions: [
+    "low-angle hero shot looking down at the viewer, hands on hips, cape-like motion",
+    "wearing sunglasses arms crossed, chin up, cool side profile",
+    "squishing own cheeks with both hands, cute close-up, sparkling eyes",
+    "spinning showing off a new outfit, skirt or jacket flaring, runway pose",
+    "pointing both finger guns at the viewer with a wink, confident grin",
+    "standing in a spotlight pose with sparkles, one hand raised like a star",
+    "adjusting sunglasses with one finger, smirk, close-up",
+    "walking toward viewer in slow motion, jacket over shoulder",
+    "posing with chin on fist, model expression, sparkles",
+    "giving a thumbs up over shoulder, back view cool exit"] },
+  rest: { label: "耍廢放空", match: /耍廢|躲好|靜靜|不想說話|發呆|腦袋空空|靈魂放假|心在放假|身體在上班|先吃飯|先睡覺/, actions: [
+    "sitting on a sofa sunk deep into cushions, blank relaxed stare, remote in hand",
+    "peeking out from under a blanket with only eyes showing, hiding pose",
+    "sitting hugging knees staring into space, empty thought bubble above",
+    "lying in star shape on the floor, arms and legs spread, top-down view",
+    "chin resting on both hands at a table, daydreaming expression, close-up",
+    "curled in a cardboard box like a hiding spot, peeking over the edge",
+    "lying on a rug with legs up on a sofa, scrolling nothing, zoned out",
+    "sitting in a beanbag sunk so deep only head and feet show",
+    "wearing headphones with eyes closed, floating musical notes, do-not-disturb",
+    "staring at the ceiling lying on the floor, arms behind head"] },
+  generic: { label: "通用反應", match: /$^/, actions: [
+    "jumping with both arms up, big cheerful expression, full body front view",
+    "leaning toward the camera with both hands reaching out, huge expression close-up",
+    "sitting cross-legged waving both hands, friendly grin",
+    "spinning with arms wide, playful dynamic pose",
+    "peeking from the bottom edge, only eyes and hands visible",
+    "standing hands on hips with a confident smile, medium shot"] },
+};
+const TEXT_ACTION_ORDER = ["sleep","eat","money","work","laugh","angry","sad","love","thanks","hurry","greet","celebrate","encourage","question","agree","decide","travel","tech","weather","cool","rest"];
+export function classifyMemeText(text) {
+  const t = String(text || "");
+  for (const cat of TEXT_ACTION_ORDER) if (TEXT_ACTION_CATEGORIES[cat].match.test(t)) return cat;
+  return "generic";
+}
+// 每張梗字配一個對應動作：同組動作 id 不重複、跨組避開 recent（recentPoseIds），
+// 同類多張時輪流用不同變體，變體用完才放寬避近期、絕不與同組重複。
+export function pickTextActions(texts, recent = [], random = Math.random) {
+  const recentSet = new Set(recent || []);
+  const used = new Set();
+  return (texts || []).map((text) => {
+    const cat = classifyMemeText(text);
+    const variants = TEXT_ACTION_CATEGORIES[cat].actions.map((en, i) => ({ id: `${cat}-${i}`, cat, en, text }));
+    const shuffle = (arr) => { const a = [...arr]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+    const fresh = shuffle(variants.filter((v) => !used.has(v.id) && !recentSet.has(v.id)));
+    // 該類變體全在近期清單時，挑最久以前用過的那個（間隔最長），不隨機撞最近的
+    const notUsed = variants.filter((v) => !used.has(v.id))
+      .sort((a, b) => (recent || []).lastIndexOf(b.id) - (recent || []).lastIndexOf(a.id));
+    const pick = fresh[0] || notUsed[0] || shuffle(variants)[0];
+    used.add(pick.id);
+    return pick;
+  });
+}
+
+// 主角描述裡的固定動作/構圖（騎著X、坐在X上、抱著X…）不能套用到每一格：
+// 抽出夥伴/道具，改成「只在少數格出現、位置多變」，姿勢以每格清單為準。
+// 照片模式不呼叫此函式（照片 prompt 零動物字眼鐵則，photoSafeSubject 已整段丟棄）。
+const FIXED_ACTION_RE = /(騎著|騎在|坐在|站在|躺在|趴在|抱著|背著|牽著|拉著|推著|拿著|舉著|頂著|靠著)([^，。、；]{1,12}?)(上|上面|旁邊|一起)?(?=，|。|、|；|$)/;
+export function defixSubjectAction(subject) {
+  const s = String(subject || "");
+  const m = s.match(FIXED_ACTION_RE);
+  if (!m) return { subject: s, companion: null };
+  const companion = m[2].replace(/^(一隻|一個|一台|一輛|一把|一頂|一件)/, "").trim();
+  if (!companion) return { subject: s, companion: null };
+  const cleaned = s.replace(m[0], "").replace(/，{2,}/g, "，").replace(/^，|，$/g, "").trim();
+  return { subject: cleaned || s, companion };
+}
+
 // ── 一組 12 張：生成一張 4×3 素材圖再裁切 ──
 export const SET_EXPRESSIONS = ["開心笑","大笑","比讚OK","謝謝鞠躬","驚訝","想睡","加油歡呼","愛心眼","哭哭","生氣","害羞","揮手掰掰"];
-export async function generateStickerSheet({ style, subject, photoUrl = null, recentTexts = [], onTexts = null, fetchImpl = fetch }) {
+export async function generateStickerSheet({ style, subject, photoUrl = null, recentTexts = [], onTexts = null, recentPoses = [], onPoses = null, fetchImpl = fetch }) {
+  let companion = null;
   if (photoUrl) subject = photoSafeSubject(subject);
+  else { const d = defixSubjectAction(subject); subject = d.subject; companion = d.companion; }
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
   const s = STYLES[style] || STYLES.korean;
   const sheetTexts = pickMemeTexts(12, recentTexts); onTexts?.(sheetTexts);
+  const sheetPoses = pickTextActions(sheetTexts, recentPoses); onPoses?.(sheetPoses.map((x) => x.id));
+  console.log("[sticker] sheet text-actions", sheetPoses.map((x) => `${x.text}=${x.id}`).join(","));
+  const cellPlan = sheetPoses.map((x, i) => `Cell ${i + 1}: text "${x.text}" MUST be acted out as: ${x.en}; the facial expression, body action and prop must all express the meaning of "${x.text}"`).join(". ");
   const prompt = (photoUrl ? `${PHOTO_BIBLE} ` : "") +
     `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white background. ` +
-    `PROTAGONIST (must be exactly this): ${subject}. ${photoUrl ? "" : CHARACTER_BIBLE} Subject again: ${subject}. Style: ${photoUrl ? photoSafeStylePrompt(style, s.prompt) : s.prompt}. Rich expressive character design. ` +
+    `PROTAGONIST (must be exactly this): ${subject}. ${photoUrl ? "" : CHARACTER_BIBLE} Style: ${photoUrl ? photoSafeStylePrompt(style, s.prompt) : s.prompt}. Rich expressive character design. ` +
     `Keep the exact same character identity in every cell: identical face outline, eyes, mouth style, body proportions, clothing, accessories, main colors and line style. Change only the facial expression and body pose per cell. ` +
-    `Each cell contains exactly one complete character, centered, with generous white space around it, never touching neighboring cells, never cropped. ` +
-    `No grid lines, no borders, no shadows, no background scenery, no extra characters, no merged characters. ` +
-    `Design like a best-selling LINE sticker set: emotional resonance (this is so me), chat practicality, humor and contrast, relationship warmth, huge readable expressions, short text only, one consistent character with varied poses/props/framing, and memorable signature gags. Mix strong and mild emotions, positive and negative. Not every cell has text. The 12 cells are funny everyday chat scenarios with meme energy. Each cell: exaggerated expression, different body pose, a simple prop, matching effects, and ONLY the short text in VERY LARGE bold round cute font, with the text layout VARIED in every cell like a professional sticker set: mix vertical text on the left, vertical text on the right, horizontal text on top, horizontal text at the bottom, diagonal tilted text, text curved around the character, and speech-bubble text; vary text size and color per cell to match the emotion. No two neighboring cells should place text the same way. NEVER draw any numbers, scene descriptions, captions or small text. Vary the camera angle and framing in every cell so they do not all look the same: mix close-up face shots, full-body shots, side views, top-down views, low-angle views, character peeking from an edge, character lying down, back view turning around. Cells in reading order (pose only): celebrating with jump; hiding under blanket lying flat; hugging knees staring at phone close-up; starry eyes double thumbs up low angle; winking OK hand sign close to camera; sitting on ground holding bowl of dirt top-down; peeking from under blanket edge; holding notebook nodding side view; laughing with tears holding belly; pinching nose rolling eyes close-up; throwing hearts and flowers; waving goodbye walking away back view. Write EXACTLY these 12 texts in order, one per cell, and no other text anywhere: ${sheetTexts.join(" / ")}. ` +
-    `Composition: each character centered in its cell, full body visible, no cropping, occupying about 70% of the cell with generous padding. Lighting: soft even lighting, no shadows outside the character. Details: bold clean outlines, highly detailed, professional quality, consistent character size in all cells, suitable for cropping each cell to LINE sticker size (maximum 370x320). Constraints: no text other than the specified sticker text in each cell, no watermark, humorous and useful for everyday chat.` +
+    `Each cell contains exactly one protagonist, never touching neighboring cells; framing follows that cell's action below (close-up cells show mainly the face, peeking cells show part of the body at an edge, full-body cells show the whole body), always fully inside its own cell. ` +
+    `No grid lines, no borders, no shadows, no background scenery, no merged characters. Outfit and scene elements are wardrobe and decoration only: they never decide the pose or composition; use only one or two scene props per cell and vary them. ` + (companion ? `The companion or prop "${companion}" appears in at most 3 of the 12 cells, each time in a different position (beside, behind, peeking in), and the protagonist action still follows that cell plan; the other cells show the protagonist alone. ` : "") +
+    `Design like a best-selling LINE sticker set: emotional resonance (this is so me), chat practicality, humor and contrast, relationship warmth, huge readable expressions, short text only, one consistent character with varied poses/props/framing, and memorable signature gags. Mix strong and mild emotions, positive and negative. Not every cell has text. The 12 cells are funny everyday chat scenarios with meme energy. Each cell: exaggerated expression, different body pose, a simple prop, matching effects, and ONLY the short text in VERY LARGE bold round cute font, with the text layout VARIED in every cell like a professional sticker set: mix vertical text on the left, vertical text on the right, horizontal text on top, horizontal text at the bottom, diagonal tilted text, text curved around the character, and speech-bubble text; vary text size and color per cell to match the emotion. No two neighboring cells should place text the same way. NEVER draw any numbers, scene descriptions, captions or small text. ACTION PLAN (mandatory, text drives the action): each cell action below was chosen from the meaning of that cell text, so the character must visibly act out its own text like a mime; never use a generic standing pose, never swap actions between cells, and no two cells may share the same body pose, camera angle or composition. The action plan overrides any pose implied by the outfit, scene or companion. ${cellPlan}. Write EXACTLY these 12 texts in order, one per cell, and no other text anywhere: ${sheetTexts.join(" / ")}. ` +
+    `Composition: follow each cell's action plan for size and position (close-ups large, full-body smaller with padding, peeking at edges); character scale varies by cell on purpose. Lighting: soft even lighting, no shadows outside the character. Details: bold clean outlines, highly detailed, professional quality, suitable for cropping each cell to LINE sticker size (maximum 370x320). Constraints: no text other than the specified sticker text in each cell, no watermark, humorous and useful for everyday chat.` +
     (photoUrl ? ` FINAL REMINDER: all 12 cells show the same real human person from the attached reference photo, with that person's human face, hair and clothing in every cell.` : "");
   if (photoUrl) {
     console.log("[sticker] photo mode sheet: relay edits only");
