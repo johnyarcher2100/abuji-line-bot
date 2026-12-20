@@ -17,6 +17,7 @@ import {
   getClient,
   getSettings,
   getUser,
+  upsertUser,
   setAwaiting,
   attemptPassword,
   isVerified,
@@ -743,6 +744,28 @@ function normalize(text) {
     .replace(/\s+/g, "");
 }
 
+// ── 等待狀態防劫持（2026-12-20 稽核）──
+// 問句/功能意圖/取消不可被任何等待狀態當成密碼、住址或自訂輸入吃掉；
+// 真正的密碼/住址/自訂內容仍照原流程（密碼先比對成功才放行問句判斷）。
+const CANCEL_WORDS = ["取消", "取消了", "不用了", "不要了", "算了", "先不用", "先不要"];
+function isCancelText(text) { return CANCEL_WORDS.includes(normalize(text)); }
+function isQuestionLike(text) {
+  const t = normalize(text);
+  return /[?？]/.test(t) || /(嗎|怎麼|如何|為什麼|為何|請問|能不能|可不可以|可以教|教我|引導我|不太會|不會用|不懂|什麼是|哪裡|有沒有|幫我找|幫我查)/.test(t);
+}
+function isAddressLike(text) {
+  const t = normalize(text);
+  if (isQuestionLike(t)) return false;
+  return /(市|縣|區)/.test(t) && /(路|街|大道|巷|弄)/.test(t);
+}
+// sticker_state.updated_at 判斷等待是否過期（缺時間戳視為未過期，不誤殺舊資料）
+function stateFresh(st, ttlMs) {
+  const ts = st?.updated_at ? new Date(st.updated_at).getTime() : NaN;
+  return !Number.isFinite(ts) || Date.now() - ts <= ttlMs;
+}
+const STICKER_WAIT_TTL_MS = 30 * 60 * 1000;
+const LOC_WAIT_TTL_MS = 60 * 60 * 1000;
+
 function matchExact(text) {
   const t = normalize(text);
   for (const rule of EXACT_RULES) {
@@ -882,7 +905,10 @@ export default async (req, context) => {
       } else if (event.type === "message" && event.message?.type === "location") {
         const locUserId = event.source?.userId || "";
         let intent = "parking";
-        try { const st = await getState(getClient(), locUserId); if (st?.data?.locIntent) intent = st.data.locIntent; } catch {}
+        try { const st = await getState(getClient(), locUserId);
+          if (st?.data?.locIntent && stateFresh(st, LOC_WAIT_TTL_MS)) intent = st.data.locIntent;
+          else if (st?.data?.locIntent) await setState(getClient(), locUserId, st.step || "idle", { ...st.data, locIntent: null, garbageAwait: false });
+        } catch {}
         if (intent === "garbage") {
           try {
             const db=getClient(); await ensureStickerUser(db,locUserId);
@@ -947,9 +973,30 @@ export default async (req, context) => {
         // 選單/功能指令優先於所有等待狀態：先清掉位置意圖，避免之後傳位置被舊意圖誤判
         const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院","旅遊票券","klook","Klook","KLOOK","票券"];
         const isMenuCommand = MENU_COMMANDS.includes(rawText);
-        if (isMenuCommand && userId && !["找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位"].includes(rawText)) {
+        if (isMenuCommand && userId) {
+          // 選單指令優先於所有等待：清位置意圖/垃圾車/貼圖自訂等待與密碼等待，
+          // 避免之後的文字或位置被舊等待誤判（pack/photos/已存住址保留）。
           try { const db=getClient(); const prev=await getState(db,userId).catch(()=>null);
-            if (prev?.data?.locIntent) await setState(db,userId,prev.step||"idle",{...prev.data,locIntent:null}); } catch {}
+            const locCmd = ["找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","附近電影院","電影院","找電影院","垃圾車","換住址"].includes(rawText);
+            if (prev && (prev.data?.locIntent || prev.data?.garbageAwait || ["awaiting_custom","awaiting_subject"].includes(prev.step))) {
+              await setState(db,userId,["awaiting_custom","awaiting_subject"].includes(prev.step)?"idle":(prev.step||"idle"),
+                {...(prev.data||{}),locIntent:locCmd?(prev.data?.locIntent||null):null,garbageAwait:false});
+            }
+            const u0=await getUser(db,userId).catch(()=>null);
+            if (rawText !== "管理者" && isAwaitingAdmin(u0)) await clearAwaitingAdmin(db,userId).catch(()=>{});
+            if (!["coupon","Coupon","COUPON","優惠券"].includes(rawText) && isAwaiting(u0)) await upsertUser(db,userId,{awaiting_until:null}).catch(()=>{});
+          } catch {}
+        }
+        // 取消：清掉所有等待狀態，不當成密碼/住址/自訂輸入
+        if (isCancelText(rawText) && userId) {
+          try { const db=getClient(); const prev=await getState(db,userId).catch(()=>null);
+            if (prev) await setState(db,userId,"idle",{...(prev.data||{}),locIntent:null,garbageAwait:false});
+            const u0=await getUser(db,userId).catch(()=>null);
+            if (isAwaitingAdmin(u0)) await clearAwaitingAdmin(db,userId).catch(()=>{});
+            if (isAwaiting(u0)) await upsertUser(db,userId,{awaiting_until:null}).catch(()=>{});
+          } catch {}
+          await reply(event.replyToken, "好的，已取消目前的操作。需要什麼再點下方按鈕，或直接打字問我喔！", true);
+          return;
         }
         // 分享好友：給加好友連結 + 一鍵分享
         if (rawText === "分享好友") {
@@ -1055,22 +1102,33 @@ export default async (req, context) => {
         if (userId) {
           let u = null;
           try { u = await getUser(getClient(), userId); } catch { u = null; }
-          if (isAwaitingAdmin(u) && isMenuCommand) {
-            await clearAwaitingAdmin(getClient(), userId).catch(() => {});
-          } else if (isAwaitingAdmin(u)) {
+          if (isAwaitingAdmin(u)) {
             const adminPw = process.env.ADMIN_PASSWORD || "";
             const ok = adminPw && event.message.text.trim() === adminPw;
-            await clearAwaitingAdmin(getClient(), userId).catch(() => {});
-            await reply(event.replyToken, ok
-              ? "✅ 驗證成功！點連結進入優惠券管理後台，登入時再輸入一次管理密碼：\nhttps://abuji-line-bot.netlify.app/admin.html"
-              : "❌ 管理者密碼不正確。", "sticker");
-            return;
+            if (ok) {
+              await clearAwaitingAdmin(getClient(), userId).catch(() => {});
+              await reply(event.replyToken, "✅ 驗證成功！點連結進入優惠券管理後台，登入時再輸入一次管理密碼：\nhttps://abuji-line-bot.netlify.app/admin.html", "sticker");
+              return;
+            }
+            if (isMenuCommand || isQuestionLike(rawText)) {
+              // 問句/功能意圖不是密碼嘗試：清等待、往下走 AI 客服/選單
+              await clearAwaitingAdmin(getClient(), userId).catch(() => {});
+            } else {
+              await clearAwaitingAdmin(getClient(), userId).catch(() => {});
+              await reply(event.replyToken, "❌ 管理者密碼不正確。", "sticker");
+              return;
+            }
           }
         }
         // Coupon 入口
         if (["coupon", "Coupon", "COUPON", "優惠券"].includes(rawText)) {
           await handleCouponEntry(event.replyToken, userId);
           return;
+        }
+        if (userId && isQuestionLike(rawText)) {
+          try { const uq = await getUser(getClient(), userId);
+            if (isAwaiting(uq)) await upsertUser(getClient(), userId, { awaiting_until: null }).catch(() => {});
+          } catch {}
         }
         // Coupon awaiting 狀態：8 位數字先驗 coupon 密碼（不影響貴賓謎題）
         if (/^\d{8}$/.test(rawText) && userId) {
@@ -1115,23 +1173,14 @@ export default async (req, context) => {
           return;
         }
 
-        // 取消：清掉所有等待狀態（含垃圾車住址等待），避免之後文字被舊狀態吃掉
-        if (["取消","不用了","算了"].includes(rawText) && userId) {
-          try { const db=getClient(); const prev=await getState(db,userId).catch(()=>null);
-            if (prev) await setState(db,userId,"idle",{...(prev.data||{}),garbageAwait:false,locIntent:null}); } catch {}
-          await clearAwaitingAdmin(getClient(), userId).catch(() => {});
-          await reply(event.replyToken, "好的，已停止目前操作。若要重新開始，點上方圖文選單或輸入「功能」。", true);
-          return;
-        }
         if (userId && !isMenuCommand) {
           try {
             const st0 = await getState(getClient(), userId);
-            // 垃圾車等待住址：只有像住址的文字才當住址；問句/功能意圖清除等待，往下走指令/AI客服
-            const looksLikeAddress = /(縣|市|區|鄉|鎮|路|街|巷|弄|號|段)/.test(rawText) && !/(嗎|呢|怎麼|如何|引導|幫我|可以|想|要做|貼圖|影片|停車|景點|電影|優惠|coupon)/i.test(rawText);
-            if (st0?.data?.garbageAwait && !looksLikeAddress) {
-              const db=getClient();
-              await setState(db,userId,st0.step||"idle",{...st0.data,garbageAwait:false,locIntent:null});
-            } else if (st0?.data?.garbageAwait && rawText.length>=6) {
+            if (st0?.data?.garbageAwait && (!stateFresh(st0, LOC_WAIT_TTL_MS) || isQuestionLike(rawText))) {
+              await setState(getClient(),userId,st0.step||"idle",{...st0.data,garbageAwait:false,locIntent:null});
+            } else if (st0?.data?.garbageAwait && !isAddressLike(rawText)) {
+              await reply(event.replyToken,"🚛 請輸入完整住址（縣市+區+路名+號），或傳位置給我；不想查了打「取消」。","life"); return;
+            } else if (st0?.data?.garbageAwait) {
               const g = await geocodeAddress(event.message.text.trim());
               if (!g) { await reply(event.replyToken,"🚛 找不到這個住址，請確認縣市+區+路名，或點「垃圾車」後傳位置給我。","life"); return; }
               const db=getClient();
@@ -1144,11 +1193,14 @@ export default async (req, context) => {
         if (userId && !isMenuCommand) {
           try {
             const st = await getState(getClient(), userId);
-            if (st?.step === "awaiting_custom") {
+            if (["awaiting_custom","awaiting_subject"].includes(st?.step)
+                && (isQuestionLike(rawText) || !stateFresh(st, STICKER_WAIT_TTL_MS))) {
+              // 問句不是自訂內容；過期等待也不再劫持文字，清掉往下走 AI 客服
+              await setState(getClient(), userId, "idle", { ...(st.data || {}), locIntent: null, garbageAwait: false });
+            } else if (st?.step === "awaiting_custom") {
               await handleStickerPick(event.replyToken, userId, st.data?.step || 0, event.message.text.trim(), context);
               return;
-            }
-            if (st?.step === "awaiting_subject") {
+            } else if (st?.step === "awaiting_subject") {
               await handleStickerSubject(event.replyToken, userId, event.message.text.trim(), st.data?.style || "cute", context);
               return;
             }
