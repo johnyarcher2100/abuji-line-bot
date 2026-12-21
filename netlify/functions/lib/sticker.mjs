@@ -19,11 +19,14 @@
 //    形狀、間距與辨識特徵仍照參考照片，一眼認得出是本人。
 // 9) 風格雙組架構（2026-12-21 洗歌）：主角先選；真人照片→8種真人專屬風格，
 //    卡通主角→8種卡通專屬風格。兩組不可混用，舊風格按鈕依家族對應轉換。
+// 10) 真人第1種「100%真實五官・輕美顏」（2026-12-21 洗歌）：寫實呈現本人，
+//    臉型、髮型與重要五官100%照參考照片；美顏只優化膚質（均勻膚色、柔和光澤、
+//    輕微淡化瑕疵），不改變人物長相。服裝、表情、動作與情境可換。
 
 // ── 風格雙組架構（2026-12-21 洗歌定版）──
 // A. 真人照片專屬風格：針對真人照片重新繪製（不是套濾鏡），保留五官辨識。
 export const PHOTO_STYLES = {
-  photo_korean: { label: "📸 韓系漫畫真人風", prompt: "dedicated real-person photo style: redraw the person from the reference photo as a refined Korean webtoon character, clean elegant linework, soft cel shading, polished manhwa rendering, keeping that exact person's recognizable face shape, hairstyle and facial features" },
+  photo_korean: { label: "📸 100%真實五官・輕美顏", prompt: "dedicated real-person photo style: photorealistic rendering of the exact same person from the reference photo with 100% faithful real facial features, natural adult proportions, real hair strands and realistic clothing fabric; preserve that exact person's face shape, hairstyle, eyebrows, eye shape and spacing, nose, mouth, lips, ears, cheekbones, chin and jawline exactly as in the reference photo; subtle beauty retouching limited to skin quality only: smoother and more even skin tone, soft healthy glow, gently softened blemishes, redness and dark circles, while keeping natural visible skin texture and pores; the person's identity, facial proportions and appearance stay exactly the same" },
   photo_japanese_q: { label: "📸 日系Q版真人風", prompt: "dedicated real-person photo style: redraw the person from the reference photo in Japanese chibi proportions with a big head and small body, cute rounded rendering, keeping that exact person's recognizable face shape, hairstyle and facial features clearly identifiable" },
   photo_american: { label: "📸 美式漫畫真人風", prompt: "dedicated real-person photo style: redraw the person from the reference photo as an American comic character, bold thick outlines, high contrast colors, dynamic comic expression, keeping that exact person's recognizable face shape, hairstyle and facial features" },
   photo_clay: { label: "📸 3D黏土真人公仔", prompt: "dedicated real-person photo style: redraw the whole person from the reference photo as a handmade 3D clay figure with sculpted clay texture and soft studio lighting, keeping that exact person's recognizable face shape, hairstyle and facial features clearly identifiable in clay form" },
