@@ -359,11 +359,12 @@ async function handleStickerEntry(replyToken, userId) {
     const db = getClient();
     const [, prev] = await Promise.all([
       ensureStickerUser(db, userId), getState(db, userId).catch(() => null)]);
-    await setState(db, userId, "mode", { mode: "set" }, prev);
+    // 引導順序（2026-12-21 洗歌定案）：主角 → 風格 → 裝扮 → 場景
+    await setState(db, userId, "guided", { step: 0, mode: "set" }, prev);
     await replyMessages(replyToken, [{
       type: "text",
-      text: `🎨 歡迎來到貼圖大亨！免費生成專屬貼圖，一次一組 12 張。\n\n先選一個風格：`,
-      quickReply: styleQuickReply(),
+      text: `🎨 歡迎來到貼圖大亨！免費生成專屬貼圖，一次一組 12 張。\n\n${GUIDED_STEPS[0].question}`,
+      quickReply: guidedQuickReply(0),
     }], false);
   } catch (err) {
     console.error("sticker entry failed", err.message);
@@ -378,7 +379,7 @@ async function handleStickerStyle(replyToken, userId, style) {
       ensureStickerUser(db, userId), getState(db, userId).catch(() => null)]);
     // 已在照片引導中（選裝扮/場景）誤點舊風格按鈕：只換風格、保留照片主角與目前步驟，
     // 絕不跳回選主角讓舊柴犬等主角覆蓋照片。
-    if (prev?.step === "guided" && prev?.data?.photoPath) {
+    if (prev?.step === "guided" && prev?.data?.photoPath && (prev.data.step || 0) >= 1) {
       const cur = Math.min(Math.max(prev.data.step || 1, 1), GUIDED_STEPS.length - 1);
       await setState(db, userId, "guided", { ...prev.data, style, step: cur }, prev);
       await replyMessages(replyToken, [{
@@ -388,14 +389,26 @@ async function handleStickerStyle(replyToken, userId, style) {
       }], false);
       return;
     }
-    // 照片先傳、還沒選風格的：選完風格直接接裝扮，不跳回選主角把照片弄丟
-    if (prev?.step === "awaiting_photo_style" && prev?.data?.photoUrl) {
+    // 主角已選（照片或一般主角）、等選風格：選完直接接裝扮，不跳回選主角
+    if ((prev?.step === "awaiting_photo_style" || prev?.step === "awaiting_style") && prev?.data?.subject) {
       await setState(db, userId, "guided",
         { ...prev.data, style, step: 1, mode: "set" }, prev);
       await replyMessages(replyToken, [{
         type: "text",
         text: `${STYLES[style]?.label || ""} 好選擇！\n\n${GUIDED_STEPS[1].question}`,
         quickReply: guidedQuickReply(1),
+      }], false);
+      return;
+    }
+    // 舊風格按鈕相容：還沒選主角就先記下風格、回到主角第一步（選完主角直接接裝扮）；
+    // 已在裝扮/場景步驟誤點舊風格，只換風格、保留主角與目前步驟。
+    if (prev?.step === "guided" && Number.isInteger(prev.data?.step) && prev.data.step >= 1) {
+      const cur = Math.min(prev.data.step, GUIDED_STEPS.length - 1);
+      await setState(db, userId, "guided", { ...prev.data, style, step: cur }, prev);
+      await replyMessages(replyToken, [{
+        type: "text",
+        text: `風格換好了，主角不變。\n\n${GUIDED_STEPS[cur].question}`,
+        quickReply: guidedQuickReply(cur),
       }], false);
       return;
     }
@@ -454,7 +467,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context, we
         }
       }
       await replyMessages(replyToken, [{ type: "text",
-        text: "📸 請上傳一張主角照片：點下方「🖼️ 從相簿選」或「📷 直接拍照」。\n收到照片後，我會接著讓你選裝扮和場景，再用照片裡的主角做貼圖。",
+        text: "📸 請上傳一張主角照片：點下方「🖼️ 從相簿選」或「📷 直接拍照」。\n收到照片後，我會接著讓你選風格、裝扮和場景，再用照片裡的主角做貼圖。",
         quickReply: photoQuickReply() }], false);
       return;
     }
@@ -464,6 +477,14 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context, we
       delete data.photoUrl; delete data.photoPath; delete data.photoMessageId;
     }
     data[GUIDED_STEPS[stepIdx].key] = value;
+    // 主角選完接風格（舊按鈕已先記風格者直接接裝扮，不重複問）
+    if (stepIdx === 0 && !data.style) {
+      await setState(db, userId, "awaiting_style", { ...data, step: 0, mode: "set" }, st);
+      await replyMessages(replyToken, [{
+        type: "text", text: "再選一個風格：", quickReply: styleQuickReply(),
+      }], false);
+      return;
+    }
     const next = stepIdx + 1;
     if (next < GUIDED_STEPS.length) {
       await setState(db, userId, "guided", { ...data, step: next }, st);
@@ -1781,7 +1802,7 @@ export default async (req, context) => {
               await handleStickerPick(event.replyToken, userId, stG.data.step, rawText, context, event.webhookEventId || null);
               return;
             }
-            if (stG?.step === "awaiting_photo_style") {
+            if (stG?.step === "awaiting_photo_style" || stG?.step === "awaiting_style") {
               const styleKey = Object.entries(STYLES).find(([, v]) =>
                 normalize(v.label) === rawText || normalize(v.label.replace(/^\S+\s*/, "")) === rawText)?.[0];
               if (styleKey) { await handleStickerStyle(event.replyToken, userId, styleKey); return; }
@@ -2241,10 +2262,11 @@ export default async (req, context) => {
           try {
             const db = getClient();
             await ensureStickerUser(db, event.source?.userId || "");
-            await setState(db, event.source?.userId || "", "mode", { mode });
+            const prevMode = await getState(db, event.source?.userId || "").catch(() => null);
+            await setState(db, event.source?.userId || "", "guided", { step: 0, mode }, prevMode);
           } catch {}
           await replyMessages(event.replyToken, [{
-            type: "text", text: "好！先選一個風格：", quickReply: styleQuickReply(),
+            type: "text", text: `好！${GUIDED_STEPS[0].question}`, quickReply: guidedQuickReply(0),
           }], false);
           return;
         }

@@ -12,6 +12,9 @@
 //    玩偶化字眼（黏土公仔/figure/chibi/大眼圓臉等）全文零出現，連否定詞都不寫。
 // 7) 裝扮/場景/動作/情境同樣稽核：遮臉配件（墨鏡/眼罩/帽子）與變形動作
 //    （星星眼/融化/靈魂出竅/四肢著地）照片模式一律換真人版，交版前全組合攔截驗證。
+// 8) 真人照片規則（2026-12-21 洗歌）：必須保留本人臉型、髮型及重要五官，
+//    不可以改變人物長相；只允許更換服裝、表情、動作與情境。表情再誇張也只動
+//    表情肌肉，眉眼耳鼻嘴的形狀、比例、間距與辨識特徵仍照參考照片。
 
 export const STYLES = {
   korean: { label: "🥰 韓系療癒", prompt: "Korean healing sticker style, soft pastel colors, round chubby character, warm gentle expression, hand-drawn texture, cozy and comforting" },
@@ -98,9 +101,9 @@ export function pickStickerExpressions(count = STICKERS_PER_SET, random = Math.r
 // 照片 prompt 只用正向描述、絕不出現任何動物字眼：否定詞（never animal/dog/cat…）
 // 會把動物概念種進模型（negation priming），2026-12-20 實測照片仍生出動物即與此有關。
 const PHOTO_BIBLE = "CRITICAL PHOTO IDENTITY: the protagonist in every sticker is the real human person in the attached reference photo, and only that person. " +
-  "Render that person photorealistically: same face shape, same eye size and spacing, same nose, mouth, jawline, hairstyle with individual real hair strands, same age impression, real human skin texture and skin tone, clearly recognizable as that exact person. " +
+  "Preserve that person's exact recognizable appearance: the same face shape and facial proportions; the same eyebrows, eye shape, eye size and spacing; the same nose shape, mouth shape, lips, ears, cheekbones, chin and jawline; the same hairstyle, hair color, hair length, hairline and parting with individual real hair strands; the same age impression, real human skin texture and skin tone, and any distinctive facial features visible in the reference photo. " +
   "Natural adult human head-to-body proportions, a real human head, human body, human arms and hands with natural fingers, wearing real human clothing with real fabric texture. " +
-  "The selected style may only change the colors, lighting mood, the chosen outfit, pose, expression intensity and decorative effects around the person; the head, face, hair, skin and body proportions always stay faithful to the reference photo.";
+  "Only these may change: the outfit, the facial expression, the body action and pose, and the situation, scene atmosphere, props and decorative effects around the person. The selected style may also adjust colors and lighting mood. Even a very exaggerated expression only moves the facial muscles; the underlying eyebrows, eyes, nose, mouth, ears, face shape, hairstyle and proportions remain that exact person's. The chosen outfit may replace the clothing in the reference photo, while the head, face, hair, skin and body proportions always stay faithful to the reference photo.";
 const CHARACTER_BIBLE = "CRITICAL: the protagonist is EXACTLY what the user subject says and nothing else. If the subject is a small robot, draw a small robot; if a cat, a cat; never substitute a human or any other character. If the protagonist is an animal or creature (dinosaur, cat, dog, otter, ghost, bubble tea), the body must clearly be that creature with its species features (for a dinosaur: dinosaur head, tail, spikes, claws), never a human child with ears. Outfit and accessories are worn BY that creature, they never change its species. Invent one complete consistent design for THAT protagonist (face, hairstyle or fur or metal body, signature accessory, outfit, main colors, proportions) and keep that identity and base outfit identical in every sticker; only the assigned action, expression, framing, props and text design vary. Style changes rendering and mood only, never the species or body plan.";
 
 // ── Supabase（沿用 coupon 的 client 介面：select/insert/upsert/update）──
@@ -174,7 +177,7 @@ export async function consumeQuota() { /* 不扣額度 */ }
 // 風格若是擬人動物也中和掉，避免 prompt 互相打架生出動物。
 const ANIMAL_SUBJECT_RE = /戲精柴犬|傲嬌喵星人|軟爛水獺|暴走小恐龍|百變小幽靈|珍奶小萌物|厭世打工人|天使惡魔|雙面人|柴犬|喵星人|水獺|恐龍|貓|狗|犬|兔|熊|豬|狐|狼|虎|獅|猴|鼠|鳥|魚|鹿|羊|牛|馬|雞|鴨|鵝|蛇|龍|象|蛙|蝶|蜂|幽靈|珍奶|精靈|翅膀|尾巴|獸|機器人|外星人|殭屍|吸血鬼|狼人|美人魚|蘿莉|正太|animal|dog|cat|shiba|rabbit|bear|fox|wolf|tiger|monkey|ghost|creature|pet|deer|sheep|cow|horse|chicken|duck|snake|dragon|elephant|panda|penguin|owl|frog|butterfly|robot|alien|zombie|vampire|mermaid/i;
 // 照片模式換臉/變形字眼：主角片段含這些整段丟棄（連否定詞都不進 prompt，避免種概念）
-const IDENTITY_CHANGE_RE = /玩偶|公仔|娃娃|黏土|手辦|模型|Q版|卡通|動漫|漫畫臉|大頭|小女孩|小男孩|小孩|兒童|幼兒|寶寶|變年輕|年輕版|換臉|變臉|金髮|染髮|長髮|短髮|捲髮|禿頭|鬍子|化妝|美顏|濾鏡|瘦臉|大眼|圓臉|尖下巴|整形|女僕|公主|王子|doll|toy|plush|clay|figure|chibi|sculpted|collectible|cartoon|anime|manga|kawaii|big eyes|round face|young girl|young boy|child|baby|mascot|figurine/i;
+const IDENTITY_CHANGE_RE = /玩偶|公仔|娃娃|黏土|手辦|模型|Q版|卡通|動漫|漫畫臉|大頭|小女孩|小男孩|小孩|兒童|幼兒|寶寶|變年輕|年輕版|換臉|變臉|金髮|染髮|長髮|短髮|捲髮|禿頭|鬍子|化妝|美顏|濾鏡|瘦臉|大眼|圓臉|尖下巴|整形|換髮型|新髮型|爆炸頭|雙馬尾|馬尾|辮子|平頭|光頭|髮色|變瘦|變胖|瘦身|增肌|變老|老化|墨鏡|太陽眼鏡|眼罩|面具|口罩|帽子|棒球帽|睡帽|節慶帽|女僕|公主|王子|doll|toy|plush|clay|figure|chibi|sculpted|collectible|cartoon|anime|manga|kawaii|big eyes|round face|young girl|young boy|child|baby|mascot|figurine/i;
 // 照片模式裝扮對照表：只保留服裝本體，拿掉遮臉遮髮配件（墨鏡/眼罩/眼鏡/帽子），
 // 奇幻裝拿掉精靈翅膀等生物元素、保留魔法師騎士造型，避免整段被過濾或蓋過真人臉。
 const PHOTO_OUTFIT_PROMPTS = {
@@ -295,8 +298,11 @@ export async function generateStickers({ style, subject, photoUrl = null, fetchI
       (companion ? ` The companion or prop "${companion}" may appear once as a secondary element; the protagonist stays the only main character.` : ` Exactly one protagonist, no other main character.`),
     `Small decorative effects only: ${photoUrl ? photoSafeExpressionText(e.effect) : e.effect}.`,
     e.text ? `Text: write ONLY "${e.text}" in very large bold round cute Traditional Chinese letters, ${layouts[i][1]}, ${colors[i][1]}, never covering the face. No quote marks, brackets, numbers, captions or any other text. No wrong or garbled characters.` : `No text at all: expression and visual gag alone convey the emotion. No letters, numbers or captions anywhere.`,
-    `Identity and base outfit stay fixed; expression is exaggerated and instantly recognizable. Framing follows the action: close-up or peeking may crop the body, full-body shows the whole body; face, text and key prop always fully inside the frame with safe margins (LINE maximum 370x320). Unless the action already specifies framing, use a varied angle instead of always front-centered.`,
+    photoUrl
+      ? `The person's face shape, hairstyle and key facial features stay exactly as in the reference photo; only the chosen outfit, expression, action and situation change. Expression is exaggerated and instantly recognizable while the underlying facial features remain that person's. Framing follows the action: close-up or peeking may crop the body, full-body shows the whole body; face, text and key prop always fully inside the frame with safe margins (LINE maximum 370x320). Unless the action already specifies framing, use a varied angle instead of always front-centered.`
+      : `Identity and base outfit stay fixed; expression is exaggerated and instantly recognizable. Framing follows the action: close-up or peeking may crop the body, full-body shows the whole body; face, text and key prop always fully inside the frame with safe margins (LINE maximum 370x320). Unless the action already specifies framing, use a varied angle instead of always front-centered.`,
     `Background: plain pure white only (made transparent later), no scenery, no frame; only the small props the action needs and the decorative effects above.`,
+    ...(photoUrl ? [`FINAL REMINDER: this sticker shows the same real human person from the attached reference photo, with that person's exact face shape, hairstyle, eyebrows, eyes, nose, mouth and ears; only the outfit, expression, action and situation are new.`] : []),
   ].join(" ");
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
 
@@ -1224,7 +1230,7 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, re
     `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white background. ` +
     `PROTAGONIST (must be exactly this): ${subject}. ${photoUrl ? "" : CHARACTER_BIBLE + " "}Style: ${photoUrl ? photoSafeStylePrompt(style, s.prompt) : s.prompt}. Style changes rendering and mood only${photoUrl ? "" : ", never the protagonist species or body plan"}. ` +
     (photoUrl
-      ? `Identity is fixed in every cell: same real face, hair, skin, body proportions and base outfit. `
+      ? `Identity is fixed in every cell: the same real person's face shape, hairstyle, eyebrows, eyes, nose, mouth, ears, skin and body proportions as the reference photo. The chosen outfit may replace the reference clothing and stays consistent across the set. `
       : `Identity is fixed in every cell: same face outline, eye and mouth style, body proportions, base outfit, accessories, main colors and line style. `) +
     `What varies per cell is only what the plan below assigns: action, facial expression, framing, text position/color/effect, decorative effect and small action props. ` +
     `Exactly one protagonist per cell, never crossing into neighboring cells` +
@@ -1235,7 +1241,7 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, re
     `UNIQUE CELL PLAN (mandatory): each action was chosen from the meaning of its cell text, so act that text out like a mime with a huge readable expression; never use a generic standing pose, never swap actions between cells, and no two cells share the same action, framing, text position, text color, letter effect or deco, so neighboring cells look clearly different at a glance. This plan overrides any pose implied by outfit, scene or companion. ${cellPlan}. ` +
     `Texts in cell order, exactly these 12 and nothing else: ${sheetTexts.join(" / ")}. ` +
     `Soft even lighting; ${photoUrl ? "photorealistic skin and fabric detail" : "bold clean outlines"}; safe margins in every cell for cropping to LINE sticker size (maximum 370x320); no watermark.` +
-    (photoUrl ? ` FINAL REMINDER: all 12 cells show the same real human person from the attached reference photo, with that person's human face, hair and clothing in every cell.` : "");
+    (photoUrl ? ` FINAL REMINDER: all 12 cells show the same real human person from the attached reference photo, with that person's exact face shape, hairstyle, eyebrows, eyes, nose, mouth and ears in every cell; only the outfit, expression, action and situation change.` : "");
   if (photoUrl) {
     console.log("[sticker] photo mode sheet: relay edits only");
     return relayEditImage(base, apiKey, prompt, "1536x1024", photoUrl, fetchImpl);
