@@ -34,7 +34,7 @@ import {
 } from "./lib/coupon.mjs";
 import {
   STYLES, ensureStickerUser, getState, setState, clearState,
-  checkQuota, consumeQuota, generateStickers, storeStickerImage, signStickerImage, signStickerImages, scanStickerStorage, styleQuickReply,
+  checkQuota, consumeQuota, generateStickers, storeStickerImage, signStickerImage, signStickerImages, scanStickerStorage, styleQuickReply, resolveStyleKey, styleLabel,
   GUIDED_STEPS, guidedQuickReply, buildSubject, buildPackZip,
 } from "./lib/sticker.mjs";
 import { findParking, parkingFlex } from "./lib/parking.mjs";
@@ -380,6 +380,7 @@ async function handleStickerStyle(replyToken, userId, style) {
     // 已在照片引導中（選裝扮/場景）誤點舊風格按鈕：只換風格、保留照片主角與目前步驟，
     // 絕不跳回選主角讓舊柴犬等主角覆蓋照片。
     if (prev?.step === "guided" && prev?.data?.photoPath && (prev.data.step || 0) >= 1) {
+      style = resolveStyleKey(style, true); // 真人主角只用真人專屬風格，舊/卡通按鈕依家族轉換
       const cur = Math.min(Math.max(prev.data.step || 1, 1), GUIDED_STEPS.length - 1);
       await setState(db, userId, "guided", { ...prev.data, style, step: cur }, prev);
       await replyMessages(replyToken, [{
@@ -391,11 +392,12 @@ async function handleStickerStyle(replyToken, userId, style) {
     }
     // 主角已選（照片或一般主角）、等選風格：選完直接接裝扮，不跳回選主角
     if ((prev?.step === "awaiting_photo_style" || prev?.step === "awaiting_style") && prev?.data?.subject) {
+      style = resolveStyleKey(style, prev.step === "awaiting_photo_style" || !!prev.data.photoPath);
       await setState(db, userId, "guided",
         { ...prev.data, style, step: 1, mode: "set" }, prev);
       await replyMessages(replyToken, [{
         type: "text",
-        text: `${STYLES[style]?.label || ""} 好選擇！\n\n${GUIDED_STEPS[1].question}`,
+        text: `${styleLabel(style, !!prev.data.photoPath)} 好選擇！\n\n${GUIDED_STEPS[1].question}`,
         quickReply: guidedQuickReply(1),
       }], false);
       return;
@@ -403,6 +405,7 @@ async function handleStickerStyle(replyToken, userId, style) {
     // 舊風格按鈕相容：還沒選主角就先記下風格、回到主角第一步（選完主角直接接裝扮）；
     // 已在裝扮/場景步驟誤點舊風格，只換風格、保留主角與目前步驟。
     if (prev?.step === "guided" && Number.isInteger(prev.data?.step) && prev.data.step >= 1) {
+      style = resolveStyleKey(style, !!prev.data.photoPath);
       const cur = Math.min(prev.data.step, GUIDED_STEPS.length - 1);
       await setState(db, userId, "guided", { ...prev.data, style, step: cur }, prev);
       await replyMessages(replyToken, [{
@@ -477,14 +480,15 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context, we
       delete data.photoUrl; delete data.photoPath; delete data.photoMessageId;
     }
     data[GUIDED_STEPS[stepIdx].key] = value;
-    // 主角選完接風格（舊按鈕已先記風格者直接接裝扮，不重複問）
+    // 主角選完接風格：卡通主角只顯示卡通專屬風格（舊按鈕已先記風格者依家族轉換後直接接裝扮）
     if (stepIdx === 0 && !data.style) {
       await setState(db, userId, "awaiting_style", { ...data, step: 0, mode: "set" }, st);
       await replyMessages(replyToken, [{
-        type: "text", text: "再選一個風格：", quickReply: styleQuickReply(),
+        type: "text", text: "🎨 再選一個卡通專屬風格：", quickReply: styleQuickReply(false),
       }], false);
       return;
     }
+    if (stepIdx === 0 && data.style) data.style = resolveStyleKey(data.style, false);
     const next = stepIdx + 1;
     if (next < GUIDED_STEPS.length) {
       await setState(db, userId, "guided", { ...data, step: next }, st);
@@ -508,7 +512,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context, we
         }
       }
       console.log("[sticker] guided final subject=", data.subject, "photoMode=", !!photoUrl, "photoPath=", data.photoPath || null);
-      await handleStickerSubject(replyToken, userId, buildSubject(data), data.style || "korean", context, "set", photoUrl, webhookEventId);
+      await handleStickerSubject(replyToken, userId, buildSubject(data), resolveStyleKey(data.style, !!photoUrl), context, "set", photoUrl, webhookEventId);
     }
   } catch (err) {
     console.error("sticker pick failed", err.message);
@@ -1401,7 +1405,7 @@ export default async (req, context) => {
           const baseData = { ...prevData, photos,
             subject: PHOTO_SUBJECT, photoUrl, photoPath, photoMessageId: event.message.id };
           if (st?.step === "awaiting_photo" && prevData.style) {
-            await setState(db, uid, "guided", { ...baseData, step: 1 });
+            await setState(db, uid, "guided", { ...baseData, style: resolveStyleKey(prevData.style, true), step: 1 });
             await replyMessages(event.replyToken, [{
               type: "text", text: `📸 收到照片！\n\n${GUIDED_STEPS[1].question}`,
               quickReply: guidedQuickReply(1),
@@ -1410,7 +1414,7 @@ export default async (req, context) => {
             await setState(db, uid, "awaiting_photo_style", { ...baseData, mode: "set" });
             await replyMessages(event.replyToken, [{
               type: "text", text: "📸 收到照片！先選一個風格（一組 12 張）：",
-              quickReply: styleQuickReply(),
+              quickReply: styleQuickReply(true),
             }], false);
           } else {
             // 不是在等照片時傳圖進來：先存最近 5 張並確認，不直接劫持目前流程跳去選裝扮
@@ -1988,14 +1992,14 @@ export default async (req, context) => {
             }
             const photoUrl2 = await signStickerImage(path2);
             const base2 = { ...keptStateData(st2?.data || {}),
-              ...(st2?.data?.style ? { style: st2.data.style } : {}), mode: "set",
+              ...(st2?.data?.style ? { style: resolveStyleKey(st2.data.style, true) } : {}), mode: "set",
               subject: PHOTO_SUBJECT, photoUrl: photoUrl2, photoPath: path2 };
             if (!st2?.data?.style) {
               // 狀態被重啟洗掉風格時先補選，不要默默用預設風格
               await setState(db, uid2, "awaiting_photo_style", base2, st2);
               await replyMessages(event.replyToken, [{ type: "text",
-                text: "📸 好，用這張照片！先選一個風格（一組 12 張）：",
-                quickReply: styleQuickReply() }], false);
+                text: "📸 好，用這張照片！選一個真人照片專屬風格（一組 12 張，保留本人臉型髮型五官）：",
+                quickReply: styleQuickReply(true) }], false);
               return;
             }
             await setState(db, uid2, "guided", { ...base2, step: 1 }, st2);
