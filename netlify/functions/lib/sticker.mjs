@@ -22,6 +22,17 @@
 // 10) 真人第1種「100%真實五官・輕美顏」（2026-12-21 洗歌）：寫實呈現本人，
 //    臉型、髮型與重要五官100%照參考照片；美顏只優化膚質（均勻膚色、柔和光澤、
 //    輕微淡化瑕疵），不改變人物長相。服裝、表情、動作與情境可換。
+// 11) 場景規則（2026-12-21 洗歌定版）：8 種場景（心動夢幻/搞怪爆擊/暖心療癒/
+//    酷炫潮流/清新活力/厭世崩潰/歡樂慶祝/極簡質感）＋純白背景＋自己輸入。
+//    所有場景一律純白背景 #FFFFFF，只做人物周圍裝飾/光效/氣氛/視覺點綴，
+//    禁完整室內/戶外/街道/森林等實景背景；場景不決定表情/動作/姿勢/手勢，
+//    動作表情由貼圖文字與角色需求決定；裝飾不遮擋臉部/身體/手勢/文字；
+//    真人照片、照片卡通化與 AI 原創卡通共用同一套場景規則；每張裝飾依文字
+//    情緒適度調整但不改變人物設定；自訂場景只能增加周圍裝飾。
+
+// 場景強制規則：真人照片、照片卡通化人物與 AI 原創卡通人物共用同一套，
+// 整組與單張 prompt 都必須帶入（見 generateStickerSheet / generateStickers）。
+export const SCENE_RULES = "SCENE RULES (mandatory, identical for real-person photo, photo-cartoonized and original cartoon characters): every sticker background is pure white #FFFFFF only. The selected scene provides only small decorations, light effects, atmosphere and visual accents around the character; the background itself stays empty pure white #FFFFFF, with no complete indoor room, outdoor place, street, forest or any realistic scenery, horizon or walls. The scene never decides the facial expression, body action, pose or gesture; expression, action and emotion come only from the assigned sticker text and the character requirements. Decorations stay around the character and never cover the face, body, gestures or sticker text. Adapt each sticker's scene decorations moderately to its text and emotion without changing the character design. A custom scene may only add surrounding decorations and must keep the pure white #FFFFFF background and the character as the sole subject.";
 
 // ── 風格雙組架構（2026-12-21 洗歌定版）──
 // A. 真人照片專屬風格：針對真人照片重新繪製（不是套濾鏡），保留五官辨識。
@@ -253,6 +264,10 @@ export function photoSafeSubject(subject) {
   // 含任何動物/生物/換臉變形字眼的片段整段丟棄，不讓它進 prompt。
   // 已知裝扮先換成照片安全版（遮臉配件與生物元素已移除），不整段消失。
   let raw = String(subject || "");
+  // 場景共用規則不變，但照片 prompt 零動物字眼鐵則優先：
+  // 清新活力系的「蝴蝶」在照片模式只拿掉該裝飾詞，其餘場景裝飾與純白規則全保留，
+  // 避免整段場景因一個動物字眼被丟棄（卡通模式照用完整描述）。
+  raw = raw.replace(/彩虹、蝴蝶、清新色彩/g, "彩虹、清新色彩");
   for (const [name, safe] of Object.entries(PHOTO_OUTFIT_PROMPTS))
     // 新版展開格式「名稱：描述（配件）」與舊版「名稱（配件）」都整段換安全版
     raw = raw.replace(new RegExp(name + "(?:：[^（]*（[^）]*）|（[^）]*）)", "g"), safe);
@@ -338,14 +353,14 @@ export async function generateStickers({ style, subject, photoUrl = null, fetchI
     `Create one LINE sticker, humorous and instantly readable at small size.`,
     ...(photoUrl ? [] : [CHARACTER_BIBLE]),
     `PROTAGONIST (must be exactly this): ${subject}. Style: ${s.prompt}. ${photoUrl ? "This dedicated real-person photo style redraws that exact person; identity anchors in the first paragraph override every style word." : "Style changes rendering and mood only, never the protagonist species or body plan."}`,
-    `Scenario: ${photoUrl ? photoSafeExpressionText(e.scene) : e.scene}. Emotion: ${e.emotion}. Facial expression: ${photoUrl ? photoSafeExpressionText(e.face) : e.face}. Body action: ${photoUrl ? photoSafeExpressionText(e.body) : e.body}. This action decides the pose; outfit, scene and companion never override it.` +
+    `Scenario: ${photoUrl ? photoSafeExpressionText(e.scene) : e.scene}. Emotion: ${e.emotion}. Facial expression: ${photoUrl ? photoSafeExpressionText(e.face) : e.face}. Body action: ${photoUrl ? photoSafeExpressionText(e.body) : e.body}. This action decides the expression, pose and gesture; outfit, scene and companion never override it.` +
       (companion ? ` The companion or prop "${companion}" may appear once as a secondary element; the protagonist stays the only main character.` : ` Exactly one protagonist, no other main character.`),
     `Small decorative effects only: ${photoUrl ? photoSafeExpressionText(e.effect) : e.effect}.`,
     e.text ? `Text: write ONLY "${e.text}" in very large bold round cute Traditional Chinese letters, ${layouts[i][1]}, ${colors[i][1]}, never covering the face. No quote marks, brackets, numbers, captions or any other text. No wrong or garbled characters.` : `No text at all: expression and visual gag alone convey the emotion. No letters, numbers or captions anywhere.`,
     photoUrl
       ? `The person's face shape, hairstyle and key facial features stay recognizable as in the reference photo within the selected dedicated photo style; the outfit, expression, action and situation change freely. Expression is exaggerated and instantly recognizable while the underlying facial features remain that person's. Framing follows the action: close-up or peeking may crop the body, full-body shows the whole body; face, text and key prop always fully inside the frame with safe margins (LINE maximum 370x320). Unless the action already specifies framing, use a varied angle instead of always front-centered.`
       : `Identity and base outfit stay fixed; expression is exaggerated and instantly recognizable. Framing follows the action: close-up or peeking may crop the body, full-body shows the whole body; face, text and key prop always fully inside the frame with safe margins (LINE maximum 370x320). Unless the action already specifies framing, use a varied angle instead of always front-centered.`,
-    `Background: plain pure white only (made transparent later), no scenery, no frame; only the small props the action needs and the decorative effects above.`,
+    SCENE_RULES + ` No frame; only the small props the action needs and the decorative effects above.`,
     ...(photoUrl ? [`FINAL REMINDER: this sticker shows the same real human person from the attached reference photo, redrawn in the selected dedicated photo style, with that person's recognizable face shape, hairstyle, eyebrows, eyes, nose, mouth and ears; the outfit, expression, action and situation are new.`] : []),
   ].join(" ");
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
@@ -460,7 +475,7 @@ export const GUIDED_STEPS = [
   { key: "outfit", question: "選裝扮風格：",
     options: ["韓系日常穿搭", "社畜職場求生", "軟萌居家療癒", "青春學院偶像", "運動元氣明星", "奇幻魔法冒險", "街頭潮流玩家", "節慶派對變裝", "不加裝扮"] },
   { key: "scene", question: "最後選場景氛圍：",
-    options: ["夢幻療癒系", "爆笑漫畫系", "溫馨生活系", "霓虹潮流系", "自然清新系", "厭世戲劇系", "熱鬧節慶系", "極簡留白系", "純白背景"] },
+    options: ["心動夢幻系", "搞怪爆擊系", "暖心療癒系", "酷炫潮流系", "清新活力系", "厭世崩潰系", "歡樂慶祝系", "極簡質感系", "純白背景"] },
 ];
 export function guidedQuickReply(stepIdx) {
   const step = GUIDED_STEPS[stepIdx];
@@ -502,22 +517,33 @@ export const OUTFITS = {
   "潮流街頭裝": "街頭潮流玩家：搭配嘻哈服飾、墨鏡與潮流配件，展現酷帥、有態度的個性魅力（Oversize衣服、墨鏡金項鍊、帽子潮鞋）",
   "節慶限定裝": "節慶派對變裝：穿梭新年、聖誕、萬聖節與生日派對，打造歡樂又吸睛的限定造型（節慶服飾、節慶帽、禮物燈籠彩帶）",
 };
+// 2026-12-21 洗歌定版 8 種場景：只負責人物周圍裝飾/光效/氣氛/視覺點綴，
+// 背景一律純白 #FFFFFF（強制規則見 SCENE_RULES）；真人與卡通共用同一組。
 export const SCENES = {
-  "夢幻療癒系": "夢幻療癒氛圍（粉彩柔光愛心、雲朵星星花瓣、溫暖幸福浪漫）",
-  "爆笑漫畫系": "爆笑漫畫氛圍（速度線爆炸特效、震驚符號汗滴、震撼崩潰誇張）",
-  "溫馨生活系": "溫馨生活氛圍（客廳臥室咖啡廳、暖黃燈光窗景、舒服放鬆日常）",
-  "霓虹潮流系": "霓虹潮流氛圍（霓虹燈漸層光、都市夜景、酷炫神秘個性）",
-  "自然清新系": "自然清新氛圍（森林草地花朵、陽光微風落葉、清新愉快平靜）",
-  "厭世戲劇系": "厭世戲劇氛圍（烏雲雷電暴雨、黑色陰影戲劇光、絕望無奈悲傷）",
-  "熱鬧節慶系": "熱鬧節慶氛圍（煙火彩帶氣球、新年生日聖誕裝飾、歡樂慶祝祝福）",
-  "極簡留白系": "極簡留白氛圍（乾淨留白簡單線條、小型符號局部點綴、清楚俐落直接）",
+  "心動夢幻系": "心動夢幻系：粉嫩愛心、閃亮星光、柔和光暈、漂浮花瓣",
+  "搞怪爆擊系": "搞怪爆擊系：漫畫爆炸框、放射速度線、震驚符號、汗滴、問號及驚嘆號",
+  "暖心療癒系": "暖心療癒系：溫暖光圈、柔軟雲朵、小花、咖啡杯、溫柔光點",
+  "酷炫潮流系": "酷炫潮流系：霓虹描邊、電光、塗鴉筆觸、幾何色塊、潮流圖形",
+  "清新活力系": "清新活力系：小草、花朵、陽光、彩虹、蝴蝶、清新色彩",
+  "厭世崩潰系": "厭世崩潰系：烏雲、閃電、黑色氣場、碎裂線條、冷汗、灰暗陰影",
+  "歡樂慶祝系": "歡樂慶祝系：彩帶、氣球、紙花、金色星星、煙火、亮片",
+  "極簡質感系": "極簡質感系：手繪線條、小型符號、簡單光點、低彩度色塊",
+  // 舊場景名稱相容（舊卡/舊狀態）：展開成對應新版場景，不再顯示給用戶選
+  "夢幻療癒系": "心動夢幻系：粉嫩愛心、閃亮星光、柔和光暈、漂浮花瓣",
+  "爆笑漫畫系": "搞怪爆擊系：漫畫爆炸框、放射速度線、震驚符號、汗滴、問號及驚嘆號",
+  "溫馨生活系": "暖心療癒系：溫暖光圈、柔軟雲朵、小花、咖啡杯、溫柔光點",
+  "霓虹潮流系": "酷炫潮流系：霓虹描邊、電光、塗鴉筆觸、幾何色塊、潮流圖形",
+  "自然清新系": "清新活力系：小草、花朵、陽光、彩虹、蝴蝶、清新色彩",
+  "厭世戲劇系": "厭世崩潰系：烏雲、閃電、黑色氣場、碎裂線條、冷汗、灰暗陰影",
+  "熱鬧節慶系": "歡樂慶祝系：彩帶、氣球、紙花、金色星星、煙火、亮片",
+  "極簡留白系": "極簡質感系：手繪線條、小型符號、簡單光點、低彩度色塊",
 };
 export function buildSubject(data) {
   if (data.scene && SCENES[data.scene]) data = { ...data, scene: SCENES[data.scene] };
   if (data.outfit && OUTFITS[data.outfit]) data = { ...data, outfit: OUTFITS[data.outfit] };
   if (data.subject && PROTAGONISTS[data.subject]) data = { ...data, subject: PROTAGONISTS[data.subject] };
   return [data.subject, data.outfit && data.outfit !== "不加裝扮" ? data.outfit : "",
-          data.scene && data.scene !== "純白背景" ? `場景氛圍元素：${data.scene}（只做角色周圍的裝飾特效與小道具，背景仍是純白，不要整張場景背景、不要地平線或房間牆面，否則去背會失敗）` : ""]
+          data.scene ? `場景裝飾：${data.scene}（背景一律純白 #FFFFFF，場景只做人物周圍的裝飾、光效、氣氛及視覺點綴，不畫完整實景背景；場景不決定人物表情、動作、姿勢或手勢，動作表情情緒由貼圖文字與角色需求決定；裝飾不可遮擋人物臉部、身體、手勢及貼圖文字；每張裝飾依貼圖文字與情緒適度調整但不改變人物設定；自訂場景只能增加周圍裝飾）` : ""]
     .filter(Boolean).join("，");
 }
 
@@ -1282,7 +1308,7 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, re
   console.log("[sticker] sheet cell-designs", sheetPoses.map((x) => x.fingerprint).join(" ; "));
   const cellPlan = sheetPoses.map((x, i) => `Cell ${i + 1}: text "${x.text}"; action: ${photoUrl ? photoSafeExpressionText(x.en) : x.en}; framing: ${x.design.framing[1]}; text design: ${x.design.layout[1]}, ${x.design.color[1]}, ${x.design.textEffect[1]}; deco: ${x.design.deco[1]}`).join(". ");
   const prompt = (photoUrl ? `${PHOTO_BIBLE} ` : "") +
-    `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white background. ` +
+    `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white #FFFFFF background. ` +
     `PROTAGONIST (must be exactly this): ${subject}. ${photoUrl ? "" : CHARACTER_BIBLE + " "}Style: ${s.prompt}. ${photoUrl ? "This dedicated real-person photo style redraws that exact person in every cell; identity anchors in the first paragraph override every style word." : "Style changes rendering and mood only, never the protagonist species or body plan."} ` +
     (photoUrl
       ? `Identity is fixed in every cell: the same real person's recognizable face shape, hairstyle, eyebrows, eyes, nose, mouth, ears and skin tone as the reference photo, rendered consistently in the selected dedicated photo style. The chosen outfit may replace the reference clothing and stays consistent across the set. `
@@ -1291,7 +1317,7 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, re
     `Exactly one protagonist per cell, never crossing into neighboring cells` +
     (companion ? `; the one exception is the companion or prop "${companion}", which appears in at most 3 cells, each time in a different position (beside, behind, peeking in), secondary to the protagonist, while the other cells show the protagonist alone` : "") +
     `. Peeking and close-up cells may crop the body at the cell edge by design; every other cell keeps the character fully inside its own cell. ` +
-    `White cell background with no grid lines, no cell borders, no background scenery and no cast shadows; the only extras are one or two small props the assigned action needs plus the assigned deco, and a text bubble, badge, banner or letter shadow only where the assigned text design says so. Outfit and scene elements never decide the pose or composition. ` +
+    `${SCENE_RULES} No grid lines, no cell borders and no cast shadows; the only extras are one or two small props the assigned action needs plus the assigned deco, and a text bubble, badge, banner or letter shadow only where the assigned text design says so. Outfit and scene elements never decide the expression, pose, gesture or composition. ` +
     `Every cell has exactly its assigned text, in very large bold round cute Traditional Chinese letters that never cover the face, and no other text anywhere: no numbers, captions, scene descriptions or small text, no quote marks around the text. ` +
     `UNIQUE CELL PLAN (mandatory): each action was chosen from the meaning of its cell text, so act that text out like a mime with a huge readable expression; never use a generic standing pose, never swap actions between cells, and no two cells share the same action, framing, text position, text color, letter effect or deco, so neighboring cells look clearly different at a glance. This plan overrides any pose implied by outfit, scene or companion. ${cellPlan}. ` +
     `Texts in cell order, exactly these 12 and nothing else: ${sheetTexts.join(" / ")}. ` +
