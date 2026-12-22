@@ -780,7 +780,7 @@ async function handleMyStickers(replyToken, userId, batch = false) {
         backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: u } },
       body: { type: "box", layout: "vertical", contents: [
         { type: "text", text: `貼圖 ${i + 1}`, weight: "bold", size: "md" },
-        { type: "text", text: (prompt || "我的貼圖").slice(0, 80), size: "xs", color: "#888888", wrap: true }, // prompt 是長篇生成描述，截短讓 Flex 載入快
+        // 不顯示 prompt 描述（洗歌 2026-12-22：對用戶沒意義）；prompt 仍用於真人擋捐判斷
         ...(isPhotoPrompt(prompt) ? [{ type: "text", text: "📸 真人照片貼圖不可捐扭蛋", size: "xs", color: "#CC6600", wrap: true }]
           : !String(prompt || "").trim() ? [{ type: "text", text: "🎁 無法確認來源，不可捐扭蛋", size: "xs", color: "#CC6600", wrap: true }] : []),
         ...(path && donatedPaths.has(path) ? [{ type: "text", text: "🎁 已捐出當扭蛋獎品", size: "xs", color: "#009944", wrap: true }] : []),
