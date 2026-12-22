@@ -104,29 +104,44 @@ export default async (req) => {
     await db.update("sticker_sets", `id=eq.${encodeURIComponent(setId)}`,
       { status: "done", image_count: storedPaths.length, error: null, updated_at: new Date().toISOString() });
     console.log("[sticker-bg] done", subject, storedPaths.length);
-    // 超過 48 張自動刪除最舊的（檔案+紀錄）
+    // 「我的貼圖」上限 12 張（洗歌 2026-12-22 定案，取代舊 48）：
+    // 新一組完成就直接換掉舊的未入選，不用用戶自己刪除作業。
+    // 只留最新 12 張；已入選打包區的是 pack/ 複製份（不在 sticker_images），
+    // 天然不受影響。舊版打包區若還留原圖路徑、或已捐扭蛋還在獎品池的，
+    // 一律保護不刪，免得打包區/獎品池指向不存在的檔案。
     try {
       const allSets = await db.select("sticker_sets",
         `line_user_id=eq.${encodeURIComponent(userId)}&status=eq.done&order=created_at.desc&limit=100`);
-      let count = 0;
-      const packState = await db.select("sticker_state",
-        `line_user_id=eq.${encodeURIComponent(userId)}`).catch(() => []);
-      const packData = packState?.[0]?.step === "pack" ? packState[0].data : {};
-      const protectedPaths = new Set([...(packData.selected || []), packData.main, packData.tab].filter(Boolean)); const supaBase = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+      const [packState, donated] = await Promise.all([
+        db.select("sticker_state", `line_user_id=eq.${encodeURIComponent(userId)}`).catch(() => []),
+        db.select("gacha_prizes",
+          `donor_id=eq.${encodeURIComponent(userId)}&status=eq.available&select=source_path&limit=20`).catch(() => []),
+      ]);
+      const stData = packState?.[0]?.data || {};
+      const packData = stData.pack || (packState?.[0]?.step === "pack" ? stData : {});
+      const protectedPaths = new Set([
+        ...(packData.selected || []), packData.main, packData.tab,
+        ...(donated || []).map((r) => r.source_path),
+      ].filter(Boolean));
+      const supaBase = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
       const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
       const headers = key.startsWith("sb_") ? { apikey: key } : { apikey: key, Authorization: `Bearer ${key}` };
+      let count = 0, replaced = 0;
       for (const set of allSets || []) {
         const imgs = await db.select("sticker_images", `set_id=eq.${set.id}&order=idx.asc`);
         for (const im of imgs || []) {
           count++;
-          if (count > 48 && !protectedPaths.has(im.storage_path)) {
+          if (count > 12 && !protectedPaths.has(im.storage_path)
+              && !im.storage_path.includes("/pack/")) {
             await fetch(`${supaBase}/storage/v1/object/sticker-images/${im.storage_path}`,
               { method: "DELETE", headers }).catch(() => {});
             await db.rest(`sticker_images?id=eq.${im.id}`, { method: "DELETE" }).catch(() => {});
-            console.log("[sticker-bg] auto-deleted old", im.storage_path);
+            replaced++;
+            console.log("[sticker-bg] replaced old unselected", im.storage_path);
           }
         }
       }
+      console.log(`[sticker-bg] my-stickers cap12 kept=${Math.min(count, 12)} replaced=${replaced}`);
     } catch (e) { console.error("[sticker-bg] cleanup failed", e.message); }
   } catch (err) {
     console.error("[sticker-bg] FAILED", err.message, err.stack);

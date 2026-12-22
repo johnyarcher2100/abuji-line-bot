@@ -747,7 +747,8 @@ async function handleMyStickers(replyToken, userId, batch = false) {
         .catch(() => new Set()),
     ]);
     const totalImgs = (allImgs || []).length;
-    const shownImgs = (allImgs || []).slice(0, 48);
+    // 上限 12 張（洗歌 2026-12-22）：只呈現最新一組，舊未入選在新組完成時已被取代清理
+    const shownImgs = (allImgs || []).slice(0, 12);
     const signedUrls = await signStickerImages(shownImgs.map((im) => im.storage_path));
     const urls = shownImgs.map((im, i) => signedUrls[i]
       ? { url: signedUrls[i], prompt: promptBySet[im.set_id] || "", path: im.storage_path, setId: im.set_id }
@@ -773,7 +774,7 @@ async function handleMyStickers(replyToken, userId, batch = false) {
         : "🖼️ 我的貼圖目前是空的（0 張）。點下方「🎨 做貼圖」做第一組吧！", "sticker");
       return;
     }
-    const bubbles = urls.slice(0, 48).map(({ url: u, prompt, path }, i) => ({
+    const bubbles = urls.slice(0, 12).map(({ url: u, prompt, path }, i) => ({
       type: "bubble", size: "kilo",
       hero: { type: "image", url: u, size: "full", aspectRatio: "1:1", aspectMode: "fit",
         backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: u } },
@@ -812,10 +813,10 @@ async function handleMyStickers(replyToken, userId, batch = false) {
     await replyMessages(replyToken, [
       { type: "text", text: batch
         ? `🗑️ 批次刪除模式：左右滑勾選不要的（已勾 ${batchSel.length} 張），勾完點下方「刪除已勾選」確認後一次真刪、無法復原。`
-        : `🖼️ 你做過的貼圖都在這裡（共 ${totalImgs} 張${totalImgs > bubbles.length ? `，先顯示最新 ${bubbles.length} 張` : ""}），左右滑看。要刪很多張點下方「🗑️ 批次刪除」→「全選」一次全刪。按入選/剔除只回一行小確認，可在同一列連續操作。剔除就是真刪、無法復原。` },
+        : `🖼️ 最新一組貼圖在這裡（共 ${bubbles.length} 張，上限 12 張），左右滑看。喜歡的按「✅ 入選」搬進打包區保留；沒入選的不用刪，下次做新的一組會直接換掉。` },
       ...carousels.map((c, i) => i === carousels.length - 1
         ? { ...c, quickReply: batch ? batchDelQR(batchSel.length)
-            : { items: [pb("🗑️ 批次刪除","sticker:batchmode"), ...quickReplyItems("sticker")] } } : c),
+            : { items: quickReplyItems("sticker") } } : c),
     ]);
   } catch (err) {
     console.error("my stickers failed", err.message);
@@ -1090,7 +1091,7 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
   }
   await replyMessages(replyToken, [{
     type: "text",
-    text: `🎨 收到！正在幫你生成「${subject}」貼圖（${mode === "set" ? "一組 12 張" : "2 張"}），約 1–2 分鐘後點「🖼️ 我的貼圖」就能取得。`,
+    text: `🎨 收到！正在幫你生成「${subject}」貼圖（${mode === "set" ? "一組 12 張" : "2 張"}），約 1–2 分鐘後點「🖼️ 我的貼圖」就能取得。\n提醒：「我的貼圖」只留最新 12 張，這組完成會換掉還沒入選的舊圖；已入選打包區的會保留。`,
   }]).catch(() => {});
   if (!setId) return;
   try {
@@ -2056,7 +2057,7 @@ export default async (req, context) => {
               let sel = [];
               if (data === "sticker:batchall") {
                 const sets = await db.select("sticker_sets", `line_user_id=eq.${encodeURIComponent(uidB)}&status=eq.done&select=id&limit=1000`).catch(()=>[]);
-                // 全選就是全部，不可只選最新 48 張，否則刪完更舊的又被擠出來
+                // 全選就是全部（含上限改 12 前的舊圖），不可只選顯示的 12 張，否則刪完更舊的又被擠出來
                 const imgs = sets?.length ? await db.select("sticker_images", `set_id=in.(${sets.map(x=>x.id).join(",")})&select=storage_path&order=created_at.desc&limit=1000`).catch(()=>[]) : [];
                 sel = (imgs||[]).map(x=>x.storage_path).filter(x=>ownStickerPath(uidB,x));
               }
