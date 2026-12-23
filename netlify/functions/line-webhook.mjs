@@ -72,7 +72,6 @@ function quickReplyItems(context = "default") {
     sticker: [
       { label: "🎨 做貼圖", text: "做貼圖" }, { label: "🖼️ 我的貼圖", text: "我的貼圖" },
       { label: "📦 打包區", text: "打包區" }, { label: "🎰 扭蛋機", text: "扭蛋機" }, { label: "📖 貼圖教學", text: "貼圖教學" },
-      { label: "🅿️ 找停車", text: "找停車" }, { label: "🏞️ 找景點", text: "找景點" },
     ],
     life: [
       { label: "🏞️ 找景點", text: "找景點" }, { label: "🅿️ 找停車", text: "找停車" },
@@ -89,20 +88,16 @@ function quickReplyItems(context = "default") {
       { label: "🍳 學料理", text: "學料理" }, { label: "📚 小教室", text: "小教室" },
     ],
   };
-  if (sets[context]) return sets[context].map((q) => ({
-    type: "action", action: { type: "message", label: q.label, text: q.text } }));
-  return (replies.quickReplies || []).map((q) => {
-    // 支援兩種形狀：
-    //   {"label":"...","action":{"type":"uri","uri":"..."}}  → 點了直接開連結
-    //   {"label":"...","text":"..."}                        → 點了送出這句話
-    if (q.action) {
-      return { type: "action", action: { label: q.label, ...q.action } };
-    }
-    return {
-      type: "action",
-      action: { type: "message", label: q.label, text: q.text },
-    };
-  });
+  // 通用入口（功能/歡迎/AI/取消）只給三區入口，不混各區功能；點區再出該區 QR
+  sets.zones = [
+    { label: "🎨 貼圖專區", data: "切換到貼圖專區" },
+    { label: "🏞️ 生活助手", data: "切換到生活助手" },
+    { label: "✈️ 旅遊頻道", data: "切換到旅遊頻道" },
+  ];
+  const chosen = sets[context] || sets.zones;
+  return chosen.map((q) => q.data
+    ? { type: "action", action: { type: "postback", label: q.label, data: q.data, displayText: q.label } }
+    : { type: "action", action: { type: "message", label: q.label, text: q.text } });
 }
 
 function dedupeQuickReply(items) {
@@ -144,7 +139,7 @@ async function reply(replyToken, text, withQuickReply = false) {
 }
 
 // 回覆 Flex Message（Carousel）
-async function replyFlex(replyToken, flex, introText = null, context = "video") {
+async function replyFlex(replyToken, flex, introText = null, context = "travel") {
   const res = await lineFetch("https://api.line.me/v2/bot/message/reply", {
     method: "POST",
     headers: {
@@ -213,7 +208,7 @@ async function sendWallet(replyToken, db, userId, intro) {
   if (!coupons.length) {
     await replyMessages(replyToken, [
       { type: "text", text: (intro ? intro + "\n\n" : "") + "🎟️ 目前沒有可使用的優惠券，有新券會再通知你喔！" },
-    ]);
+    ], "travel");
     return;
   }
   // QR 圖在 private bucket，批次簽名一次請求（原本逐張簽，券多就慢）
@@ -228,7 +223,7 @@ async function sendWallet(replyToken, db, userId, intro) {
   await replyMessages(replyToken, [
     ...(intro ? [{ type: "text", text: intro }] : []),
     buildCouponCarousel(withImages),
-  ]);
+  ], "travel");
 }
 
 // 點 coupon / 打 coupon、優惠券
@@ -241,10 +236,10 @@ async function handleCouponEntry(replyToken, userId) {
     return;
   }
   await setAwaiting(db, userId);
-  await reply(replyToken, COUPON_WELCOME, true);
+  await reply(replyToken, COUPON_WELCOME, "travel");
   } catch (err) {
     console.error("coupon entry failed", err.message);
-    await reply(replyToken, "🎟️ 優惠券中心暫時無法開啟，請稍後再試。", true);
+    await reply(replyToken, "🎟️ 優惠券中心暫時無法開啟，請稍後再試。", "travel");
   }
 }
 
@@ -255,9 +250,9 @@ async function handleCouponPassword(replyToken, userId, text) {
   if (r.ok) {
     await sendWallet(replyToken, db, userId, COUPON_SUCCESS);
   } else if (r.locked) {
-    await reply(replyToken, "🔒 密碼錯誤次數太多，請 10 分鐘後再輸入「coupon」重新嘗試。", true);
+    await reply(replyToken, "🔒 密碼錯誤次數太多，請 10 分鐘後再輸入「coupon」重新嘗試。", "travel");
   } else {
-    await reply(replyToken, `❌ 密碼不正確，請再輸入一次（還剩 ${r.remaining} 次機會）。`, true);
+    await reply(replyToken, `❌ 密碼不正確，請再輸入一次（還剩 ${r.remaining} 次機會）。`, "travel");
   }
 }
 
@@ -277,7 +272,7 @@ async function handleCouponPostback(replyToken, userId, data) {
   const [settings, user] = await Promise.all([getSettings(db), getUser(db, userId)]);
   if (!isVerified(user, settings)) {
     await setAwaiting(db, userId);
-    await reply(replyToken, COUPON_WELCOME, true);
+    await reply(replyToken, COUPON_WELCOME, "travel");
     return;
   }
   const [, action, id] = data.split(":");
@@ -291,7 +286,7 @@ async function handleCouponPostback(replyToken, userId, data) {
   const visible = coupon ? visibleCoupons([coupon], userId, used).length > 0 : false;
   if (action === "view") {
     if (!visible || !coupon.qr_image_path) {
-      await reply(replyToken, "這張優惠券目前無法使用（可能已過期或已刪除）。", true);
+      await reply(replyToken, "這張優惠券目前無法使用（可能已過期或已刪除）。", "travel");
       return;
     }
     const url = await db.signedUrl(coupon.qr_image_path);
@@ -301,10 +296,10 @@ async function handleCouponPostback(replyToken, userId, data) {
         text: `🎟️ ${coupon.coupon_name}${coupon.expiry_date ? "\n有效期限：" + coupon.expiry_date : ""}\n結帳時出示下方 QR Code 掃描使用。`,
       },
       { type: "image", originalContentUrl: url, previewImageUrl: url },
-    ]);
+    ], "travel");
   } else if (action === "delete") {
     if (!visible) {
-      await reply(replyToken, "這張優惠券已經不在錢包裡了。", true);
+      await reply(replyToken, "這張優惠券已經不在錢包裡了。", "travel");
       return;
     }
     await replyMessages(replyToken, [
@@ -1046,7 +1041,7 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
         && recent[0].status !== "failed") {
       console.log("[sticker] duplicate trigger skipped (recent)", subject);
       await replyMessages(replyToken, [{ type: "text",
-        text: "🎨 已經在生成中了，約 1–2 分鐘後點「🖼️ 我的貼圖」取得。" }]).catch(() => {});
+        text: "🎨 已經在生成中了，約 1–2 分鐘後點「🖼️ 我的貼圖」取得。" }], "sticker").catch(() => {});
       return;
     }
     await clearState(db, userId, prev);
@@ -1083,7 +1078,7 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
         { status: "failed", error: "duplicate concurrent trigger", updated_at: new Date().toISOString() }).catch(() => {});
       setId = null;
       await replyMessages(replyToken, [{ type: "text",
-        text: "🎨 已經在生成中了，約 1–2 分鐘後點「🖼️ 我的貼圖」取得。" }]).catch(() => {});
+        text: "🎨 已經在生成中了，約 1–2 分鐘後點「🖼️ 我的貼圖」取得。" }], "sticker").catch(() => {});
       return;
     }
   } catch (err) {
@@ -1092,7 +1087,7 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
   await replyMessages(replyToken, [{
     type: "text",
     text: `🎨 收到！正在幫你生成「${subject}」貼圖（${mode === "set" ? "一組 12 張" : "2 張"}），約 1–2 分鐘後點「🖼️ 我的貼圖」就能取得。\n提醒：「我的貼圖」只留最新 12 張，這組完成會換掉還沒入選的舊圖；已入選打包區的會保留。`,
-  }]).catch(() => {});
+  }], "sticker").catch(() => {});
   if (!setId) return;
   try {
     const site = (process.env.URL || "https://abuji-line-bot.netlify.app").replace(/\/+$/, "");
@@ -1131,7 +1126,7 @@ async function handleHotVideos(replyToken, context) {
         hot.limit || 6
       );
       if (!videos.length) {
-        await reply(replyToken, buildEmptyMessage().text);
+        await reply(replyToken, buildEmptyMessage().text, "travel");
         return;
       }
       await replyFlex(
@@ -1142,7 +1137,7 @@ async function handleHotVideos(replyToken, context) {
     } catch (err) {
       // 抓取失敗不讓機器人壞掉，退回文字訊息並附上頻道連結
       console.error("hot videos failed", err.message);
-      await reply(replyToken, buildErrorMessage(hot.channelUrl).text);
+      await reply(replyToken, buildErrorMessage(hot.channelUrl).text, "travel");
     }
   })();
 
@@ -1168,7 +1163,7 @@ async function handleCategory(replyToken, context, name) {
         vipIds
       );
       if (!videos.length) {
-        await reply(replyToken, `🎬 ${name}\n${cat.playlistUrl || ""}`, true);
+        await reply(replyToken, `🎬 ${name}\n${cat.playlistUrl || ""}`, "travel");
         return;
       }
       await replyFlex(
@@ -1178,7 +1173,7 @@ async function handleCategory(replyToken, context, name) {
       );
     } catch (err) {
       console.error("category videos failed", name, err.message);
-      await reply(replyToken, `🎬 ${name}\n${cat.playlistUrl || ""}`, true);
+      await reply(replyToken, `🎬 ${name}\n${cat.playlistUrl || ""}`, "travel");
     }
   })();
   if (context && typeof context.waitUntil === "function") {
@@ -1233,7 +1228,7 @@ async function handleVip(replyToken, context) {
       );
     } catch (err) {
       console.error("vip carousel failed", err.message);
-      await reply(replyToken, "👑 貴賓專區暫時無法開啟，請稍後再試。", true);
+      await reply(replyToken, "👑 貴賓專區暫時無法開啟，請稍後再試。", "travel");
     }
   })();
   if (context && typeof context.waitUntil === "function") {
@@ -1328,13 +1323,13 @@ function pickReply(text) {
   // 1.5 貴賓專區謎題
   const vip = replies.vip || {};
   if (normalize(raw) === "貴賓") {
-    return { text: vip.question || "請輸入 8 個數字", quick: true };
+    return { text: vip.question || "請輸入 8 個數字", quick: "travel" };
   }
   if (/^\d{8}$/.test(normalize(raw))) {
     if (normalize(raw) === String(vip.answer || "")) {
       return { flex: "vip", quick: false };
     }
-    return { text: vip.wrong || "日期不正確", quick: true };
+    return { text: vip.wrong || "日期不正確", quick: "travel" };
   }
 
   // 2. Flex Message（熱門影片）→ 由呼叫端另外處理
@@ -1347,7 +1342,7 @@ function pickReply(text) {
 
   // 4. 靜態關鍵字 — 包含比對（影片分類）
   const contains = matchContains(raw);
-  if (contains) return { text: contains, quick: true };
+  if (contains) return { text: contains, quick: "travel" };
 
   // 5. 預設回覆（標記 ai：呼叫端先問 AI 客服，失敗才用這段）
   return { text: replies.defaultReply, quick: true, ai: true };
@@ -1432,7 +1427,7 @@ export default async (req, context) => {
           }
         } catch (err) {
           console.error("photo sticker failed", err.message);
-          await reply(event.replyToken, "📸 照片讀取失敗，請再傳一次。", true);
+          await reply(event.replyToken, "📸 照片讀取失敗，請再傳一次。", "sticker");
         }
       } else if (event.type === "message" && event.message?.type === "location") {
         const locUserId = event.source?.userId || "";
@@ -1647,10 +1642,10 @@ export default async (req, context) => {
         if (rawText === "管理者" && userId) {
           try {
             await setAwaitingAdmin(getClient(), userId);
-            await reply(event.replyToken, "🔐 請輸入管理者密碼：", true);
+            await reply(event.replyToken, "🔐 請輸入管理者密碼：", "travel");
           } catch (err) {
             console.error("admin entry failed", err.message);
-            await reply(event.replyToken, "🔐 管理者入口暫時無法開啟，請稍後再試。", true);
+            await reply(event.replyToken, "🔐 管理者入口暫時無法開啟，請稍後再試。", "travel");
           }
           return;
         }
