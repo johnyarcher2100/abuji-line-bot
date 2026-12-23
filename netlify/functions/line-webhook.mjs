@@ -1663,7 +1663,17 @@ export default async (req, context) => {
           if (!foodList.length && !scenicList.length) {
             await reply(event.replyToken, "🏞️ 附近目前查不到美食與景點，換個位置再試試。", "life");
           } else {
-            const msgs = [{ type: "text", text: `🏞️ 附近美食 ${foodList.length} 個＋景點 ${scenicList.length} 個（依距離排序）：` }];
+            const placeNote = (list, label) => {
+              const m = list.meta || {}; const bits = [];
+              if (m.expanded) bits.push(m.radiusUsed > m.initialRadius ? `${label}附近不足，已擴大範圍至 ${m.radiusUsed / 1000}km（卡片有標示）` : `${label}含稍遠地標（卡片有標示已擴大範圍）`);
+              if (m.featuredShort) bits.push(`${label} ${m.featuredMax / 1000}km 內優選不足 2 個，不硬湊遠距離`);
+              return bits;
+            };
+            const notes = [
+              ...(foodR.status === "rejected" ? ["美食暫時查不到（資料源忙碌），先給景點"] : placeNote(foodList, "美食")),
+              ...(scenicR.status === "rejected" ? ["景點暫時查不到（資料源忙碌），先給美食"] : placeNote(scenicList, "景點")),
+            ];
+            const msgs = [{ type: "text", text: `🏞️ 附近美食 ${foodList.length} 個＋景點 ${scenicList.length} 個（金色優選優先、其餘依距離；距離為直線距離，資料來源 OpenStreetMap）${notes.length ? "\n⚠️ " + notes.join("；") : ""}：` }];
             if (foodList.length) msgs.push(foodFlex(foodList));
             if (scenicList.length) msgs.push(scenicFlex(scenicList));
             await replyMessages(event.replyToken, msgs, "life");
