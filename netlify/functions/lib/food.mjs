@@ -52,6 +52,40 @@ export function nominatimSearch(query, viewbox, limit) {
   return p;
 }
 
+// 反查座標路名/行政區（超商缺 branch/addr 時補顯示用）：走同一序列化佇列與快取，
+// 不另外平行打 Nominatim 超過每秒 1 次上限。失敗回 null，呼叫端自行 fallback，不擋卡片。
+export function nominatimReverse(lat, lng) {
+  const cacheKey = `reverse|${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+  const hit = nominatimCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < 3600000) return Promise.resolve(hit.data);
+  const run = async () => {
+    const wait = Math.max(0, lastNominatimStart + 1100 - Date.now());
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    lastNominatimStart = Date.now();
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=jsonv2&zoom=18&addressdetails=1&accept-language=zh-TW`;
+      const r = await fetch(url, { headers: { "User-Agent": "abuji-line-bot (LINE official account; contact via LINE @601utkfi)" }, signal: AbortSignal.timeout(6000) });
+      if (!r.ok) return null;
+      const data = await r.json();
+      const a = data?.address || {};
+      const out = {
+        road: a.road || "",
+        district: a.suburb || a.city_district || a.town || a.village || "",
+        city: a.city || a.county || "",
+        houseNumber: a.house_number || "",
+      };
+      if (out.road || out.district) {
+        nominatimCache.set(cacheKey, { at: Date.now(), data: out });
+        if (nominatimCache.size > 200) nominatimCache.delete(nominatimCache.keys().next().value);
+      }
+      return out;
+    } catch { return null; }
+  };
+  const p = nominatimChain.then(run, run);
+  nominatimChain = p.catch(() => {});
+  return p;
+}
+
 // ---- 共用顯示工具（scenic.mjs 也用）----
 export const distText = (d) => (d < 1000 ? `${Math.round(d)}m` : `${(d / 1000).toFixed(1)}km`);
 const CUISINE_ZH = {
