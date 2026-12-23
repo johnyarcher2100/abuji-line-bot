@@ -1601,6 +1601,11 @@ export default async (req, context) => {
         }
       } else if (event.type === "message" && event.message?.type === "location") {
         const locUserId = event.source?.userId || "";
+        const _lat = Number(event.message.latitude), _lng = Number(event.message.longitude);
+        if (!isFinite(_lat) || !isFinite(_lng) || _lat < 21.5 || _lat > 26.5 || _lng < 118 || _lng > 122.5) {
+          await reply(event.replyToken, "📍 這個位置看起來不在台灣範圍，請重新傳送定位再試一次。", "life");
+          return;
+        }
         let intent = "parking";
         let locSt = null;
         try { const st = await getState(getClient(), locUserId); locSt = st;
@@ -1689,9 +1694,21 @@ export default async (req, context) => {
         if (parkingR.status === "rejected") console.error("parking failed", parkingR.reason?.message);
         if (convR.status === "rejected") console.error("convenience failed", convR.reason?.message);
         if (!parkingList.length && !convList.length) {
-          await reply(event.replyToken, "🅿️ 附近目前查不到有空位的停車場與便利商店，換個位置再試試。", "life");
+          const failNote = parkingR.status === "rejected" ? "停車資料源暫時忙碌，" : "";
+          await reply(event.replyToken, `🅿️ ${failNote}附近目前查不到停車場與便利商店，換個位置再試試。`, "life");
         } else {
-          const msgs = [{ type: "text", text: `🅿️ 附近停車場 ${parkingList.length} 個（即時空位）＋便利商店 ${convList.length} 間（依距離排序）：` }];
+          const pm = parkingList.meta || {};
+          const statusBits = [
+            pm.availableCount ? `有位 ${pm.availableCount}` : "",
+            pm.unknownCount ? `即時未知 ${pm.unknownCount}` : "",
+            pm.fullCount ? `已滿 ${pm.fullCount}` : "",
+          ].filter(Boolean).join("・");
+          const notes = [
+            ...(parkingR.status === "rejected" ? ["停車資料源暫時失敗，先給便利商店（不偽造車位）"] : []),
+            ...(convR.status === "rejected" ? ["便利商店暫時查不到，先給停車場"] : []),
+            ...(pm.maxDaily ? [`🔴 附近當日最高收費 $${pm.maxDaily.amount}（${pm.maxDaily.name}），停之前請留意`] : []),
+          ];
+          const msgs = [{ type: "text", text: `🅿️ 附近停車場 ${parkingList.length} 個${statusBits ? `（${statusBits}）` : ""}＋四大超商 ${convList.length} 間（金色優選優先、其餘依直線距離；超商依直線距離）${notes.length ? "\n⚠️ " + notes.join("\n⚠️ ") : ""}：` }];
           if (parkingList.length) msgs.push(parkingFlex(parkingList));
           if (convList.length) msgs.push(convenienceFlex(convList));
           await replyMessages(event.replyToken, msgs, "life");
