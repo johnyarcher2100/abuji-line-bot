@@ -74,15 +74,15 @@ function quickReplyItems(context = "default") {
       { label: "🎨 做貼圖", text: "做貼圖" }, { label: "🖼️ 我的貼圖", text: "我的貼圖" },
       { label: "📦 打包區", text: "打包區" }, { label: "🎰 扭蛋機", text: "扭蛋機" }, { label: "📖 貼圖教學", text: "貼圖教學" },
     ],
+    // 排序原則：同功能三件套相鄰（找股票→新增追蹤→我的追蹤），再依選單順序接其他生活功能
     life: [
       { label: "📈 找股票", text: "找股票" }, { label: "➕ 新增追蹤", text: "新增追蹤" },
-      { label: "🅿️ 找停車", text: "找停車" },
+      { label: "📊 我的追蹤", text: "我的追蹤" }, { label: "🅿️ 找停車", text: "找停車" },
       { label: "🏞️ 找景點", text: "找景點" }, { label: "🚛 垃圾車", text: "垃圾車" },
       { label: "🏠 法拍屋", text: "法拍屋" }, { label: "🎬 電影情報站", text: "電影情報站" },
-      { label: "📊 我的追蹤", text: "我的追蹤" },
     ],
     stock: [
-      { label: "📈 股票優選", text: "找股票" }, { label: "➕ 新增追蹤", text: "新增追蹤" },
+      { label: "📈 找股票", text: "找股票" }, { label: "➕ 新增追蹤", text: "新增追蹤" },
       { label: "📊 我的追蹤", text: "我的追蹤" }, { label: "🅿️ 找停車", text: "找停車" },
       { label: "🏞️ 找景點", text: "找景點" }, { label: "🚛 垃圾車", text: "垃圾車" },
       { label: "🏠 法拍屋", text: "法拍屋" }, { label: "🎬 電影情報站", text: "電影情報站" },
@@ -457,7 +457,7 @@ function stockAddQuickReply() {
     { type: "action", action: { type: "message", label: "2330 台積電", text: "2330" } },
     { type: "action", action: { type: "message", label: "2317 鴻海", text: "2317" } },
     { type: "action", action: { type: "message", label: "2454 聯發科", text: "2454" } },
-    { type: "action", action: { type: "message", label: "📈 股票優選", text: "找股票" } },
+    { type: "action", action: { type: "message", label: "📈 找股票", text: "找股票" } },
     { type: "action", action: { type: "message", label: "📊 我的追蹤", text: "我的追蹤" } },
     { type: "action", action: { type: "message", label: "❌ 取消", text: "取消" } },
   ]};
@@ -474,7 +474,7 @@ async function handleStockAddEntry(replyToken, userId) {
     await setState(db, userId, "awaiting_stock_code",
       { ...(prev?.data || {}), stockAwaitUntil: Date.now() + 10 * 60 * 1000 }, prev);
     await replyMessages(replyToken, [{ type: "text",
-      text: `➕ 新增追蹤（目前 ${list.length}/12）\n直接輸入股票代號就好，例：2330\n輸入後自動加入追蹤，並展開詳細分析。\n也可以點下方範例，或先看「📈 股票優選」挑一檔。`,
+      text: `➕ 新增追蹤（目前 ${list.length}/12）\n直接輸入股票代號就好，例：2330\n輸入後自動加入追蹤，並展開詳細分析。\n也可以點下方範例，或先看「📈 找股票」挑一檔。`,
       quickReply: stockAddQuickReply() }], false);
   } catch (e) {
     console.error("stock add entry failed", e.message);
@@ -2104,7 +2104,7 @@ export default async (req, context) => {
         if (data === "切換到生活助手") {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
             if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null},prev); } catch {}
-          await reply(event.replyToken, "🏞️ 生活助手：找股票（電子股優選10檔，點「➕ 新增追蹤」輸入代號加入追蹤）、找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、法拍屋（預計開拍+透天成交參考）、電影情報站（票房/附近影院）。", "life");
+          await reply(event.replyToken, "🏞️ 生活助手：找股票（電子股優選10檔）、➕ 新增追蹤（輸入代號加入）、📊 我的追蹤（看效益）、找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、法拍屋（預計開拍+透天成交參考）、電影情報站（票房/附近影院）。", "life");
           return;
         }
         if (data === "切換到旅遊頻道") {
