@@ -294,6 +294,18 @@ export async function fetchStockTop10() {
   } finally { inflight = null; }
 }
 
+// 單一個股詳細：先用優選快取，舊卡/追蹤股不在今日10檔時即時補抓同一套資料評分
+export async function fetchStockDetail(code) {
+  const top = await fetchStockTop10().catch(() => null);
+  const hit = top?.list.find((s) => s.code === String(code));
+  if (hit) return { stock: hit, date: top.date };
+  const universe = await fetchUniverse();
+  const base = universe.find((s) => s.code === String(code));
+  if (!base) return null;
+  const enriched = await enrich(base).catch(() => base);
+  return { stock: decorate(enriched), date: base.date };
+}
+
 // 追蹤清單現價（TWSE 批量，只查一次）
 export async function fetchCurrentPrices(codes) {
   const rows = await getJson(`${TWSE}/exchangeReport/STOCK_DAY_ALL`);
@@ -330,27 +342,118 @@ export function stockFlex(data, watch = {}) {
             ...(since != null ? [text(`📌 追蹤以來 ${signed(since)}%（起點 ${fmt(w.startPrice, 1)} 元・${w.startDate}）`,
               { size: "sm", weight: "bold", color: since >= 0 ? "#C62828" : "#2E7D32" })] : []),
             { type: "separator", margin: "md" },
-            text(`📈 營收：月年增 ${signed(s.revYoY)}%・累計 ${signed(s.revCumYoY)}%`, { size: "sm" }),
+            // 平常只看關鍵數據，細節點「詳細分析」展開單股10張輪播
             text(`🧾 獲利：季EPS ${fmt(s.epsQuarter, 2)} 元（年增 ${signed(s.epsQuarterYoY, 0)}%）・毛利率 ${fmt(s.grossMarginQ ?? s.grossMargin)}%`, { size: "sm" }),
-            text(`🏦 法人近${s.instDays || 5}日：外資 ${lots(s.inst5?.foreign)}・投信 ${lots(s.inst5?.trust)}・自營 ${lots(s.inst5?.dealer)}`, { size: "sm" }),
-            text(`📊 技術：MA20 ${fmt(s.ma20, 0)}・MA60 ${fmt(s.ma60, 0)}・RSI ${fmt(s.rsi, 0)}・量比 ${fmt(s.volumeRatio, 2)}`, { size: "sm" }),
-            text(`⚖️ 估值：本益比 ${fmt(s.pe)} 倍（產業中位 ${fmt(s.industryPeMedian)}）・殖利率 ${fmt(s.yieldPct, 2)}%`, { size: "sm" }),
+            text(`🏦 法人近${s.instDays || 5}日：合計 ${lots(s.inst5Total)}（外資 ${lots(s.inst5?.foreign)}・投信 ${lots(s.inst5?.trust)}）`, { size: "sm" }),
             text(`🚀 半年動能：${s.momentum}`, { size: "sm", color: "#2E7D32" }),
-            text(`⚠️ 風險：${s.risk}`, { size: "sm", color: "#C62828" }),
             text(`🎯 觀察買進區：${fmt(s.buyZone[0], 1)}–${fmt(s.buyZone[1], 1)} 元${s.buyNote || ""}`, { size: "md", weight: "bold", color: "#6A1B9A" }),
-            text(`🛑 退出參考：跌破 ${fmt(s.stop, 1)} 元、或自追蹤起點跌12%、或月營收年增連2月轉負`, { size: "xs", color: "#666666" }),
           ] },
           footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
             { type: "button", style: "primary", color: "#D84315",
+              action: { type: "postback", label: "🔍 詳細分析（10張）",
+                data: `stock:detail:${s.code}`,
+                displayText: `詳細分析 ${s.name} ${s.code}` } },
+            { type: "button", style: "secondary",
               action: { type: "postback", label: w ? "📌 已追蹤中" : "📌 追蹤這檔",
                 data: `stock:track:${s.code}:${s.close}:${data.date}:${encodeURIComponent(s.name)}`,
                 displayText: `追蹤 ${s.name} ${s.code}` } },
-            { type: "button", style: "secondary",
-              action: { type: "message", label: "📊 我的追蹤", text: "我的追蹤" } },
           ] },
         };
       }),
     },
+  };
+}
+
+// 單一個股詳細分析：10張輪播卡各寫一項細節
+export function stockDetailFlex(s, date, watchEntry = null) {
+  const since = watchEntry?.startPrice ? ((s.close - watchEntry.startPrice) / watchEntry.startPrice) * 100 : null;
+  const head = (n, title) => [
+    text(`${s.name} ${s.code}・詳細 ${n}/10`, { size: "xs", color: "#888888" }),
+    text(title, { weight: "bold", size: "xl" }),
+    { type: "separator", margin: "md" },
+  ];
+  const card = (n, title, lines, footer) => ({
+    type: "bubble",
+    body: { type: "box", layout: "vertical", spacing: "sm", contents: [...head(n, title), ...lines] },
+    ...(footer ? { footer } : {}),
+  });
+  const p = s.parts || {};
+  return {
+    type: "flex",
+    altText: `🔍 ${s.name} ${s.code} 詳細分析10張（非投資建議）`,
+    contents: { type: "carousel", contents: [
+      card(1, "🏆 總覽與評分", [
+        text(`${s.industry}・${date || s.date} 收盤`, { size: "sm", color: "#555555" }),
+        text(`💰 ${fmt(s.close, s.close >= 100 ? 0 : 1)} 元`, { size: "xxl", weight: "bold", color: "#D84315" }),
+        text(`20萬約可買 ${s.sharesForBudget.toLocaleString("zh-TW")} 股（零股）`, { size: "sm", weight: "bold" }),
+        ...(since != null ? [text(`📌 追蹤以來 ${signed(since)}%（起點 ${fmt(watchEntry.startPrice, 1)} 元・${watchEntry.startDate}）`,
+          { size: "sm", weight: "bold", color: since >= 0 ? "#C62828" : "#2E7D32" })] : []),
+        text(`綜合 ${fmt(s.score)} 分`, { size: "lg", weight: "bold" }),
+        text(`營收 ${fmt(p.revenue)}/25・獲利 ${fmt(p.profit)}/25`, { size: "sm" }),
+        text(`法人 ${fmt(p.institutional)}/20・技術 ${fmt(p.technical)}/15・估值 ${fmt(p.valuation)}/15`, { size: "sm" }),
+      ]),
+      card(2, "📈 營收", [
+        text(`月營收年增 ${signed(s.revYoY)}%`, { size: "lg", weight: "bold" }),
+        text(`累計營收年增 ${signed(s.revCumYoY)}%`, { size: "md" }),
+        text(`資料年月：${s.revMonth || "查無"}（TWSE 月營收）`, { size: "sm", color: "#555555" }),
+        text((s.revYoY ?? 0) >= 20 ? "營收動能強勁" : (s.revYoY ?? 0) >= 0 ? "營收維持成長" : "營收年增轉負，需留意", { size: "sm" }),
+      ]),
+      card(3, "🧾 EPS 獲利", [
+        text(`季EPS ${fmt(s.epsQuarter, 2)} 元`, { size: "lg", weight: "bold" }),
+        text(`季EPS年增 ${signed(s.epsQuarterYoY, 0)}%`, { size: "md" }),
+        text(`累計EPS ${fmt(s.epsCum, 2)} 元（${s.finPeriod || "查無"}）`, { size: "sm" }),
+        text(`財報季別：${s.finQuarter || "查無"}`, { size: "sm", color: "#555555" }),
+      ]),
+      card(4, "🏭 毛利率趨勢", [
+        text(`單季毛利率 ${fmt(s.grossMarginQ ?? s.grossMargin)}%`, { size: "lg", weight: "bold" }),
+        text(`較去年同季 ${signed(s.grossMarginDelta)} 個百分點`, { size: "md" }),
+        text(`單季營業利益率 ${fmt(s.opMarginQ)}%`, { size: "sm" }),
+        text(`累計毛利率 ${fmt(s.grossMargin)}%（${s.finPeriod || "查無"}）`, { size: "sm", color: "#555555" }),
+      ]),
+      card(5, `🏦 法人近${s.instDays || 5}日`, [
+        text(`合計 ${lots(s.inst5Total)}`, { size: "lg", weight: "bold", color: (s.inst5Total ?? 0) >= 0 ? "#C62828" : "#2E7D32" }),
+        text(`外資 ${lots(s.inst5?.foreign)}`, { size: "md" }),
+        text(`投信 ${lots(s.inst5?.trust)}`, { size: "md" }),
+        text(`自營商 ${lots(s.inst5?.dealer)}`, { size: "md" }),
+        text("正數為買超、負數為賣超（FinMind 三大法人）", { size: "xs", color: "#888888" }),
+      ]),
+      card(6, "📊 技術面", [
+        text(`MA20 ${fmt(s.ma20, 0)}・MA60 ${fmt(s.ma60, 0)}`, { size: "md", weight: "bold" }),
+        text(s.ma20 && s.ma60 ? (s.ma20 > s.ma60 ? "均線多頭排列" : "均線空頭排列") : "均線查無", { size: "sm" }),
+        text(`RSI ${fmt(s.rsi, 0)}${(s.rsi ?? 0) > 75 ? "（偏熱）" : (s.rsi ?? 99) < 32 ? "（偏冷）" : ""}`, { size: "md" }),
+        text(`量比 ${fmt(s.volumeRatio, 2)}・波動 ${fmt(s.volatility, 2)}%`, { size: "sm" }),
+        text(`現價${s.ma20 ? (s.close >= s.ma20 ? "站上" : "跌破") + " MA20" : "與均線關係查無"}`, { size: "sm" }),
+      ]),
+      card(7, "⚖️ 估值", [
+        text(`本益比 ${fmt(s.pe)} 倍`, { size: "lg", weight: "bold" }),
+        text(`產業中位本益比 ${fmt(s.industryPeMedian)} 倍`, { size: "md" }),
+        text(`股價淨值比 ${fmt(s.pb, 2)} 倍`, { size: "sm" }),
+        text(`殖利率 ${fmt(s.yieldPct, 2)}%`, { size: "sm" }),
+        text(s.pe && s.industryPeMedian ? (s.pe < s.industryPeMedian ? "估值低於產業中位" : "估值高於產業中位") : "相對估值查無", { size: "sm" }),
+      ]),
+      card(8, "🚀 半年動能", [
+        text(s.momentum, { size: "md", color: "#2E7D32" }),
+        text("由營收年增、季EPS年增、法人買超與均線排列推導，非公司展望或保證。", { size: "xs", color: "#888888" }),
+      ]),
+      card(9, "⚠️ 主要風險", [
+        text(s.risk, { size: "md", color: "#C62828" }),
+        text("景氣與訂單變化、法人調節、大盤波動都可能造成下跌。", { size: "sm" }),
+      ]),
+      card(10, "🎯 買進區與退出", [
+        text(`觀察買進區 ${fmt(s.buyZone[0], 1)}–${fmt(s.buyZone[1], 1)} 元${s.buyNote || ""}`,
+          { size: "lg", weight: "bold", color: "#6A1B9A" }),
+        text(`退出參考：跌破 ${fmt(s.stop, 1)} 元`, { size: "md", weight: "bold" }),
+        text("或自追蹤起點跌12%、或月營收年增連2月轉負，就重新評估加碼或退出。", { size: "sm" }),
+        text(STOCK_DISCLAIMER, { size: "xs", color: "#888888" }),
+      ], { type: "box", layout: "vertical", spacing: "sm", contents: [
+        { type: "button", style: "primary", color: "#D84315",
+          action: { type: "postback", label: watchEntry ? "📌 已追蹤中" : "📌 追蹤這檔",
+            data: `stock:track:${s.code}:${s.close}:${date || s.date}:${encodeURIComponent(s.name)}`,
+            displayText: `追蹤 ${s.name} ${s.code}` } },
+        { type: "button", style: "secondary",
+          action: { type: "message", label: "📊 我的追蹤", text: "我的追蹤" } },
+      ] }),
+    ] },
   };
 }
 
@@ -379,6 +482,9 @@ export function watchFlex(watchList, prices) {
           ] },
           footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
             { type: "button", style: "primary", color: "#D84315",
+              action: { type: "postback", label: "🔍 詳細分析（10張）", data: `stock:detail:${w.code}`,
+                displayText: `詳細分析 ${w.name} ${w.code}` } },
+            { type: "button", style: "secondary",
               action: { type: "message", label: "📈 看今日優選10檔", text: "股票優選" } },
             { type: "button", style: "secondary",
               action: { type: "postback", label: "🗑️ 取消追蹤", data: `stock:untrack:${w.code}`,

@@ -45,7 +45,7 @@ import { askAi, transcribeAudio } from "./lib/ai.mjs";
 import { geocodeAddress, garbageReport } from "./lib/garbage.mjs";
 import { fetchBoxOfficeTop10, boxOfficeFlex, findCinemas, cinemaFlex, fetchHotMovies } from "./lib/movie.mjs";
 import { auctionReport, upcomingFlex, soldFlex, JUDICIAL_URL } from "./lib/foreclosure.mjs";
-import { fetchStockTop10, stockFlex, fetchCurrentPrices, watchFlex, STOCK_DISCLAIMER } from "./lib/stock.mjs";
+import { fetchStockTop10, stockFlex, fetchStockDetail, stockDetailFlex, fetchCurrentPrices, watchFlex, STOCK_DISCLAIMER } from "./lib/stock.mjs";
 import {
   GACHA_MAX_DONATE, isPhotoPrompt, getGachaSettings, setGachaOpen,
   listAvailablePrizes, listMyDonations, listMyCollection, countDraws,
@@ -360,7 +360,7 @@ async function handleStockTop10(replyToken, userId) {
     const watch = Object.fromEntries((prev?.data?.stockWatch || []).map((w) => [w.code, w]));
     const data = await fetchStockTop10();
     await replyMessages(replyToken, [
-      { type: "text", text: `📈 股票優選10檔（台灣電子股・半年觀察・成本20萬換算）\n資料日 ${data.date}，自 ${data.universeCount} 檔電子股依營收/EPS毛利/法人/技術/估值評分排序，前2名金色優選。\n${STOCK_DISCLAIMER}` },
+      { type: "text", text: `📈 股票優選10檔（台灣電子股・半年觀察・成本20萬換算）\n資料日 ${data.date}，自 ${data.universeCount} 檔電子股依營收/EPS毛利/法人/技術/估值評分排序，前2名金色優選。卡片只看關鍵數據，點「🔍 詳細分析」展開單股10張細節。\n${STOCK_DISCLAIMER}` },
       stockFlex(data, watch),
     ], "life");
   } catch (e) {
@@ -392,6 +392,20 @@ async function handleStockPostback(replyToken, userId, data) {
     const db = getClient();
     const prev = await getState(db, userId).catch(() => null);
     const list = [...(prev?.data?.stockWatch || [])];
+    if (data.startsWith("stock:detail:")) {
+      const code = data.split(":")[2];
+      const detail = await fetchStockDetail(code);
+      if (!detail) {
+        await reply(replyToken, `🔍 ${code} 目前不在電子股觀察範圍（或資料查無），點「📈 股票優選」看今日10檔。`, "life");
+        return;
+      }
+      const w = list.find((x) => x.code === code) || null;
+      await replyMessages(replyToken, [
+        { type: "text", text: `🔍 ${detail.stock.name} ${code} 詳細分析（10張往右滑）\n${STOCK_DISCLAIMER}` },
+        stockDetailFlex(detail.stock, detail.date, w),
+      ], "life");
+      return;
+    }
     if (data.startsWith("stock:track:")) {
       const [, , code, price, date, nameEnc] = data.split(":");
       const name = decodeURIComponent(nameEnc || code);
