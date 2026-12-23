@@ -45,6 +45,7 @@ import { askAi, transcribeAudio } from "./lib/ai.mjs";
 import { geocodeAddress, garbageReport } from "./lib/garbage.mjs";
 import { fetchBoxOfficeTop10, boxOfficeFlex, findCinemas, cinemaFlex, fetchHotMovies } from "./lib/movie.mjs";
 import { auctionReport, upcomingFlex, soldFlex, JUDICIAL_URL } from "./lib/foreclosure.mjs";
+import { fetchStockTop10, stockFlex, fetchCurrentPrices, watchFlex, STOCK_DISCLAIMER } from "./lib/stock.mjs";
 import {
   GACHA_MAX_DONATE, isPhotoPrompt, getGachaSettings, setGachaOpen,
   listAvailablePrizes, listMyDonations, listMyCollection, countDraws,
@@ -76,6 +77,7 @@ function quickReplyItems(context = "default") {
     life: [
       { label: "🏞️ 找景點", text: "找景點" }, { label: "🅿️ 找停車", text: "找停車" },
       { label: "🚛 垃圾車", text: "垃圾車" }, { label: "🏠 法拍屋", text: "法拍屋" }, { label: "🎬 電影情報站", text: "電影情報站" },
+      { label: "📈 股票優選", text: "股票優選" },
     ],
     travel: [
       { label: "🔥 熱門影片", text: "熱門影片" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "🏕️ 露營趣", text: "露營趣" },
@@ -347,7 +349,76 @@ function keptStateData(data = {}) {
   if (data.garbage) kept.garbage = data.garbage;
   if (data.batchDel) kept.batchDel = data.batchDel;
   if (data.batchPack) kept.batchPack = data.batchPack;
+  if (data.stockWatch) kept.stockWatch = data.stockWatch;
   return kept;
+}
+// 📈 股票優選10檔 + 追蹤起點效益（生活助手；非投資建議，資料源 TWSE/FinMind）
+async function handleStockTop10(replyToken, userId) {
+  try {
+    const db = getClient();
+    const prev = userId ? await getState(db, userId).catch(() => null) : null;
+    const watch = Object.fromEntries((prev?.data?.stockWatch || []).map((w) => [w.code, w]));
+    const data = await fetchStockTop10();
+    await replyMessages(replyToken, [
+      { type: "text", text: `📈 股票優選10檔（台灣電子股・半年觀察・成本20萬換算）\n資料日 ${data.date}，自 ${data.universeCount} 檔電子股依營收/EPS毛利/法人/技術/估值評分排序，前2名金色優選。\n${STOCK_DISCLAIMER}` },
+      stockFlex(data, watch),
+    ], "life");
+  } catch (e) {
+    console.error("stock top10 failed", e.message);
+    await reply(replyToken, "📈 股票資料暫時查不到（資料源忙碌），請稍後再試。", "life");
+  }
+}
+async function handleStockWatchList(replyToken, userId) {
+  try {
+    const db = getClient();
+    const prev = await getState(db, userId).catch(() => null);
+    const list = prev?.data?.stockWatch || [];
+    if (!list.length) {
+      await reply(replyToken, "📊 你還沒追蹤任何股票。點「📈 股票優選」挑一檔按「📌 追蹤這檔」，就從那天價格開始算效益。", "life");
+      return;
+    }
+    const prices = await fetchCurrentPrices(list.map((w) => w.code));
+    await replyMessages(replyToken, [
+      { type: "text", text: `📊 我的追蹤（${list.length}/12）\n${STOCK_DISCLAIMER}` },
+      watchFlex(list, prices),
+    ], "life");
+  } catch (e) {
+    console.error("stock watch failed", e.message);
+    await reply(replyToken, "📊 追蹤清單暫時查不到，請稍後再試。", "life");
+  }
+}
+async function handleStockPostback(replyToken, userId, data) {
+  try {
+    const db = getClient();
+    const prev = await getState(db, userId).catch(() => null);
+    const list = [...(prev?.data?.stockWatch || [])];
+    if (data.startsWith("stock:track:")) {
+      const [, , code, price, date, nameEnc] = data.split(":");
+      const name = decodeURIComponent(nameEnc || code);
+      if (list.some((w) => w.code === code)) {
+        const w = list.find((x) => x.code === code);
+        await reply(replyToken, `📌 ${name} ${code} 已在追蹤中（起點 ${w.startDate}・${w.startPrice} 元），不重設起點。點「📊 我的追蹤」看效益。`, "life");
+        return;
+      }
+      if (list.length >= 12) {
+        await reply(replyToken, "📊 追蹤已滿 12 檔，先取消一檔再加入。", "life");
+        return;
+      }
+      list.push({ code, name, startPrice: Number(price), startDate: date });
+      await setState(db, userId, prev?.step || "idle", { ...(prev?.data || {}), stockWatch: list }, prev);
+      await reply(replyToken, `📌 已追蹤 ${name} ${code}，起點 ${date}・${price} 元（${list.length}/12）。之後每天看優選會顯示追蹤以來效益。`, "life");
+      return;
+    }
+    if (data.startsWith("stock:untrack:")) {
+      const code = data.split(":")[2];
+      const next = list.filter((w) => w.code !== code);
+      await setState(db, userId, prev?.step || "idle", { ...(prev?.data || {}), stockWatch: next }, prev);
+      await reply(replyToken, `🗑️ 已取消追蹤 ${code}（剩 ${next.length}/12）。`, "life");
+    }
+  } catch (e) {
+    console.error("stock postback failed", e.message);
+    await reply(replyToken, "📈 追蹤操作失敗，請稍後再試。", "life");
+  }
 }
 async function handleStickerEntry(replyToken, userId) {
   try {
@@ -1520,7 +1591,7 @@ export default async (req, context) => {
         const userId = event.source?.userId || "";
         const rawText = normalize(event.message.text);
         // 選單/功能指令優先於所有等待狀態：先清掉位置意圖，避免之後傳位置被舊意圖誤判
-        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院","扭蛋機","扭蛋","抽扭蛋","我的收藏","收藏","開啟扭蛋","關閉扭蛋","扭蛋管理","法拍屋","法拍","找法拍"];
+        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院","扭蛋機","扭蛋","抽扭蛋","我的收藏","收藏","開啟扭蛋","關閉扭蛋","扭蛋管理","法拍屋","法拍","找法拍","股票優選","股票","優選10檔","我的追蹤","追蹤清單"];
         const isMenuCommand = MENU_COMMANDS.includes(rawText);
         if (isMenuCommand && userId) {
           // 選單指令優先於所有等待：清位置意圖/垃圾車/貼圖自訂等待與密碼等待，
@@ -1622,6 +1693,14 @@ export default async (req, context) => {
             text: "🎬 傳位置，給你附近 10 間電影院（距離/地址/導航，場次請點官方連結）：",
             quickReply: { items: [{ type: "action", action: { type: "location", label: "📍 傳送位置" } }] },
           }], false);
+          return;
+        }
+        if (["股票優選", "股票", "優選10檔"].includes(rawText)) {
+          await handleStockTop10(event.replyToken, userId);
+          return;
+        }
+        if (["我的追蹤", "追蹤清單"].includes(rawText) && userId) {
+          await handleStockWatchList(event.replyToken, userId);
           return;
         }
         if (["垃圾車","換住址"].includes(rawText) && userId) {
@@ -1895,7 +1974,7 @@ export default async (req, context) => {
         if (data === "切換到生活助手") {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
             if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null},prev); } catch {}
-          await reply(event.replyToken, "🏞️ 生活助手：找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、電影情報站（票房/附近影院）、法拍屋（預計開拍+透天成交參考）。", "life");
+          await reply(event.replyToken, "🏞️ 生活助手：找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、電影情報站（票房/附近影院）、法拍屋（預計開拍+透天成交參考）、股票優選（電子股10檔觀察+追蹤效益）。", "life");
           return;
         }
         if (data === "切換到旅遊頻道") {
@@ -1908,6 +1987,10 @@ export default async (req, context) => {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
             if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null},prev); } catch {}
           await reply(event.replyToken, "🎨 貼圖專區：做貼圖一次 12 張，挑滿 40 打包上架，新手先看貼圖教學。", "sticker");
+          return;
+        }
+        if (data.startsWith("stock:")) {
+          await handleStockPostback(event.replyToken, event.source?.userId || "", data);
           return;
         }
         if (data.startsWith("gacha:")) {
