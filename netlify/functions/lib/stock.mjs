@@ -514,11 +514,19 @@ export function stockDetailFlex(s, date, watchEntry = null, news = []) {
       ]),
     ];
   };
-  const card = (n, title, lines, footer) => ({
+  // 每張卡底部都有導航列：看到任何一張都能直接跳回優選或我的追蹤，不用滑回最前/最後
+  const navRow = { type: "box", layout: "horizontal", spacing: "sm", contents: [
+    { type: "button", style: "primary", color: "#1565C0", height: "sm", flex: 1,
+      action: { type: "message", label: "↩️ 回到股票優選", text: "股票優選" } },
+    { type: "button", style: "secondary", height: "sm", flex: 1,
+      action: { type: "message", label: "📊 我的追蹤", text: "我的追蹤" } },
+  ] };
+  const card = (n, title, lines, extraButtons = []) => ({
     type: "bubble",
     body: { type: "box", layout: "vertical", spacing: "sm",
       contents: [...head(n, title), ...lines, ...newsBlock(n)] },
-    ...(footer ? { footer } : {}),
+    footer: { type: "box", layout: "vertical", spacing: "sm",
+      contents: [...extraButtons, navRow] },
   });
   const p = s.parts || {};
   const partRows = [["營收", p.revenue, 25], ["獲利", p.profit, 25], ["法人", p.institutional, 20],
@@ -619,14 +627,12 @@ export function stockDetailFlex(s, date, watchEntry = null, news = []) {
         text(`退出參考：跌破 ${fmt(s.stop, 1)} 元（距現價 ${signed(distStop)}%）`, { size: "md", weight: "bold" }),
         text("或自追蹤起點跌12%、或月營收年增連2月轉負，就重新評估加碼或退出。", { size: "sm" }),
         text(STOCK_DISCLAIMER, { size: "xs", color: "#888888" }),
-      ], { type: "box", layout: "vertical", spacing: "sm", contents: [
+      ], [
         { type: "button", style: "primary", color: "#D84315",
           action: { type: "postback", label: watchEntry ? "📌 已追蹤中" : "📌 追蹤這檔",
             data: `stock:track:${s.code}:${s.close}:${date || s.date}:${encodeURIComponent(s.name)}`,
             displayText: `追蹤 ${s.name} ${s.code}` } },
-        { type: "button", style: "secondary",
-          action: { type: "message", label: "📊 我的追蹤", text: "我的追蹤" } },
-      ] }),
+      ]),
     ] },
   };
 }

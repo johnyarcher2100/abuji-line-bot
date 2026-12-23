@@ -75,9 +75,10 @@ function quickReplyItems(context = "default") {
       { label: "📦 打包區", text: "打包區" }, { label: "🎰 扭蛋機", text: "扭蛋機" }, { label: "📖 貼圖教學", text: "貼圖教學" },
     ],
     life: [
-      { label: "🏞️ 找景點", text: "找景點" }, { label: "🅿️ 找停車", text: "找停車" },
-      { label: "🚛 垃圾車", text: "垃圾車" }, { label: "🏠 法拍屋", text: "法拍屋" }, { label: "🎬 電影情報站", text: "電影情報站" },
-      { label: "📈 股票優選", text: "股票優選" },
+      { label: "📈 找股票", text: "找股票" }, { label: "🅿️ 找停車", text: "找停車" },
+      { label: "🏞️ 找景點", text: "找景點" }, { label: "🚛 垃圾車", text: "垃圾車" },
+      { label: "🏠 法拍屋", text: "法拍屋" }, { label: "🎬 電影情報站", text: "電影情報站" },
+      { label: "📊 我的追蹤", text: "我的追蹤" },
     ],
     travel: [
       { label: "🔥 熱門影片", text: "熱門影片" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "🏕️ 露營趣", text: "露營趣" },
@@ -374,7 +375,7 @@ async function handleStockWatchList(replyToken, userId) {
     const prev = await getState(db, userId).catch(() => null);
     const list = prev?.data?.stockWatch || [];
     if (!list.length) {
-      await reply(replyToken, "📊 你還沒追蹤任何股票。點「📈 股票優選」挑一檔按「📌 追蹤這檔」，就從那天價格開始算效益。", "life");
+      await reply(replyToken, "📊 你還沒追蹤任何股票。點「📈 找股票」挑一檔按「📌 追蹤這檔」，或打「查股票2330」看單檔，就從追蹤那天價格開始算效益。", "life");
       return;
     }
     const prices = await fetchCurrentPrices(list.map((w) => w.code));
@@ -396,7 +397,7 @@ async function handleStockPostback(replyToken, userId, data) {
       const code = data.split(":")[2];
       const detail = await fetchStockDetail(code);
       if (!detail) {
-        await reply(replyToken, `🔍 ${code} 目前不在電子股觀察範圍（或資料查無），點「📈 股票優選」看今日10檔。`, "life");
+        await reply(replyToken, `🔍 ${code} 目前不在電子股觀察範圍（或資料查無），點「📈 找股票」看今日10檔，或打「查股票」加代號（例：查股票2330）。`, "life");
         return;
       }
       const w = list.find((x) => x.code === code) || null;
@@ -418,6 +419,10 @@ async function handleStockPostback(replyToken, userId, data) {
         await reply(replyToken, "📊 追蹤已滿 12 檔，先取消一檔再加入。", "life");
         return;
       }
+      if (!code || !(Number(price) > 0) || !date) {
+        await reply(replyToken, "📌 這張卡的價格資料不完整，請點「📈 找股票」重新挑一檔追蹤。", "life");
+        return;
+      }
       list.push({ code, name, startPrice: Number(price), startDate: date });
       await setState(db, userId, prev?.step || "idle", { ...(prev?.data || {}), stockWatch: list }, prev);
       await reply(replyToken, `📌 已追蹤 ${name} ${code}，起點 ${date}・${price} 元（${list.length}/12）。之後每天看優選會顯示追蹤以來效益。`, "life");
@@ -425,6 +430,10 @@ async function handleStockPostback(replyToken, userId, data) {
     }
     if (data.startsWith("stock:untrack:")) {
       const code = data.split(":")[2];
+      if (!list.some((w) => w.code === code)) {
+        await reply(replyToken, `📊 ${code} 本來就不在追蹤清單（目前 ${list.length}/12）。`, "life");
+        return;
+      }
       const next = list.filter((w) => w.code !== code);
       await setState(db, userId, prev?.step || "idle", { ...(prev?.data || {}), stockWatch: next }, prev);
       await reply(replyToken, `🗑️ 已取消追蹤 ${code}（剩 ${next.length}/12）。`, "life");
@@ -1605,8 +1614,8 @@ export default async (req, context) => {
         const userId = event.source?.userId || "";
         const rawText = normalize(event.message.text);
         // 選單/功能指令優先於所有等待狀態：先清掉位置意圖，避免之後傳位置被舊意圖誤判
-        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院","扭蛋機","扭蛋","抽扭蛋","我的收藏","收藏","開啟扭蛋","關閉扭蛋","扭蛋管理","法拍屋","法拍","找法拍","股票優選","股票","優選10檔","我的追蹤","追蹤清單"];
-        const isMenuCommand = MENU_COMMANDS.includes(rawText);
+        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院","扭蛋機","扭蛋","抽扭蛋","我的收藏","收藏","開啟扭蛋","關閉扭蛋","扭蛋管理","法拍屋","法拍","找法拍","找股票","股票優選","股票","優選10檔","我的追蹤","追蹤清單"];
+        const isMenuCommand = MENU_COMMANDS.includes(rawText) || /^(?:查股票|股票)\s*[0-9]{4,6}[A-Z]?$/i.test(rawText);
         if (isMenuCommand && userId) {
           // 選單指令優先於所有等待：清位置意圖/垃圾車/貼圖自訂等待與密碼等待，
           // 避免之後的文字或位置被舊等待誤判（pack/photos/已存住址保留）。
@@ -1709,8 +1718,13 @@ export default async (req, context) => {
           }], false);
           return;
         }
-        if (["股票優選", "股票", "優選10檔"].includes(rawText)) {
+        if (["找股票", "股票優選", "股票", "優選10檔"].includes(rawText)) {
           await handleStockTop10(event.replyToken, userId);
+          return;
+        }
+        const stockCodeMatch = rawText.match(/^(?:查股票|股票)\s*([0-9]{4,6}[A-Z]?)$/i);
+        if (stockCodeMatch && userId) {
+          await handleStockPostback(event.replyToken, userId, `stock:detail:${stockCodeMatch[1].toUpperCase()}`);
           return;
         }
         if (["我的追蹤", "追蹤清單"].includes(rawText) && userId) {
@@ -1988,7 +2002,7 @@ export default async (req, context) => {
         if (data === "切換到生活助手") {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
             if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null},prev); } catch {}
-          await reply(event.replyToken, "🏞️ 生活助手：找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、電影情報站（票房/附近影院）、法拍屋（預計開拍+透天成交參考）、股票優選（電子股10檔觀察+追蹤效益）。", "life");
+          await reply(event.replyToken, "🏞️ 生活助手：找股票（電子股優選10檔+追蹤效益，打「查股票2330」看單檔）、找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、法拍屋（預計開拍+透天成交參考）、電影情報站（票房/附近影院）。", "life");
           return;
         }
         if (data === "切換到旅遊頻道") {
