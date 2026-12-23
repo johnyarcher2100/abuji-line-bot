@@ -3,7 +3,8 @@
 //   TWSE OpenAPI（免金鑰）：最新價/量、本益比/殖利率/淨值比、月營收年增、累計財報毛利率
 //   FinMind（免費額度 300 次/小時、註冊 token 600 次/小時；免費方案授權為非商業，
 //     公開商業使用前須確認授權或升級；token 放 Netlify env FINMIND_TOKEN，有設才帶）：
-//     日K（均線/RSI/量比）、三大法人、單季 EPS/毛利率趨勢
+//     日K（均線/RSI/量比）、三大法人、單季 EPS/毛利率趨勢、個股新聞 TaiwanStockNews
+//   TWSE 重大訊息（t187ap04_L 官方公告）+ Google News RSS（新聞備援，只連標題原文）
 // 流程：TWSE 批量初篩電子股 -> 取 18 檔候選 -> FinMind 補資料 -> 100 分評分排序取 10。
 // 結果快取 3 小時（記憶體），避免每次點擊重打 API 耗額度；失敗回舊快取或明示錯誤，不編造數字。
 const TWSE = "https://openapi.twse.com.tw/v1";
@@ -294,16 +295,105 @@ export async function fetchStockTop10() {
   } finally { inflight = null; }
 }
 
-// 單一個股詳細：先用優選快取，舊卡/追蹤股不在今日10檔時即時補抓同一套資料評分
+// ---- 相關新聞（免費）：FinMind TaiwanStockNews 近2日 + TWSE 重大訊息官方公告，
+// 兩者皆無時備援 Google News RSS。只呈現標題/來源/日期並連回原文，不轉載內文；
+// 新聞失敗不擋詳細卡（回空陣列，卡片明示查無），快取1小時避免耗免費額度。
+const newsCache = new Map(); // code -> {at, items}
+let announceCache = { at: 0, rows: null };
+const taipeiDate = (offsetDays = 0) =>
+  new Date(Date.now() + 8 * 3600e3 + offsetDays * 864e5).toISOString().slice(0, 10);
+
+async function fetchAnnouncements(code) {
+  if (!announceCache.rows || Date.now() - announceCache.at > 3600e3) {
+    const rows = await getJson(`${TWSE}/opendata/t187ap04_L`, 6000);
+    announceCache = { at: Date.now(), rows: Array.isArray(rows) ? rows : [] };
+  }
+  return announceCache.rows
+    .filter((r) => String(r["公司代號"]) === String(code))
+    .map((r) => ({
+      title: `【重大訊息】${String(r["主旨 "] || r["主旨"] || "").replace(/\s+/g, " ").trim()}`,
+      link: "https://mops.twse.com.tw/mops/web/t05st01",
+      source: "公開資訊觀測站",
+      date: rocDate(r["發言日期"]),
+      official: true,
+    }))
+    .filter((n) => n.title.length > 6);
+}
+
+async function fetchFinmindNews(code) {
+  const days = [taipeiDate(0), taipeiDate(-1)];
+  const batches = await Promise.all(days.map((d) =>
+    finmind("TaiwanStockNews", code, d).catch(() => [])));
+  // finmind() 只帶 start_date；新聞資料集單次只回一天，正好逐日抓
+  return batches.flat().map((r) => ({
+    title: String(r.title || "").replace(/\s+/g, " ").trim(),
+    link: String(r.link || "").trim(),
+    source: String(r.source || "FinMind").trim(),
+    date: String(r.date || "").slice(0, 10),
+  })).filter((n) => n.title && /^https?:\/\//.test(n.link));
+}
+
+const xmlText = (s) => String(s || "")
+  .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+  .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+  .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").trim();
+
+async function fetchGoogleNews(name, code) {
+  const q = encodeURIComponent(`${name} ${code} when:14d`);
+  const r = await fetch(
+    `https://news.google.com/rss/search?q=${q}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant`,
+    { headers: { "User-Agent": "Mozilla/5.0 abuji-line-bot" }, signal: AbortSignal.timeout(6000) });
+  if (!r.ok) throw new Error(`GoogleNews HTTP ${r.status}`);
+  const xml = await r.text();
+  const items = [];
+  for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+    const body = m[1];
+    const title = xmlText(body.match(/<title>([\s\S]*?)<\/title>/)?.[1]);
+    const link = xmlText(body.match(/<link>([\s\S]*?)<\/link>/)?.[1]);
+    const source = xmlText(body.match(/<source[^>]*>([\s\S]*?)<\/source>/)?.[1]) || "Google新聞";
+    const pub = body.match(/<pubDate>([\s\S]*?)<\/pubDate>/)?.[1];
+    const date = pub ? new Date(pub).toISOString().slice(0, 10) : "";
+    if (title && /^https?:\/\//.test(link)) items.push({ title, link, source, date });
+    if (items.length >= 30) break;
+  }
+  return items;
+}
+
+export async function fetchStockNews(code, name) {
+  const hit = newsCache.get(String(code));
+  if (hit && Date.now() - hit.at < 3600e3) return hit.items;
+  const [announce, fin] = await Promise.all([
+    fetchAnnouncements(code).catch(() => []),
+    fetchFinmindNews(code).catch(() => []),
+  ]);
+  let items = [...announce, ...fin];
+  if (items.length < 3) {
+    const google = await fetchGoogleNews(name, code).catch(() => []);
+    items = [...items, ...google];
+  }
+  const seen = new Set();
+  items = items
+    .filter((n) => { const k = n.title.split(" - ")[0].slice(0, 40); if (seen.has(k)) return false; seen.add(k); return true; })
+    .sort((a, b) => (b.official ? 1 : 0) - (a.official ? 1 : 0) || String(b.date).localeCompare(String(a.date)))
+    .slice(0, 24);
+  newsCache.set(String(code), { at: Date.now(), items });
+  return items;
+}
+
+// 單一個股詳細：先用優選快取，舊卡/追蹤股不在今日10檔時即時補抓同一套資料評分；
+// 同步抓相關新聞（失敗回空陣列，不擋卡片）
 export async function fetchStockDetail(code) {
   const top = await fetchStockTop10().catch(() => null);
   const hit = top?.list.find((s) => s.code === String(code));
-  if (hit) return { stock: hit, date: top.date };
+  if (hit) return { stock: hit, date: top.date, news: await fetchStockNews(code, hit.name).catch(() => []) };
   const universe = await fetchUniverse();
   const base = universe.find((s) => s.code === String(code));
   if (!base) return null;
-  const enriched = await enrich(base).catch(() => base);
-  return { stock: decorate(enriched), date: base.date };
+  const [enriched, news] = await Promise.all([
+    enrich(base).catch(() => base),
+    fetchStockNews(code, base.name).catch(() => []),
+  ]);
+  return { stock: decorate(enriched), date: base.date, news };
 }
 
 // 追蹤清單現價（TWSE 批量，只查一次）
@@ -364,20 +454,83 @@ export function stockFlex(data, watch = {}) {
   };
 }
 
-// 單一個股詳細分析：10張輪播卡各寫一項細節
-export function stockDetailFlex(s, date, watchEntry = null) {
+// 單一個股詳細分析：10張輪播卡各寫一項細節判讀 + 該面向相關新聞（標題連回原文）
+const NEWS_KEYS = [
+  [], // 1 總覽：最新新聞
+  ["營收", "業績", "訂單", "出貨", "接單", "銷售"],
+  ["EPS", "獲利", "盈餘", "財報", "損益", "淨利", "賺"],
+  ["毛利", "毛利率", "成本", "漲價", "降價", "報價"],
+  ["外資", "投信", "法人", "買超", "賣超", "籌碼"],
+  ["股價", "漲停", "跌停", "大漲", "大跌", "新高", "新低", "盤中", "收盤"],
+  ["目標價", "評等", "本益比", "估值", "調升", "調降", "殖利率", "股利"],
+  ["展望", "成長", "擴產", "新廠", "AI", "需求", "法說", "動能", "量產"],
+  ["風險", "衰退", "虧損", "下修", "警示", "資安", "訴訟", "停工", "關稅", "庫存"],
+  ["買進", "加碼", "布局", "低接", "逢低", "支撐"],
+];
+export function stockDetailFlex(s, date, watchEntry = null, news = []) {
   const since = watchEntry?.startPrice ? ((s.close - watchEntry.startPrice) / watchEntry.startPrice) * 100 : null;
   const head = (n, title) => [
     text(`${s.name} ${s.code}・詳細 ${n}/10`, { size: "xs", color: "#888888" }),
     text(title, { weight: "bold", size: "xl" }),
     { type: "separator", margin: "md" },
   ];
+  // 新聞分配（兩階段，10張不重複）：先把各面向關鍵字命中的新聞保留給對應卡（每卡2則），
+  // 總覽卡拿最新剩餘，仍空的卡補最新未用1則
+  const assignments = Array.from({ length: 11 }, () => []);
+  const usedNews = new Set();
+  for (let n = 2; n <= 10; n++) {
+    const keys = NEWS_KEYS[n - 1] || [];
+    for (const x of news) {
+      if (assignments[n].length >= 2) break;
+      if (!usedNews.has(x) && keys.some((k) => x.title.includes(k))) {
+        assignments[n].push(x); usedNews.add(x);
+      }
+    }
+  }
+  for (const x of news) {
+    if (assignments[1].length >= 2) break;
+    if (!usedNews.has(x)) { assignments[1].push(x); usedNews.add(x); }
+  }
+  for (let n = 2; n <= 10; n++) {
+    if (assignments[n].length) continue;
+    const x = news.find((y) => !usedNews.has(y));
+    if (x) { assignments[n].push(x); usedNews.add(x); }
+  }
+  const pickNews = (n) => assignments[n] || [];
+  const newsBlock = (n) => {
+    const picked = pickNews(n);
+    if (!picked.length) return [
+      { type: "separator", margin: "md" },
+      text("📰 相關新聞：近期查無", { size: "xs", color: "#888888" }),
+    ];
+    return [
+      { type: "separator", margin: "md" },
+      text("📰 相關新聞（點標題看原文）", { size: "xs", weight: "bold", color: "#1565C0" }),
+      ...picked.flatMap((x) => [
+        { type: "text", wrap: true, size: "sm", color: "#1565C0",
+          text: `・${x.title.length > 44 ? x.title.slice(0, 44) + "…" : x.title}`,
+          action: { type: "uri", label: "看原文", uri: x.link } },
+        text(`　${x.source}${x.date ? "・" + x.date : ""}`, { size: "xxs", color: "#999999" }),
+      ]),
+    ];
+  };
   const card = (n, title, lines, footer) => ({
     type: "bubble",
-    body: { type: "box", layout: "vertical", spacing: "sm", contents: [...head(n, title), ...lines] },
+    body: { type: "box", layout: "vertical", spacing: "sm",
+      contents: [...head(n, title), ...lines, ...newsBlock(n)] },
     ...(footer ? { footer } : {}),
   });
   const p = s.parts || {};
+  const partRows = [["營收", p.revenue, 25], ["獲利", p.profit, 25], ["法人", p.institutional, 20],
+    ["技術", p.technical, 15], ["估值", p.valuation, 15]].filter(([, v]) => v != null);
+  const byRatio = [...partRows].sort((a, b) => b[1] / b[2] - a[1] / a[2]);
+  const instRatio = s.inst5Total != null && s.avgVolume20
+    ? (s.inst5Total / (s.avgVolume20 * 5)) * 100 : null;
+  const relPe = s.pe && s.industryPeMedian ? ((s.pe / s.industryPeMedian) - 1) * 100 : null;
+  const distMa20 = s.ma20 ? ((s.close / s.ma20) - 1) * 100 : null;
+  const distMa60 = s.ma60 ? ((s.close / s.ma60) - 1) * 100 : null;
+  const distBuy = s.buyZone ? ((s.close / s.buyZone[1]) - 1) * 100 : null;
+  const distStop = s.stop ? ((s.stop / s.close) - 1) * 100 : null;
   return {
     type: "flex",
     altText: `🔍 ${s.name} ${s.code} 詳細分析10張（非投資建議）`,
@@ -391,58 +544,79 @@ export function stockDetailFlex(s, date, watchEntry = null) {
         text(`綜合 ${fmt(s.score)} 分`, { size: "lg", weight: "bold" }),
         text(`營收 ${fmt(p.revenue)}/25・獲利 ${fmt(p.profit)}/25`, { size: "sm" }),
         text(`法人 ${fmt(p.institutional)}/20・技術 ${fmt(p.technical)}/15・估值 ${fmt(p.valuation)}/15`, { size: "sm" }),
+        ...(byRatio.length ? [text(`最強：${byRatio[0][0]}；相對弱：${byRatio[byRatio.length - 1][0]}。半年觀察先看弱項是否改善。`, { size: "sm" })] : []),
       ]),
       card(2, "📈 營收", [
         text(`月營收年增 ${signed(s.revYoY)}%`, { size: "lg", weight: "bold" }),
         text(`累計營收年增 ${signed(s.revCumYoY)}%`, { size: "md" }),
         text(`資料年月：${s.revMonth || "查無"}（TWSE 月營收）`, { size: "sm", color: "#555555" }),
-        text((s.revYoY ?? 0) >= 20 ? "營收動能強勁" : (s.revYoY ?? 0) >= 0 ? "營收維持成長" : "營收年增轉負，需留意", { size: "sm" }),
+        text((s.revYoY ?? 0) >= 20 ? "營收動能強勁，訂單能見度佳" : (s.revYoY ?? 0) >= 0 ? "營收維持成長" : "營收年增轉負，需留意訂單是否轉弱", { size: "sm" }),
+        text(s.revYoY != null && s.revCumYoY != null
+          ? (s.revYoY > s.revCumYoY ? "單月年增優於累計，動能有加速跡象" : "單月年增低於累計，動能趨緩、留意下月營收")
+          : "單月與累計比較查無", { size: "sm" }),
+        text("每月10日前公布上月營收，是半年追蹤的第一個驗證點。", { size: "xs", color: "#888888" }),
       ]),
       card(3, "🧾 EPS 獲利", [
         text(`季EPS ${fmt(s.epsQuarter, 2)} 元`, { size: "lg", weight: "bold" }),
         text(`季EPS年增 ${signed(s.epsQuarterYoY, 0)}%`, { size: "md" }),
         text(`累計EPS ${fmt(s.epsCum, 2)} 元（${s.finPeriod || "查無"}）`, { size: "sm" }),
         text(`財報季別：${s.finQuarter || "查無"}`, { size: "sm", color: "#555555" }),
+        text((s.epsQuarterYoY ?? 0) >= 20 ? "獲利成長明顯，營收有轉成盈餘" : (s.epsQuarterYoY ?? 0) >= 0 ? "獲利小幅成長" : "獲利衰退，留意成本或業外影響", { size: "sm" }),
+        text("季EPS年增若連兩季轉負，半年持有邏輯要重新評估。", { size: "xs", color: "#888888" }),
       ]),
       card(4, "🏭 毛利率趨勢", [
         text(`單季毛利率 ${fmt(s.grossMarginQ ?? s.grossMargin)}%`, { size: "lg", weight: "bold" }),
         text(`較去年同季 ${signed(s.grossMarginDelta)} 個百分點`, { size: "md" }),
         text(`單季營業利益率 ${fmt(s.opMarginQ)}%`, { size: "sm" }),
         text(`累計毛利率 ${fmt(s.grossMargin)}%（${s.finPeriod || "查無"}）`, { size: "sm", color: "#555555" }),
+        text((s.grossMarginQ ?? s.grossMargin ?? 0) >= 40 ? "高毛利，產品競爭力或定價能力強"
+          : (s.grossMarginQ ?? s.grossMargin ?? 0) >= 25 ? "毛利率中上，體質穩健" : "毛利率偏低，成本波動影響較大", { size: "sm" }),
+        text((s.grossMarginDelta ?? 0) > 0 ? "毛利率改善中，產品組合或報價有利"
+          : (s.grossMarginDelta ?? 0) < -1 ? "毛利率下滑，留意價格競爭或成本上升" : "毛利率大致持平", { size: "sm" }),
       ]),
       card(5, `🏦 法人近${s.instDays || 5}日`, [
         text(`合計 ${lots(s.inst5Total)}`, { size: "lg", weight: "bold", color: (s.inst5Total ?? 0) >= 0 ? "#C62828" : "#2E7D32" }),
         text(`外資 ${lots(s.inst5?.foreign)}`, { size: "md" }),
         text(`投信 ${lots(s.inst5?.trust)}`, { size: "md" }),
         text(`自營商 ${lots(s.inst5?.dealer)}`, { size: "md" }),
+        ...(instRatio != null ? [text(`法人淨買約佔近5日成交量 ${signed(instRatio)}%`, { size: "sm" })] : []),
+        text((s.inst5?.foreign ?? 0) > 0 && (s.inst5?.trust ?? 0) > 0 ? "外資投信同步買超，籌碼面偏多"
+          : (s.inst5?.foreign ?? 0) < 0 && (s.inst5?.trust ?? 0) < 0 ? "外資投信同步賣超，籌碼面偏空"
+          : "法人方向不一致，籌碼面中性", { size: "sm" }),
         text("正數為買超、負數為賣超（FinMind 三大法人）", { size: "xs", color: "#888888" }),
       ]),
       card(6, "📊 技術面", [
         text(`MA20 ${fmt(s.ma20, 0)}・MA60 ${fmt(s.ma60, 0)}`, { size: "md", weight: "bold" }),
-        text(s.ma20 && s.ma60 ? (s.ma20 > s.ma60 ? "均線多頭排列" : "均線空頭排列") : "均線查無", { size: "sm" }),
-        text(`RSI ${fmt(s.rsi, 0)}${(s.rsi ?? 0) > 75 ? "（偏熱）" : (s.rsi ?? 99) < 32 ? "（偏冷）" : ""}`, { size: "md" }),
-        text(`量比 ${fmt(s.volumeRatio, 2)}・波動 ${fmt(s.volatility, 2)}%`, { size: "sm" }),
-        text(`現價${s.ma20 ? (s.close >= s.ma20 ? "站上" : "跌破") + " MA20" : "與均線關係查無"}`, { size: "sm" }),
+        text(s.ma20 && s.ma60 ? (s.ma20 > s.ma60 ? "均線多頭排列，中期趨勢向上" : "均線空頭排列，中期趨勢向下") : "均線查無", { size: "sm" }),
+        text(`現價距 MA20 ${signed(distMa20)}%・距 MA60 ${signed(distMa60)}%`, { size: "sm" }),
+        text(`RSI ${fmt(s.rsi, 0)}${(s.rsi ?? 0) > 75 ? "（偏熱，追高風險）" : (s.rsi ?? 99) < 32 ? "（偏冷，弱勢整理）" : "（中性區間）"}`, { size: "md" }),
+        text(`量比 ${fmt(s.volumeRatio, 2)}${(s.volumeRatio ?? 0) >= 1.1 ? "（量能放大）" : "（量能平穩）"}・波動 ${fmt(s.volatility, 2)}%`, { size: "sm" }),
+        text((s.volatility ?? 0) > 2.8 ? "波動偏高，半年持有要有承受震盪的準備" : "波動溫和，較適合長抱觀察", { size: "sm" }),
       ]),
       card(7, "⚖️ 估值", [
         text(`本益比 ${fmt(s.pe)} 倍`, { size: "lg", weight: "bold" }),
         text(`產業中位本益比 ${fmt(s.industryPeMedian)} 倍`, { size: "md" }),
+        ...(relPe != null ? [text(`相對產業${relPe >= 0 ? "溢價" : "折價"} ${fmt(Math.abs(relPe), 0)}%`, { size: "sm", weight: "bold" })] : []),
         text(`股價淨值比 ${fmt(s.pb, 2)} 倍`, { size: "sm" }),
         text(`殖利率 ${fmt(s.yieldPct, 2)}%`, { size: "sm" }),
-        text(s.pe && s.industryPeMedian ? (s.pe < s.industryPeMedian ? "估值低於產業中位" : "估值高於產業中位") : "相對估值查無", { size: "sm" }),
+        text(s.pe && s.industryPeMedian ? (s.pe < s.industryPeMedian ? "估值低於產業中位，下檔相對有支撐" : "估值高於產業中位，市場已給成長溢價") : "相對估值查無", { size: "sm" }),
+        text((s.pe ?? 99) < 10 ? "本益比偏低，留意是否為景氣高峰獲利、非真便宜" : "估值判讀要搭配獲利成長一起看", { size: "xs", color: "#888888" }),
       ]),
       card(8, "🚀 半年動能", [
         text(s.momentum, { size: "md", color: "#2E7D32" }),
+        text("動能驗證點：下月營收年增是否維持、季EPS是否續增、法人是否續買。", { size: "sm" }),
         text("由營收年增、季EPS年增、法人買超與均線排列推導，非公司展望或保證。", { size: "xs", color: "#888888" }),
       ]),
       card(9, "⚠️ 主要風險", [
         text(s.risk, { size: "md", color: "#C62828" }),
         text("景氣與訂單變化、法人調節、大盤波動都可能造成下跌。", { size: "sm" }),
+        text("看到重大訊息或營收連2月轉負，先重新評估再決定加碼或退出。", { size: "sm" }),
       ]),
       card(10, "🎯 買進區與退出", [
         text(`觀察買進區 ${fmt(s.buyZone[0], 1)}–${fmt(s.buyZone[1], 1)} 元${s.buyNote || ""}`,
           { size: "lg", weight: "bold", color: "#6A1B9A" }),
-        text(`退出參考：跌破 ${fmt(s.stop, 1)} 元`, { size: "md", weight: "bold" }),
+        ...(distBuy != null ? [text(distBuy > 0 ? `現價高於買進區上緣 ${fmt(distBuy)}%，等回檔再觀察` : "現價已在觀察買進區內", { size: "sm" })] : []),
+        text(`退出參考：跌破 ${fmt(s.stop, 1)} 元（距現價 ${signed(distStop)}%）`, { size: "md", weight: "bold" }),
         text("或自追蹤起點跌12%、或月營收年增連2月轉負，就重新評估加碼或退出。", { size: "sm" }),
         text(STOCK_DISCLAIMER, { size: "xs", color: "#888888" }),
       ], { type: "box", layout: "vertical", spacing: "sm", contents: [

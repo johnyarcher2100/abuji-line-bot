@@ -402,7 +402,7 @@ async function handleStockPostback(replyToken, userId, data) {
       const w = list.find((x) => x.code === code) || null;
       await replyMessages(replyToken, [
         { type: "text", text: `🔍 ${detail.stock.name} ${code} 詳細分析（10張往右滑）\n${STOCK_DISCLAIMER}` },
-        stockDetailFlex(detail.stock, detail.date, w),
+        stockDetailFlex(detail.stock, detail.date, w, detail.news || []),
       ], "life");
       return;
     }
