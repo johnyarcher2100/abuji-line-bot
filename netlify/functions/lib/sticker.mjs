@@ -32,7 +32,7 @@
 
 // 場景強制規則：真人照片、照片卡通化人物與 AI 原創卡通人物共用同一套，
 // 整組與單張 prompt 都必須帶入（見 generateStickerSheet / generateStickers）。
-export const SCENE_RULES = "SCENE RULES (mandatory, identical for real-person photo, photo-cartoonized and original cartoon characters): every sticker background is pure white #FFFFFF only. The selected scene provides only small decorations, light effects, atmosphere and visual accents around the character; the background itself stays empty pure white #FFFFFF, with no complete indoor room, outdoor place, street, forest or any realistic scenery, horizon or walls. The scene never decides the facial expression, body action, pose or gesture; expression, action and emotion come only from the assigned sticker text and the character requirements. Decorations stay around the character and never cover the face, body, gestures or sticker text. Adapt each sticker's scene decorations moderately to its text and emotion without changing the character design. A custom scene may only add surrounding decorations and must keep the pure white #FFFFFF background and the character as the sole subject.";
+export const SCENE_RULES = "SCENE RULES (mandatory, identical for every character): every sticker background is pure white #FFFFFF only. The selected scene provides only small decorations, light effects, atmosphere and visual accents around the character; the background itself stays empty pure white #FFFFFF, with no complete indoor room, outdoor place, street, forest or any realistic scenery, horizon or walls. The scene never decides the facial expression, body action, pose or gesture; expression, action and emotion come only from the assigned sticker text and the character requirements. Decorations stay around the character and never cover the face, body, gestures or sticker text. Adapt each sticker's scene decorations moderately to its text and emotion without changing the character design. A custom scene may only add surrounding decorations and must keep the pure white #FFFFFF background and the character as the sole subject.";
 // 道具優先規則：該格 ACTION 的手持道具是唯一手持道具，裝扮/場景裝飾不得另外塞競爭手持道具
 // （例：暖心療癒場景的咖啡杯只能是周圍小裝飾，不能變成主角捧著的東西，除非梗字本身是咖啡）。
 export const PROP_PRIORITY_RULE = "PROP PRIORITY (mandatory): the only handheld prop(s) in each sticker are the one(s) named in that sticker's assigned action. Outfit items and scene decorations are clothing or small surrounding decorations only; never turn them into an extra handheld prop competing with the action prop (for example a coffee cup from the scene decoration stays a tiny decoration around the character and is never held in the hands, unless the assigned action or text itself is about coffee). If the assigned action names no handheld prop, the hands stay empty and show only the assigned gesture.";
@@ -295,6 +295,9 @@ const PHOTO_EXPRESSION_FIXES = [
   [/melted from heat or tiredness/g, "wiped out from heat or tiredness"],
   [/puddle splash/g, "sweat drops"],
   [/eyes curved into happy crescents/g, "happy smiling eyes"],
+  [/\b(cartoon|chibi|kawaii|anime|manga|mascot|doll|toy|plush|clay figure|figurine)\b/gi, "real person"],
+  [/\bcute\b/gi, "warm"],
+  [/\bcutesy\b/gi, "warm"],
   [/\s*like a child\b/g, ""],
 ];
 function photoSafeExpressionText(t) {
@@ -361,11 +364,12 @@ export async function generateStickers({ style, subject, photoUrl = null, fetchI
       (companion ? ` The companion or prop "${companion}" may appear once as a secondary element; the protagonist stays the only main character.` : ` Exactly one protagonist, no other main character.`),
     `Small decorative effects only: ${photoUrl ? photoSafeExpressionText(e.effect) : e.effect}.`,
     PROP_PRIORITY_RULE,
-    e.text ? `Text: write ONLY "${e.text}" in very large bold round cute Traditional Chinese letters, ${layouts[i][1]}, ${colors[i][1]}, never covering the face. No quote marks, brackets, numbers, captions or any other text. No wrong or garbled characters.` : `No text at all: expression and visual gag alone convey the emotion. No letters, numbers or captions anywhere.`,
+    e.text ? `Text: write ONLY "${e.text}" in very large bold rounded Traditional Chinese letters, ${layouts[i][1]}, ${colors[i][1]}, never covering the face. No quote marks, brackets, numbers, captions or any other text. No wrong or garbled characters.` : `No text at all: expression and visual gag alone convey the emotion. No letters, numbers or captions anywhere.`,
     photoUrl
       ? `The person's face shape, hairstyle and key facial features stay recognizable as in the reference photo within the selected dedicated photo style; the outfit, expression, action and situation change freely. Expression is exaggerated and instantly recognizable while the underlying facial features remain that person's. Framing follows the action: close-up or peeking may crop the body, full-body shows the whole body; face, text and key prop always fully inside the frame with safe margins (LINE maximum 370x320). Unless the action already specifies framing, use a varied angle instead of always front-centered.`
       : `Identity and base outfit stay fixed; expression is exaggerated and instantly recognizable. Framing follows the action: close-up or peeking may crop the body, full-body shows the whole body; face, text and key prop always fully inside the frame with safe margins (LINE maximum 370x320). Unless the action already specifies framing, use a varied angle instead of always front-centered.`,
     SCENE_RULES + ` No frame; only the small props the action needs and the decorative effects above.`,
+    ...(photoUrl && styleKey === "photo_korean" ? [`PHOTOGRAPHIC REALISM (mandatory for this selected style): a photorealistic photograph of that exact same real person, natural adult proportions, real skin texture, individual real hair strands, realistic fabric and natural photographic lighting.`] : []),
     ...(photoUrl ? [`FINAL REMINDER: this sticker shows the same real human person from the attached reference photo, redrawn in the selected dedicated photo style, with that person's recognizable face shape, hairstyle, eyebrows, eyes, nose, mouth and ears; the outfit, expression, action and situation are new.`] : []),
   ].join(" ");
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` };
@@ -1834,6 +1838,9 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, re
   const prompt = (photoUrl ? `${PHOTO_BIBLE} ` : "") +
     `LINE sticker sheet, exactly 12 separate stickers in a 4 columns x 3 rows grid on a pure white #FFFFFF background. ` +
     `PROTAGONIST (must be exactly this): ${subject}. ${photoUrl ? "" : CHARACTER_BIBLE + " "}Style: ${s.prompt}. ${photoUrl ? "This dedicated real-person photo style redraws that exact person in every cell; identity anchors in the first paragraph override every style word." : "Style changes rendering and mood only, never the protagonist species or body plan."} ` +
+    (photoUrl && styleKey === "photo_korean"
+      ? `PHOTOGRAPHIC REALISM (mandatory for this selected style): every cell is a photorealistic photograph of that exact same real person, natural adult head and body proportions, real skin texture, individual real hair strands, realistic clothing fabric and natural photographic lighting, exactly as a real camera photo of that person would look. `
+      : "") +
     (photoUrl
       ? `Identity is fixed in every cell: the same real person's recognizable face shape, hairstyle, eyebrows, eyes, nose, mouth, ears and skin tone as the reference photo, rendered consistently in the selected dedicated photo style. The chosen outfit may replace the reference clothing and stays consistent across the set. `
       : `Identity is fixed in every cell: same face outline, eye and mouth style, body proportions, base outfit, accessories, main colors and line style. `) +
@@ -1842,12 +1849,16 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, re
     (companion ? `; the one exception is the companion or prop "${companion}", which appears in at most 3 cells, each time in a different position (beside, behind, peeking in), secondary to the protagonist, while the other cells show the protagonist alone` : "") +
     `. Peeking and close-up cells may crop the body at the cell edge by design; every other cell keeps the character fully inside its own cell. ` +
     `${SCENE_RULES} No grid lines, no cell borders and no cast shadows; the only extras are one or two small props the assigned action needs plus the assigned deco, and a text bubble, badge, banner or letter shadow only where the assigned text design says so. Outfit and scene elements never decide the expression, pose, gesture or composition. ${PROP_PRIORITY_RULE} ` +
-    `Every cell has exactly its assigned text, in very large bold round cute Traditional Chinese letters that never cover the face, and no other text anywhere: no numbers, captions, scene descriptions or small text, no quote marks around the text. ` +
-    `UNIQUE CELL PLAN (mandatory): each action was chosen from the meaning of its cell text, so act that text out like a mime with a huge readable expression; never use a generic standing pose, never swap actions between cells, and no two cells share the same action, framing, text position, text color, letter effect or deco, so neighboring cells look clearly different at a glance. This plan overrides any pose implied by outfit, scene or companion. ${cellPlan}. ` +
+    `Every cell has exactly its assigned text, in very large bold rounded Traditional Chinese letters that never cover the face, and no other text anywhere: no numbers, captions, scene descriptions or small text, no quote marks around the text. ` +
+    `UNIQUE CELL PLAN (mandatory): each action was chosen from the meaning of its cell text, so ${photoUrl ? "perform that text with a clear readable expression and natural facial muscles" : "act that text out like a mime with a huge readable expression"}; never use a generic standing pose, never swap actions between cells, and no two cells share the same action, framing, text position, text color, letter effect or deco, so neighboring cells look clearly different at a glance. This plan overrides any pose implied by outfit, scene or companion. ${cellPlan}. ` +
     `Texts in cell order, exactly these 12 and nothing else: ${sheetTexts.join(" / ")}. ` +
     `Soft even lighting; ${photoUrl ? "rendering, material and proportions consistent with the selected dedicated photo style in every cell" : "bold clean outlines"}; safe margins in every cell for cropping to LINE sticker size (maximum 370x320); no watermark.` +
+    (photoUrl && styleKey === "photo_korean" ? ` PHOTOGRAPHIC REALISM REMINDER: all 12 cells remain photorealistic photographs of that exact same real person with natural adult proportions and real skin and hair texture.` : "") +
     (photoUrl ? ` FINAL REMINDER: all 12 cells show the same real human person from the attached reference photo, redrawn in the selected dedicated photo style, with that person's recognizable face shape, hairstyle, eyebrows, eyes, nose, mouth and ears in every cell; the outfit, expression, action and situation change.` : "");
   if (photoUrl) {
+    const leaks = ["cartoon","photo-cartoonized","mime","round cute"].filter((w) => prompt.toLowerCase().includes(w));
+    console.log(`[sticker] photo prompt audit style=${styleKey} len=${prompt.length} cartoonLeaks=${leaks.join(",") || "none"}`);
+    if (leaks.length) throw new Error(`照片 prompt 混入卡通字眼（${leaks.join(",")}），已停止生成`);
     console.log(`[sticker] photo mode sheet: relay edits only style=${styleKey}`);
     return relayEditImage(base, apiKey, prompt, "1536x1024", photoUrl, fetchImpl);
   }

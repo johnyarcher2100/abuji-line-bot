@@ -27,6 +27,8 @@ export default async (req) => {
     setId = body.setId;
     const { userId, style, mode } = body;
     // 有照片就鎖真人主角：subject 混入柴犬等舊動物主角一律換掉，絕不帶著動物 prompt 生圖
+    if (String(body.style || "").startsWith("photo_") && !body.photoUrl)
+      throw new Error("真人照片風格缺少參考照片，已停止生成以免生出卡通主角");
     const subject = body.photoUrl ? photoSafeSubject(body.subject) : body.subject;
     if (!setId || !userId || !subject) return new Response("bad request", { status: 400 });
 

@@ -1194,6 +1194,10 @@ function setIdFromEvent(webhookEventId) {
   return `${h.slice(0,8)}-${h.slice(8,12)}-4${h.slice(13,16)}-${((parseInt(h[16],16)&3)|8).toString(16)}${h.slice(17,20)}-${h.slice(20,32)}`;
 }
 async function handleStickerSubject(replyToken, userId, subject, style, context, mode = "single", photoUrl = null, webhookEventId = null) {
+  if (String(style || "").startsWith("photo_") && !photoUrl) {
+    await reply(replyToken, "📸 照片不見了，請重新上傳一張主角照片，我再接著做。", "sticker").catch(() => {});
+    return;
+  }
   // 流程：先在 Supabase 建一筆 generating 紀錄 → 立即回覆「生成中」（避開 reply token 逾時）
   // → 觸發 Netlify Background Function 生圖並存檔（最長 15 分鐘，不會被同步函式 30 秒切斷）
   // → 用戶自己點「🖼️ 我的貼圖」取回，完全不用推播、不浪費推播額度。
@@ -1570,13 +1574,9 @@ export default async (req, context) => {
             ...(prevData.photos || []).filter((p) => p.path !== photoPath)].slice(0, 5);
           const baseData = { ...prevData, photos,
             subject: PHOTO_SUBJECT, photoUrl, photoPath, photoMessageId: event.message.id };
-          if (st?.step === "awaiting_photo" && prevData.style) {
-            await setState(db, uid, "guided", { ...baseData, style: resolveStyleKey(prevData.style, true), step: 1 });
-            await replyMessages(event.replyToken, [{
-              type: "text", text: `📸 收到照片！\n\n${GUIDED_STEPS[1].question}`,
-              quickReply: guidedQuickReply(1),
-            }], false);
-          } else if (st?.step === "awaiting_photo" || st?.step === "awaiting_photo_style") {
+          if (st?.step === "awaiting_photo" || st?.step === "awaiting_photo_style") {
+            // 照片一律重新明確選真人專屬風格：舊的卡通風格預選不得跳過這步，
+            // 否則用戶沒選 Q版/黏土也會被轉成對應真人卡通化風格（2026-12-23 洗歌回報）。
             await setState(db, uid, "awaiting_photo_style", { ...baseData, mode: "set" });
             await replyMessages(event.replyToken, [{
               type: "text", text: "📸 收到照片！先選一個風格（一組 12 張）：",
@@ -2227,22 +2227,13 @@ export default async (req, context) => {
               return;
             }
             const photoUrl2 = await signStickerImage(path2);
-            const base2 = { ...keptStateData(st2?.data || {}),
-              ...(st2?.data?.style ? { style: resolveStyleKey(st2.data.style, true) } : {}), mode: "set",
+            const base2 = { ...keptStateData(st2?.data || {}), mode: "set",
               subject: PHOTO_SUBJECT, photoUrl: photoUrl2, photoPath: path2 };
-            if (!st2?.data?.style) {
-              // 狀態被重啟洗掉風格時先補選，不要默默用預設風格
-              await setState(db, uid2, "awaiting_photo_style", base2, st2);
-              await replyMessages(event.replyToken, [{ type: "text",
-                text: "📸 好，用這張照片！選一個真人照片專屬風格（一組 12 張，保留本人臉型髮型五官）：",
-                quickReply: styleQuickReply(true) }], false);
-              return;
-            }
-            await setState(db, uid2, "guided", { ...base2, step: 1 }, st2);
-            await replyMessages(event.replyToken, [{
-              type: "text", text: `📸 好，用這張照片！\n\n${GUIDED_STEPS[1].question}`,
-              quickReply: guidedQuickReply(1),
-            }], false);
+            // 照片一律明確選真人專屬風格，舊卡通風格預選不跳過（同上）。
+            await setState(db, uid2, "awaiting_photo_style", base2, st2);
+            await replyMessages(event.replyToken, [{ type: "text",
+              text: "📸 好，用這張照片！選一個真人照片專屬風格（一組 12 張，保留本人臉型髮型五官）：",
+              quickReply: styleQuickReply(true) }], false);
           } catch (err) {
             console.error("usephoto failed", err.message);
             await reply(event.replyToken, "📸 照片讀取失敗，請重新上傳。", "sticker");
