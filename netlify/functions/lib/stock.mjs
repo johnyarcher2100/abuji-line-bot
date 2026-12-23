@@ -97,7 +97,8 @@ function preScore(s) {
   return score;
 }
 
-async function fetchUniverse() {
+// includeCode：用戶自選/單檔詳細指定代號時繞過優選初篩門檻（例 2454 本益比60>50 仍可追蹤），優選清單不傳此參數、篩選不變
+async function fetchUniverse(includeCode = null) {
   const [prices, values, revenues, incomes] = await Promise.all([
     getJson(`${TWSE}/exchangeReport/STOCK_DAY_ALL`),
     getJson(`${TWSE}/exchangeReport/BWIBBU_ALL`),
@@ -111,25 +112,30 @@ async function fetchUniverse() {
   const list = [];
   for (const rev of revenues) {
     const industry = String(rev["產業別"] || "").trim();
-    if (!ELECTRONICS.has(industry)) continue;
     const code = String(rev["公司代號"]);
+    const isRequested = includeCode && code === String(includeCode);
+    if (!ELECTRONICS.has(industry) && !isRequested) continue;
     const p = priceMap.get(code), v = valueMap.get(code), inc = incomeMap.get(code);
-    if (!p || !v) continue;
+    if (!p || (!v && !isRequested)) continue;
     const close = num(p.ClosingPrice), tradeValue = num(p.TradeValue) || 0;
-    const pe = num(v.PEratio);
+    const pe = num(v?.PEratio);
     const revYoY = num(rev["營業收入-去年同月增減(%)"]);
     const revCumYoY = num(rev["累計營業收入-前期比較增減(%)"]);
     const incRev = num(inc?.["營業收入"]), incGross = num(inc?.["營業毛利（毛損）淨額"]);
     const grossMargin = incRev && incGross != null ? (incGross / incRev) * 100 : null;
     const epsCum = num(inc?.["基本每股盈餘（元）"]);
-    // 基本門檻：有價、有量、獲利為正、營收未大幅衰退、估值未失控
-    if (!close || tradeValue < 5e7 || !pe || pe < 4 || pe > 50) continue;
-    if ((epsCum ?? 0) <= 0 || (revYoY ?? -99) < -15 || (grossMargin ?? 0) < 12) continue;
+    // 基本門檻（僅優選初篩）：有價、有量、獲利為正、營收未大幅衰退、估值未失控
+    // 自選指定代號只要求有收盤價，其餘數據如實呈現並在風險卡標示（例本益比偏高）
+    if (!close) continue;
+    if (!isRequested) {
+      if (tradeValue < 5e7 || !pe || pe < 4 || pe > 50) continue;
+      if ((epsCum ?? 0) <= 0 || (revYoY ?? -99) < -15 || (grossMargin ?? 0) < 12) continue;
+    }
     list.push({
       code, name: String(p.Name || rev["公司名稱"] || code).trim(), industry,
       date: rocDate(p.Date), close, change: num(p.Change),
       volume: num(p.TradeVolume) || 0, tradeValue,
-      pe, pb: num(v.PBratio), yieldPct: num(v.DividendYield),
+      pe, pb: num(v?.PBratio), yieldPct: num(v?.DividendYield),
       revYoY, revCumYoY, revMonth: String(rev["資料年月"] || ""),
       grossMargin, epsCum,
       finPeriod: inc ? `${Number(inc["年度"]) + 1911}Q${inc["季別"]}累計` : "",
@@ -139,11 +145,11 @@ async function fetchUniverse() {
   const peByIndustry = new Map();
   for (const s of list) {
     if (!peByIndustry.has(s.industry)) peByIndustry.set(s.industry, []);
-    peByIndustry.get(s.industry).push(s.pe);
+    if (s.pe) peByIndustry.get(s.industry).push(s.pe);
   }
   for (const s of list) {
     const arr = peByIndustry.get(s.industry).sort((a, b) => a - b);
-    s.industryPeMedian = arr[Math.floor(arr.length / 2)];
+    s.industryPeMedian = arr.length ? arr[Math.floor(arr.length / 2)] : null;
     s.pre = preScore(s);
   }
   return list.sort((a, b) => b.pre - a.pre);
@@ -227,7 +233,7 @@ export function scoreStock(s) {
   if ((s.volatility ?? 0) > 3.5) tech -= 2; else if ((s.volatility ?? 0) > 2.8) tech -= 1; // 長抱半年扣高波動
   parts.technical = clamp(tech, 0, 15);
   const rel = s.industryPeMedian ? s.pe / s.industryPeMedian : 1;
-  parts.valuation = clamp(15 - Math.max(0, rel - 0.8) * 12 - Math.max(0, s.pe - 30) * 0.3 - Math.max(0, 7 - s.pe) * 1.2, 0, 15); // 本益比過低常是景氣高峰獲利，扣分
+  parts.valuation = s.pe ? clamp(15 - Math.max(0, rel - 0.8) * 12 - Math.max(0, s.pe - 30) * 0.3 - Math.max(0, 7 - s.pe) * 1.2, 0, 15) : 7; // 本益比過低常是景氣高峰獲利，扣分；查無給中性分
   const total = Object.values(parts).reduce((a, b) => a + b, 0);
   return { total: Math.round(total * 10) / 10, parts };
 }
@@ -386,7 +392,7 @@ export async function fetchStockDetail(code) {
   const top = await fetchStockTop10().catch(() => null);
   const hit = top?.list.find((s) => s.code === String(code));
   if (hit) return { stock: hit, date: top.date, news: await fetchStockNews(code, hit.name).catch(() => []) };
-  const universe = await fetchUniverse();
+  const universe = await fetchUniverse(String(code));
   const base = universe.find((s) => s.code === String(code));
   if (!base) return null;
   const [enriched, news] = await Promise.all([
