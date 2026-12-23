@@ -75,10 +75,17 @@ function quickReplyItems(context = "default") {
       { label: "📦 打包區", text: "打包區" }, { label: "🎰 扭蛋機", text: "扭蛋機" }, { label: "📖 貼圖教學", text: "貼圖教學" },
     ],
     life: [
-      { label: "📈 找股票", text: "找股票" }, { label: "🅿️ 找停車", text: "找停車" },
+      { label: "📈 找股票", text: "找股票" }, { label: "➕ 新增追蹤", text: "新增追蹤" },
+      { label: "🅿️ 找停車", text: "找停車" },
       { label: "🏞️ 找景點", text: "找景點" }, { label: "🚛 垃圾車", text: "垃圾車" },
       { label: "🏠 法拍屋", text: "法拍屋" }, { label: "🎬 電影情報站", text: "電影情報站" },
       { label: "📊 我的追蹤", text: "我的追蹤" },
+    ],
+    stock: [
+      { label: "📈 股票優選", text: "找股票" }, { label: "➕ 新增追蹤", text: "新增追蹤" },
+      { label: "📊 我的追蹤", text: "我的追蹤" }, { label: "🅿️ 找停車", text: "找停車" },
+      { label: "🏞️ 找景點", text: "找景點" }, { label: "🚛 垃圾車", text: "垃圾車" },
+      { label: "🏠 法拍屋", text: "法拍屋" }, { label: "🎬 電影情報站", text: "電影情報站" },
     ],
     travel: [
       { label: "🔥 熱門影片", text: "熱門影片" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "🏕️ 露營趣", text: "露營趣" },
@@ -363,10 +370,10 @@ async function handleStockTop10(replyToken, userId) {
     await replyMessages(replyToken, [
       { type: "text", text: `📈 股票優選10檔（台灣電子股・半年觀察・成本20萬換算）\n資料日 ${data.date}，自 ${data.universeCount} 檔電子股依營收/EPS毛利/法人/技術/估值評分排序，前2名金色優選。卡片只看關鍵數據，點「🔍 詳細分析」展開單股10張細節。\n${STOCK_DISCLAIMER}` },
       stockFlex(data, watch),
-    ], "life");
+    ], "stock");
   } catch (e) {
     console.error("stock top10 failed", e.message);
-    await reply(replyToken, "📈 股票資料暫時查不到（資料源忙碌），請稍後再試。", "life");
+    await reply(replyToken, "📈 股票資料暫時查不到（資料源忙碌），請稍後再試。", "stock");
   }
 }
 async function handleStockWatchList(replyToken, userId) {
@@ -375,17 +382,17 @@ async function handleStockWatchList(replyToken, userId) {
     const prev = await getState(db, userId).catch(() => null);
     const list = prev?.data?.stockWatch || [];
     if (!list.length) {
-      await reply(replyToken, "📊 你還沒追蹤任何股票。點「📈 找股票」挑一檔按「📌 追蹤這檔」，或打「查股票2330」看單檔，就從追蹤那天價格開始算效益。", "life");
+      await reply(replyToken, "📊 你還沒追蹤任何股票。點「➕ 新增追蹤」輸入代號，或點「📈 找股票」挑一檔按「📌 追蹤這檔」，就從追蹤那天價格開始算效益。", "stock");
       return;
     }
     const prices = await fetchCurrentPrices(list.map((w) => w.code));
     await replyMessages(replyToken, [
       { type: "text", text: `📊 我的追蹤（${list.length}/12）\n${STOCK_DISCLAIMER}` },
       watchFlex(list, prices),
-    ], "life");
+    ], "stock");
   } catch (e) {
     console.error("stock watch failed", e.message);
-    await reply(replyToken, "📊 追蹤清單暫時查不到，請稍後再試。", "life");
+    await reply(replyToken, "📊 追蹤清單暫時查不到，請稍後再試。", "stock");
   }
 }
 async function handleStockPostback(replyToken, userId, data) {
@@ -397,14 +404,14 @@ async function handleStockPostback(replyToken, userId, data) {
       const code = data.split(":")[2];
       const detail = await fetchStockDetail(code);
       if (!detail) {
-        await reply(replyToken, `🔍 ${code} 目前不在電子股觀察範圍（或資料查無），點「📈 找股票」看今日10檔，或打「查股票」加代號（例：查股票2330）。`, "life");
+        await reply(replyToken, `🔍 ${code} 目前不在電子股觀察範圍（或資料查無），點「📈 找股票」看今日10檔，或打「查股票」加代號（例：查股票2330）。`, "stock");
         return;
       }
       const w = list.find((x) => x.code === code) || null;
       await replyMessages(replyToken, [
         { type: "text", text: `🔍 ${detail.stock.name} ${code} 詳細分析（10張往右滑）\n${STOCK_DISCLAIMER}` },
         stockDetailFlex(detail.stock, detail.date, w, detail.news || []),
-      ], "life");
+      ], "stock");
       return;
     }
     if (data.startsWith("stock:track:")) {
@@ -412,35 +419,104 @@ async function handleStockPostback(replyToken, userId, data) {
       const name = decodeURIComponent(nameEnc || code);
       if (list.some((w) => w.code === code)) {
         const w = list.find((x) => x.code === code);
-        await reply(replyToken, `📌 ${name} ${code} 已在追蹤中（起點 ${w.startDate}・${w.startPrice} 元），不重設起點。點「📊 我的追蹤」看效益。`, "life");
+        await reply(replyToken, `📌 ${name} ${code} 已在追蹤中（起點 ${w.startDate}・${w.startPrice} 元），不重設起點。點「📊 我的追蹤」看效益。`, "stock");
         return;
       }
       if (list.length >= 12) {
-        await reply(replyToken, "📊 追蹤已滿 12 檔，先取消一檔再加入。", "life");
+        await reply(replyToken, "📊 追蹤已滿 12 檔，先取消一檔再加入。", "stock");
         return;
       }
       if (!code || !(Number(price) > 0) || !date) {
-        await reply(replyToken, "📌 這張卡的價格資料不完整，請點「📈 找股票」重新挑一檔追蹤。", "life");
+        await reply(replyToken, "📌 這張卡的價格資料不完整，請點「📈 找股票」重新挑一檔追蹤。", "stock");
         return;
       }
       list.push({ code, name, startPrice: Number(price), startDate: date });
       await setState(db, userId, prev?.step || "idle", { ...(prev?.data || {}), stockWatch: list }, prev);
-      await reply(replyToken, `📌 已追蹤 ${name} ${code}，起點 ${date}・${price} 元（${list.length}/12）。之後每天看優選會顯示追蹤以來效益。`, "life");
+      await reply(replyToken, `📌 已追蹤 ${name} ${code}，起點 ${date}・${price} 元（${list.length}/12）。之後每天看優選會顯示追蹤以來效益。`, "stock");
       return;
     }
     if (data.startsWith("stock:untrack:")) {
       const code = data.split(":")[2];
       if (!list.some((w) => w.code === code)) {
-        await reply(replyToken, `📊 ${code} 本來就不在追蹤清單（目前 ${list.length}/12）。`, "life");
+        await reply(replyToken, `📊 ${code} 本來就不在追蹤清單（目前 ${list.length}/12）。`, "stock");
         return;
       }
       const next = list.filter((w) => w.code !== code);
       await setState(db, userId, prev?.step || "idle", { ...(prev?.data || {}), stockWatch: next }, prev);
-      await reply(replyToken, `🗑️ 已取消追蹤 ${code}（剩 ${next.length}/12）。`, "life");
+      await reply(replyToken, `🗑️ 已取消追蹤 ${code}（剩 ${next.length}/12）。`, "stock");
     }
   } catch (e) {
     console.error("stock postback failed", e.message);
-    await reply(replyToken, "📈 追蹤操作失敗，請稍後再試。", "life");
+    await reply(replyToken, "📈 追蹤操作失敗，請稍後再試。", "stock");
+  }
+}
+
+// ➕ 新增追蹤簡易流程：點 QR → 引導輸入代號 → 輸入即加入追蹤並展開詳細
+function stockAddQuickReply() {
+  return { items: [
+    { type: "action", action: { type: "message", label: "2330 台積電", text: "2330" } },
+    { type: "action", action: { type: "message", label: "2317 鴻海", text: "2317" } },
+    { type: "action", action: { type: "message", label: "2454 聯發科", text: "2454" } },
+    { type: "action", action: { type: "message", label: "📈 股票優選", text: "找股票" } },
+    { type: "action", action: { type: "message", label: "📊 我的追蹤", text: "我的追蹤" } },
+    { type: "action", action: { type: "message", label: "❌ 取消", text: "取消" } },
+  ]};
+}
+async function handleStockAddEntry(replyToken, userId) {
+  try {
+    const db = getClient();
+    const prev = await getState(db, userId).catch(() => null);
+    const list = prev?.data?.stockWatch || [];
+    if (list.length >= 12) {
+      await reply(replyToken, "📊 追蹤已滿 12 檔，先到「📊 我的追蹤」取消一檔，再新增。", "stock");
+      return;
+    }
+    await setState(db, userId, "awaiting_stock_code",
+      { ...(prev?.data || {}), stockAwaitUntil: Date.now() + 10 * 60 * 1000 }, prev);
+    await replyMessages(replyToken, [{ type: "text",
+      text: `➕ 新增追蹤（目前 ${list.length}/12）\n直接輸入股票代號就好，例：2330\n輸入後自動加入追蹤，並展開詳細分析。\n也可以點下方範例，或先看「📈 股票優選」挑一檔。`,
+      quickReply: stockAddQuickReply() }], false);
+  } catch (e) {
+    console.error("stock add entry failed", e.message);
+    await reply(replyToken, "➕ 新增追蹤暫時無法開啟，請稍後再試。", "stock");
+  }
+}
+async function handleStockAddCode(replyToken, userId, code) {
+  try {
+    const db = getClient();
+    const prev = await getState(db, userId).catch(() => null);
+    const list = [...(prev?.data?.stockWatch || [])];
+    const detail = await fetchStockDetail(code);
+    if (!detail) {
+      // 查無保留等待，讓用戶直接改輸入另一組代號，不用重走流程
+      await replyMessages(replyToken, [{ type: "text",
+        text: `🔍 ${code} 查無或不在電子股觀察範圍，請確認代號再輸入一次（例：2330），或點「❌ 取消」。`,
+        quickReply: stockAddQuickReply() }], false);
+      return;
+    }
+    const st = detail.stock;
+    let note;
+    let w = list.find((x) => x.code === code) || null;
+    if (w) {
+      note = `📌 ${st.name} ${code} 已在追蹤中（起點 ${w.startDate}・${w.startPrice} 元），不重設起點。`;
+    } else if (list.length >= 12) {
+      note = `📊 追蹤已滿 12 檔，${st.name} ${code} 先給你看詳細，取消一檔後可再加入。`;
+    } else if (!(Number(st.close) > 0) || !detail.date) {
+      note = `📌 ${st.name} ${code} 價格資料不完整，暫未加入追蹤，先看詳細分析。`;
+    } else {
+      w = { code, name: st.name, startPrice: Number(st.close), startDate: detail.date };
+      list.push(w);
+      note = `📌 已新增追蹤 ${st.name} ${code}，起點 ${detail.date}・${st.close} 元（${list.length}/12）。之後每天看優選會顯示追蹤以來效益。`;
+    }
+    const { stockAwaitUntil, ...restData } = prev?.data || {};
+    await setState(db, userId, "idle", { ...restData, stockWatch: list }, prev);
+    await replyMessages(replyToken, [
+      { type: "text", text: `${note}\n🔍 詳細分析（10張往右滑）\n${STOCK_DISCLAIMER}` },
+      stockDetailFlex(st, detail.date, w, detail.news || []),
+    ], "stock");
+  } catch (e) {
+    console.error("stock add code failed", e.message);
+    await reply(replyToken, "➕ 新增追蹤失敗，請稍後再試。", "stock");
   }
 }
 async function handleStickerEntry(replyToken, userId) {
@@ -1614,16 +1690,16 @@ export default async (req, context) => {
         const userId = event.source?.userId || "";
         const rawText = normalize(event.message.text);
         // 選單/功能指令優先於所有等待狀態：先清掉位置意圖，避免之後傳位置被舊意圖誤判
-        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院","扭蛋機","扭蛋","抽扭蛋","我的收藏","收藏","開啟扭蛋","關閉扭蛋","扭蛋管理","法拍屋","法拍","找法拍","找股票","股票優選","股票","優選10檔","我的追蹤","追蹤清單"];
+        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院","扭蛋機","扭蛋","抽扭蛋","我的收藏","收藏","開啟扭蛋","關閉扭蛋","扭蛋管理","法拍屋","法拍","找法拍","找股票","股票優選","股票","優選10檔","我的追蹤","追蹤清單","新增追蹤","加追蹤"];
         const isMenuCommand = MENU_COMMANDS.includes(rawText) || /^(?:查股票|股票)\s*[0-9]{4,6}[A-Z]?$/i.test(rawText);
         if (isMenuCommand && userId) {
           // 選單指令優先於所有等待：清位置意圖/垃圾車/貼圖自訂等待與密碼等待，
           // 避免之後的文字或位置被舊等待誤判（pack/photos/已存住址保留）。
           try { const db=getClient(); const [prev,u0]=await Promise.all([getState(db,userId).catch(()=>null),getUser(db,userId).catch(()=>null)]);
             const locCmd = ["找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","附近電影院","電影院","找電影院","垃圾車","換住址","法拍屋","法拍","找法拍"].includes(rawText);
-            if (prev && (prev.data?.locIntent || prev.data?.garbageAwait || prev.data?.gachaAdminAwait || ["awaiting_custom","awaiting_subject"].includes(prev.step))) {
-              await setState(db,userId,["awaiting_custom","awaiting_subject"].includes(prev.step)?"idle":(prev.step||"idle"),
-                {...(prev.data||{}),locIntent:locCmd?(prev.data?.locIntent||null):null,garbageAwait:false,gachaAdminAwait:null});
+            if (prev && (prev.data?.locIntent || prev.data?.garbageAwait || prev.data?.gachaAdminAwait || ["awaiting_custom","awaiting_subject","awaiting_stock_code"].includes(prev.step))) {
+              await setState(db,userId,["awaiting_custom","awaiting_subject","awaiting_stock_code"].includes(prev.step)?"idle":(prev.step||"idle"),
+                {...(prev.data||{}),locIntent:locCmd?(prev.data?.locIntent||null):null,garbageAwait:false,gachaAdminAwait:null,stockAwaitUntil:null});
             }
             if (rawText !== "管理者" && isAwaitingAdmin(u0)) await clearAwaitingAdmin(db,userId).catch(()=>{});
             if (!["coupon","Coupon","COUPON","優惠券"].includes(rawText) && isAwaiting(u0)) await upsertUser(db,userId,{awaiting_until:null}).catch(()=>{});
@@ -1722,6 +1798,20 @@ export default async (req, context) => {
           await handleStockTop10(event.replyToken, userId);
           return;
         }
+        if (["新增追蹤", "加追蹤"].includes(rawText) && userId) {
+          await handleStockAddEntry(event.replyToken, userId);
+          return;
+        }
+        // 新增追蹤等待中：純代號直接加入；打錯保留等待引導重輸（選單指令已在上方優先處理）
+        if (userId && /^[0-9]{4,6}[A-Za-z]?$/.test(rawText)) {
+          try {
+            const stA = await getState(getClient(), userId).catch(() => null);
+            if (stA?.step === "awaiting_stock_code" && (stA.data?.stockAwaitUntil || 0) > Date.now()) {
+              await handleStockAddCode(event.replyToken, userId, rawText.toUpperCase());
+              return;
+            }
+          } catch {}
+        }
         const stockCodeMatch = rawText.match(/^(?:查股票|股票)\s*([0-9]{4,6}[A-Z]?)$/i);
         if (stockCodeMatch && userId) {
           await handleStockPostback(event.replyToken, userId, `stock:detail:${stockCodeMatch[1].toUpperCase()}`);
@@ -1744,6 +1834,18 @@ export default async (req, context) => {
             }
           } catch(e){ console.error("garbage failed",e.message); await reply(event.replyToken,"🚛 垃圾車查詢失敗，請稍後再試。","life"); }
           return;
+        }
+        // 新增追蹤等待中輸入非代號：引導重輸，不落入密碼/AI（問句除外，讓 AI 回答）
+        if (userId && !isQuestionLike(rawText)) {
+          try {
+            const stA = await getState(getClient(), userId).catch(() => null);
+            if (stA?.step === "awaiting_stock_code" && (stA.data?.stockAwaitUntil || 0) > Date.now()) {
+              await replyMessages(event.replyToken, [{ type: "text",
+                text: "➕ 請輸入股票代號（4-6 碼數字，例：2330），或點下方範例；不想加了點「❌ 取消」。",
+                quickReply: stockAddQuickReply() }], false);
+              return;
+            }
+          } catch {}
         }
         // 管理者入口：輸入管理密碼後給後台連結
         if (rawText === "管理者" && userId) {
@@ -2002,7 +2104,7 @@ export default async (req, context) => {
         if (data === "切換到生活助手") {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
             if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null},prev); } catch {}
-          await reply(event.replyToken, "🏞️ 生活助手：找股票（電子股優選10檔+追蹤效益，打「查股票2330」看單檔）、找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、法拍屋（預計開拍+透天成交參考）、電影情報站（票房/附近影院）。", "life");
+          await reply(event.replyToken, "🏞️ 生活助手：找股票（電子股優選10檔，點「➕ 新增追蹤」輸入代號加入追蹤）、找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、法拍屋（預計開拍+透天成交參考）、電影情報站（票房/附近影院）。", "life");
           return;
         }
         if (data === "切換到旅遊頻道") {
