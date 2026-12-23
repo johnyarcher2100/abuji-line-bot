@@ -434,6 +434,65 @@ const titleRow = (title, s, titleSize = "xl") => ({
   ],
 });
 
+// 整體美感：仿評分徽章的柔和底色＋淡邊框＋大圓角，關鍵數字一律大字，
+// 一般判讀收進色塊分區，避免整卡都是同大小文字、重點被淹沒。
+const THEMES = {
+  orange: { bg: "#FFF3E0", border: "#FFCC80", label: "#E65100", value: "#D84315" },
+  purple: { bg: "#F3E5F5", border: "#CE93D8", label: "#6A1B9A", value: "#6A1B9A" },
+  blue: { bg: "#E3F2FD", border: "#90CAF9", label: "#1565C0", value: "#0D47A1" },
+  green: { bg: "#E8F5E9", border: "#A5D6A7", label: "#2E7D32", value: "#1B5E20" },
+  red: { bg: "#FFEBEE", border: "#EF9A9A", label: "#C62828", value: "#B71C1C" },
+  gray: { bg: "#F5F5F5", border: "#E0E0E0", label: "#616161", value: "#212121" },
+  gold: { bg: "#FFF8E1", border: "#FFE082", label: "#B8860B", value: "#8D6E00" },
+};
+// 單一關鍵數字徽章：小標籤＋大字數值（＋可選小字補充），可並排兩個
+const metricBadge = (label, value, theme = THEMES.orange, { valueSize = "xl", sub = null, flex = 1 } = {}) => ({
+  type: "box", layout: "vertical", flex, spacing: "none",
+  backgroundColor: theme.bg, borderColor: theme.border, borderWidth: "1px",
+  cornerRadius: "lg", paddingAll: "10px", paddingStart: "12px", paddingEnd: "12px",
+  contents: [
+    text(label, { size: "xxs", weight: "bold", color: theme.label, align: "center" }),
+    text(value, { size: valueSize, weight: "bold", color: theme.value, align: "center" }),
+    ...(sub ? [text(sub, { size: "xxs", color: "#757575", align: "center" })] : []),
+  ],
+});
+const metricRow = (...badges) => ({
+  type: "box", layout: "horizontal", spacing: "sm", margin: "sm", contents: badges,
+});
+// 色塊資訊列：粗體小標籤在上、內容在下，用底色把每一面向切開
+const infoPanel = (label, body, theme = THEMES.gray, { bodyColor = "#212121", bodySize = "sm", bodyWeight = null } = {}) => ({
+  type: "box", layout: "vertical", spacing: "xs", margin: "sm",
+  backgroundColor: theme.bg, borderColor: theme.border, borderWidth: "1px",
+  cornerRadius: "lg", paddingAll: "10px", paddingStart: "12px", paddingEnd: "12px",
+  contents: [
+    text(label, { size: "xs", weight: "bold", color: theme.label }),
+    text(body, { size: bodySize, color: bodyColor, ...(bodyWeight ? { weight: bodyWeight } : {}) }),
+  ],
+});
+// 價格列：收盤價大徽章＋20萬可買股數徽章並排（簡卡與詳細總覽共用）
+const priceRow = (s) => metricRow(
+  metricBadge("💰 收盤價", `${fmt(s.close, s.close >= 100 ? 0 : 1)} 元`, THEMES.orange, { valueSize: "xxl" }),
+  metricBadge("20萬約可買", `${s.sharesForBudget.toLocaleString("zh-TW")} 股`, THEMES.gray, { valueSize: "xl", sub: "零股換算" }),
+);
+// 觀察買進區：紫色大徽章，簡卡第二重點、不可忽視
+const buyZonePanel = (s) => ({
+  type: "box", layout: "vertical", spacing: "none", margin: "sm",
+  backgroundColor: THEMES.purple.bg, borderColor: THEMES.purple.border, borderWidth: "1px",
+  cornerRadius: "lg", paddingAll: "10px", paddingStart: "12px", paddingEnd: "12px",
+  contents: [
+    text("🎯 觀察買進區", { size: "xs", weight: "bold", color: THEMES.purple.label, align: "center" }),
+    text(`${fmt(s.buyZone[0], 1)}–${fmt(s.buyZone[1], 1)} 元`, { size: "xl", weight: "bold", color: THEMES.purple.value, align: "center" }),
+    ...(s.buyNote ? [text(s.buyNote.replace(/^[（(]|[）)]$/g, ""), { size: "xxs", color: "#757575", align: "center" })] : []),
+  ],
+});
+// 追蹤以來效益：漲紅跌綠柔和底色面板
+const sincePanel = (since, startPrice, startDate) => infoPanel(
+  "📌 追蹤以來",
+  `${signed(since)}%（起點 ${fmt(startPrice, 1)} 元・${startDate}）`,
+  since >= 0 ? THEMES.red : THEMES.green,
+  { bodySize: "md", bodyWeight: "bold", bodyColor: since >= 0 ? "#C62828" : "#2E7D32" },
+);
+
 export function stockFlex(data, watch = {}) {
   return {
     type: "flex",
@@ -451,16 +510,19 @@ export function stockFlex(data, watch = {}) {
               { size: "sm", weight: "bold", color: s.pick ? "#B8860B" : "#555555" }),
             titleRow(`${s.name} ${s.code}`, s),
             text(`${s.industry}・${data.date} 收盤`, { size: "xs", color: "#888888" }),
-            text(`💰 ${fmt(s.close, s.close >= 100 ? 0 : 1)} 元`, { size: "xxl", weight: "bold", color: "#D84315" }),
-            text(`20萬約可買 ${s.sharesForBudget.toLocaleString("zh-TW")} 股（零股）`, { size: "sm", weight: "bold" }),
-            ...(since != null ? [text(`📌 追蹤以來 ${signed(since)}%（起點 ${fmt(w.startPrice, 1)} 元・${w.startDate}）`,
-              { size: "sm", weight: "bold", color: since >= 0 ? "#C62828" : "#2E7D32" })] : []),
-            { type: "separator", margin: "md" },
-            // 平常只看關鍵數據，細節點「詳細分析」展開單股10張輪播
-            text(`🧾 獲利：季EPS ${fmt(s.epsQuarter, 2)} 元（年增 ${signed(s.epsQuarterYoY, 0)}%）・毛利率 ${fmt(s.grossMarginQ ?? s.grossMargin)}%`, { size: "sm" }),
-            text(`🏦 法人近${s.instDays || 5}日：合計 ${lots(s.inst5Total)}（外資 ${lots(s.inst5?.foreign)}・投信 ${lots(s.inst5?.trust)}）`, { size: "sm" }),
-            text(`🚀 半年動能：${s.momentum}`, { size: "sm", color: "#2E7D32" }),
-            text(`🎯 觀察買進區：${fmt(s.buyZone[0], 1)}–${fmt(s.buyZone[1], 1)} 元${s.buyNote || ""}`, { size: "md", weight: "bold", color: "#6A1B9A" }),
+            priceRow(s),
+            ...(since != null ? [sincePanel(since, w.startPrice, w.startDate)] : []),
+            // 平常只看關鍵數據，細節點「詳細分析」展開單股10張輪播；
+            // 獲利/法人數字徽章化並排，動能色塊、買進區紫色大徽章
+            metricRow(
+              metricBadge("🧾 季EPS年增", `${signed(s.epsQuarterYoY, 0)}%`, THEMES.green,
+                { sub: `季EPS ${fmt(s.epsQuarter, 2)} 元・毛利率 ${fmt(s.grossMarginQ ?? s.grossMargin)}%` }),
+              metricBadge(`🏦 法人近${s.instDays || 5}日`, lots(s.inst5Total),
+                (s.inst5Total ?? 0) >= 0 ? THEMES.red : THEMES.green,
+                { sub: `外資 ${lots(s.inst5?.foreign)}・投信 ${lots(s.inst5?.trust)}` }),
+            ),
+            infoPanel("🚀 半年動能", s.momentum, THEMES.green, { bodyColor: "#2E7D32" }),
+            buyZonePanel(s),
           ] },
           footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
             { type: "button", style: "primary", color: "#D84315",
@@ -523,20 +585,23 @@ export function stockDetailFlex(s, date, watchEntry = null, news = []) {
   const pickNews = (n) => assignments[n] || [];
   const newsBlock = (n) => {
     const picked = pickNews(n);
-    if (!picked.length) return [
-      { type: "separator", margin: "md" },
-      text("📰 相關新聞：近期查無", { size: "xs", color: "#888888" }),
-    ];
-    return [
-      { type: "separator", margin: "md" },
-      text("📰 相關新聞（點標題看原文）", { size: "xs", weight: "bold", color: "#1565C0" }),
-      ...picked.flatMap((x) => [
-        { type: "text", wrap: true, size: "sm", color: "#1565C0",
-          text: `・${x.title.length > 44 ? x.title.slice(0, 44) + "…" : x.title}`,
-          action: { type: "uri", label: "看原文", uri: x.link } },
-        text(`　${x.source}${x.date ? "・" + x.date : ""}`, { size: "xxs", color: "#999999" }),
-      ]),
-    ];
+    // 新聞收進藍色色塊，與判讀內容切開，標題仍可點開原文
+    return [{
+      type: "box", layout: "vertical", spacing: "xs", margin: "md",
+      backgroundColor: THEMES.blue.bg, borderColor: THEMES.blue.border, borderWidth: "1px",
+      cornerRadius: "lg", paddingAll: "10px", paddingStart: "12px", paddingEnd: "12px",
+      contents: !picked.length
+        ? [text("📰 相關新聞：近期查無", { size: "xs", color: "#888888" })]
+        : [
+          text("📰 相關新聞（點標題看原文）", { size: "xs", weight: "bold", color: "#1565C0" }),
+          ...picked.flatMap((x) => [
+            { type: "text", wrap: true, size: "sm", color: "#1565C0",
+              text: `・${x.title.length > 44 ? x.title.slice(0, 44) + "…" : x.title}`,
+              action: { type: "uri", label: "看原文", uri: x.link } },
+            text(`　${x.source}${x.date ? "・" + x.date : ""}`, { size: "xxs", color: "#999999" }),
+          ]),
+        ],
+    }];
   };
   // 每張卡底部都有導航列：看到任何一張都能直接跳回優選或我的追蹤，不用滑回最前/最後
   const navRow = { type: "box", layout: "horizontal", spacing: "sm", contents: [
@@ -569,17 +634,25 @@ export function stockDetailFlex(s, date, watchEntry = null, news = []) {
     contents: { type: "carousel", contents: [
       card(1, "🏆 總覽與評分", [
         text(`${s.industry}・${date || s.date} 收盤`, { size: "sm", color: "#555555" }),
-        text(`💰 ${fmt(s.close, s.close >= 100 ? 0 : 1)} 元`, { size: "xxl", weight: "bold", color: "#D84315" }),
-        text(`20萬約可買 ${s.sharesForBudget.toLocaleString("zh-TW")} 股（零股）`, { size: "sm", weight: "bold" }),
-        ...(since != null ? [text(`📌 追蹤以來 ${signed(since)}%（起點 ${fmt(watchEntry.startPrice, 1)} 元・${watchEntry.startDate}）`,
-          { size: "sm", weight: "bold", color: since >= 0 ? "#C62828" : "#2E7D32" })] : []),
-        text(`評分拆解：營收 ${fmt(p.revenue)}/25・獲利 ${fmt(p.profit)}/25`, { size: "sm", weight: "bold" }),
-        text(`法人 ${fmt(p.institutional)}/20・技術 ${fmt(p.technical)}/15・估值 ${fmt(p.valuation)}/15`, { size: "sm" }),
-        ...(byRatio.length ? [text(`最強：${byRatio[0][0]}；相對弱：${byRatio[byRatio.length - 1][0]}。半年觀察先看弱項是否改善。`, { size: "sm" })] : []),
+        priceRow(s),
+        ...(since != null ? [sincePanel(since, watchEntry.startPrice, watchEntry.startDate)] : []),
+        text("評分拆解", { size: "xs", weight: "bold", color: "#B8860B", margin: "md" }),
+        metricRow(
+          metricBadge("營收", `${fmt(p.revenue)}/25`, THEMES.gold, { valueSize: "lg" }),
+          metricBadge("獲利", `${fmt(p.profit)}/25`, THEMES.gold, { valueSize: "lg" }),
+          metricBadge("法人", `${fmt(p.institutional)}/20`, THEMES.gold, { valueSize: "lg" }),
+        ),
+        metricRow(
+          metricBadge("技術", `${fmt(p.technical)}/15`, THEMES.gold, { valueSize: "lg" }),
+          metricBadge("估值", `${fmt(p.valuation)}/15`, THEMES.gold, { valueSize: "lg" }),
+        ),
+        ...(byRatio.length ? [infoPanel("判讀", `最強：${byRatio[0][0]}；相對弱：${byRatio[byRatio.length - 1][0]}。半年觀察先看弱項是否改善。`, THEMES.gray)] : []),
       ]),
       card(2, "📈 營收", [
-        text(`月營收年增 ${signed(s.revYoY)}%`, { size: "lg", weight: "bold" }),
-        text(`累計營收年增 ${signed(s.revCumYoY)}%`, { size: "md" }),
+        metricRow(
+          metricBadge("月營收年增", `${signed(s.revYoY)}%`, (s.revYoY ?? 0) >= 0 ? THEMES.red : THEMES.green, { valueSize: "xxl" }),
+          metricBadge("累計營收年增", `${signed(s.revCumYoY)}%`, THEMES.gray),
+        ),
         text(`資料年月：${s.revMonth || "查無"}（TWSE 月營收）`, { size: "sm", color: "#555555" }),
         text((s.revYoY ?? 0) >= 20 ? "營收動能強勁，訂單能見度佳" : (s.revYoY ?? 0) >= 0 ? "營收維持成長" : "營收年增轉負，需留意訂單是否轉弱", { size: "sm" }),
         text(s.revYoY != null && s.revCumYoY != null
@@ -588,16 +661,20 @@ export function stockDetailFlex(s, date, watchEntry = null, news = []) {
         text("每月10日前公布上月營收，是半年追蹤的第一個驗證點。", { size: "xs", color: "#888888" }),
       ]),
       card(3, "🧾 EPS 獲利", [
-        text(`季EPS ${fmt(s.epsQuarter, 2)} 元`, { size: "lg", weight: "bold" }),
-        text(`季EPS年增 ${signed(s.epsQuarterYoY, 0)}%`, { size: "md" }),
+        metricRow(
+          metricBadge("季EPS", `${fmt(s.epsQuarter, 2)} 元`, THEMES.green, { valueSize: "xxl" }),
+          metricBadge("季EPS年增", `${signed(s.epsQuarterYoY, 0)}%`, (s.epsQuarterYoY ?? 0) >= 0 ? THEMES.red : THEMES.green),
+        ),
         text(`累計EPS ${fmt(s.epsCum, 2)} 元（${s.finPeriod || "查無"}）`, { size: "sm" }),
         text(`財報季別：${s.finQuarter || "查無"}`, { size: "sm", color: "#555555" }),
         text((s.epsQuarterYoY ?? 0) >= 20 ? "獲利成長明顯，營收有轉成盈餘" : (s.epsQuarterYoY ?? 0) >= 0 ? "獲利小幅成長" : "獲利衰退，留意成本或業外影響", { size: "sm" }),
         text("季EPS年增若連兩季轉負，半年持有邏輯要重新評估。", { size: "xs", color: "#888888" }),
       ]),
       card(4, "🏭 毛利率趨勢", [
-        text(`單季毛利率 ${fmt(s.grossMarginQ ?? s.grossMargin)}%`, { size: "lg", weight: "bold" }),
-        text(`較去年同季 ${signed(s.grossMarginDelta)} 個百分點`, { size: "md" }),
+        metricRow(
+          metricBadge("單季毛利率", `${fmt(s.grossMarginQ ?? s.grossMargin)}%`, THEMES.green, { valueSize: "xxl" }),
+          metricBadge("較去年同季", `${signed(s.grossMarginDelta)} 點`, (s.grossMarginDelta ?? 0) >= 0 ? THEMES.red : THEMES.green, { sub: "個百分點" }),
+        ),
         text(`單季營業利益率 ${fmt(s.opMarginQ)}%`, { size: "sm" }),
         text(`累計毛利率 ${fmt(s.grossMargin)}%（${s.finPeriod || "查無"}）`, { size: "sm", color: "#555555" }),
         text((s.grossMarginQ ?? s.grossMargin ?? 0) >= 40 ? "高毛利，產品競爭力或定價能力強"
@@ -606,10 +683,13 @@ export function stockDetailFlex(s, date, watchEntry = null, news = []) {
           : (s.grossMarginDelta ?? 0) < -1 ? "毛利率下滑，留意價格競爭或成本上升" : "毛利率大致持平", { size: "sm" }),
       ]),
       card(5, `🏦 法人近${s.instDays || 5}日`, [
-        text(`合計 ${lots(s.inst5Total)}`, { size: "lg", weight: "bold", color: (s.inst5Total ?? 0) >= 0 ? "#C62828" : "#2E7D32" }),
-        text(`外資 ${lots(s.inst5?.foreign)}`, { size: "md" }),
-        text(`投信 ${lots(s.inst5?.trust)}`, { size: "md" }),
-        text(`自營商 ${lots(s.inst5?.dealer)}`, { size: "md" }),
+        metricRow(metricBadge("三大法人合計", lots(s.inst5Total),
+          (s.inst5Total ?? 0) >= 0 ? THEMES.red : THEMES.green, { valueSize: "xxl" })),
+        metricRow(
+          metricBadge("外資", lots(s.inst5?.foreign), THEMES.blue, { valueSize: "lg" }),
+          metricBadge("投信", lots(s.inst5?.trust), THEMES.blue, { valueSize: "lg" }),
+          metricBadge("自營商", lots(s.inst5?.dealer), THEMES.blue, { valueSize: "lg" }),
+        ),
         ...(instRatio != null ? [text(`法人淨買約佔近5日成交量 ${signed(instRatio)}%`, { size: "sm" })] : []),
         text((s.inst5?.foreign ?? 0) > 0 && (s.inst5?.trust ?? 0) > 0 ? "外資投信同步買超，籌碼面偏多"
           : (s.inst5?.foreign ?? 0) < 0 && (s.inst5?.trust ?? 0) < 0 ? "外資投信同步賣超，籌碼面偏空"
@@ -617,37 +697,47 @@ export function stockDetailFlex(s, date, watchEntry = null, news = []) {
         text("正數為買超、負數為賣超（FinMind 三大法人）", { size: "xs", color: "#888888" }),
       ]),
       card(6, "📊 技術面", [
-        text(`MA20 ${fmt(s.ma20, 0)}・MA60 ${fmt(s.ma60, 0)}`, { size: "md", weight: "bold" }),
-        text(s.ma20 && s.ma60 ? (s.ma20 > s.ma60 ? "均線多頭排列，中期趨勢向上" : "均線空頭排列，中期趨勢向下") : "均線查無", { size: "sm" }),
-        text(`現價距 MA20 ${signed(distMa20)}%・距 MA60 ${signed(distMa60)}%`, { size: "sm" }),
-        text(`RSI ${fmt(s.rsi, 0)}${(s.rsi ?? 0) > 75 ? "（偏熱，追高風險）" : (s.rsi ?? 99) < 32 ? "（偏冷，弱勢整理）" : "（中性區間）"}`, { size: "md" }),
-        text(`量比 ${fmt(s.volumeRatio, 2)}${(s.volumeRatio ?? 0) >= 1.1 ? "（量能放大）" : "（量能平穩）"}・波動 ${fmt(s.volatility, 2)}%`, { size: "sm" }),
+        metricRow(
+          metricBadge("MA20", fmt(s.ma20, 0), THEMES.blue, { sub: `現價距 ${signed(distMa20)}%` }),
+          metricBadge("MA60", fmt(s.ma60, 0), THEMES.blue, { sub: `現價距 ${signed(distMa60)}%` }),
+        ),
+        text(s.ma20 && s.ma60 ? (s.ma20 > s.ma60 ? "均線多頭排列，中期趨勢向上" : "均線空頭排列，中期趨勢向下") : "均線查無", { size: "sm", weight: "bold" }),
+        metricRow(
+          metricBadge("RSI", fmt(s.rsi, 0), (s.rsi ?? 0) > 75 ? THEMES.red : (s.rsi ?? 99) < 32 ? THEMES.green : THEMES.gray,
+            { sub: (s.rsi ?? 0) > 75 ? "偏熱，追高風險" : (s.rsi ?? 99) < 32 ? "偏冷，弱勢整理" : "中性區間" }),
+          metricBadge("量比", fmt(s.volumeRatio, 2), THEMES.gray,
+            { sub: `${(s.volumeRatio ?? 0) >= 1.1 ? "量能放大" : "量能平穩"}・波動 ${fmt(s.volatility, 2)}%` }),
+        ),
         text((s.volatility ?? 0) > 2.8 ? "波動偏高，半年持有要有承受震盪的準備" : "波動溫和，較適合長抱觀察", { size: "sm" }),
       ]),
       card(7, "⚖️ 估值", [
-        text(`本益比 ${fmt(s.pe)} 倍`, { size: "lg", weight: "bold" }),
-        text(`產業中位本益比 ${fmt(s.industryPeMedian)} 倍`, { size: "md" }),
-        ...(relPe != null ? [text(`相對產業${relPe >= 0 ? "溢價" : "折價"} ${fmt(Math.abs(relPe), 0)}%`, { size: "sm", weight: "bold" })] : []),
-        text(`股價淨值比 ${fmt(s.pb, 2)} 倍`, { size: "sm" }),
-        text(`殖利率 ${fmt(s.yieldPct, 2)}%`, { size: "sm" }),
+        metricRow(
+          metricBadge("本益比", `${fmt(s.pe)} 倍`, THEMES.purple, { valueSize: "xxl" }),
+          metricBadge("產業中位本益比", `${fmt(s.industryPeMedian)} 倍`, THEMES.gray,
+            { sub: relPe != null ? `相對產業${relPe >= 0 ? "溢價" : "折價"} ${fmt(Math.abs(relPe), 0)}%` : null }),
+        ),
+        metricRow(
+          metricBadge("股價淨值比", `${fmt(s.pb, 2)} 倍`, THEMES.gray, { valueSize: "lg" }),
+          metricBadge("殖利率", `${fmt(s.yieldPct, 2)}%`, THEMES.green, { valueSize: "lg" }),
+        ),
         text(s.pe && s.industryPeMedian ? (s.pe < s.industryPeMedian ? "估值低於產業中位，下檔相對有支撐" : "估值高於產業中位，市場已給成長溢價") : "相對估值查無", { size: "sm" }),
         text((s.pe ?? 99) < 10 ? "本益比偏低，留意是否為景氣高峰獲利、非真便宜" : "估值判讀要搭配獲利成長一起看", { size: "xs", color: "#888888" }),
       ]),
       card(8, "🚀 半年動能", [
-        text(s.momentum, { size: "md", color: "#2E7D32" }),
-        text("動能驗證點：下月營收年增是否維持、季EPS是否續增、法人是否續買。", { size: "sm" }),
+        infoPanel("🚀 半年動能", s.momentum, THEMES.green, { bodySize: "md", bodyWeight: "bold", bodyColor: "#2E7D32" }),
+        infoPanel("動能驗證點", "下月營收年增是否維持、季EPS是否續增、法人是否續買。", THEMES.gray),
         text("由營收年增、季EPS年增、法人買超與均線排列推導，非公司展望或保證。", { size: "xs", color: "#888888" }),
       ]),
       card(9, "⚠️ 主要風險", [
-        text(s.risk, { size: "md", color: "#C62828" }),
+        infoPanel("⚠️ 主要風險", s.risk, THEMES.red, { bodySize: "md", bodyWeight: "bold", bodyColor: "#C62828" }),
         text("景氣與訂單變化、法人調節、大盤波動都可能造成下跌。", { size: "sm" }),
         text("看到重大訊息或營收連2月轉負，先重新評估再決定加碼或退出。", { size: "sm" }),
       ]),
       card(10, "🎯 買進區與退出", [
-        text(`觀察買進區 ${fmt(s.buyZone[0], 1)}–${fmt(s.buyZone[1], 1)} 元${s.buyNote || ""}`,
-          { size: "lg", weight: "bold", color: "#6A1B9A" }),
-        ...(distBuy != null ? [text(distBuy > 0 ? `現價高於買進區上緣 ${fmt(distBuy)}%，等回檔再觀察` : "現價已在觀察買進區內", { size: "sm" })] : []),
-        text(`退出參考：跌破 ${fmt(s.stop, 1)} 元（距現價 ${signed(distStop)}%）`, { size: "md", weight: "bold" }),
+        buyZonePanel(s),
+        ...(distBuy != null ? [text(distBuy > 0 ? `現價高於買進區上緣 ${fmt(distBuy)}%，等回檔再觀察` : "現價已在觀察買進區內", { size: "sm", weight: "bold", color: "#6A1B9A" })] : []),
+        metricRow(metricBadge("退出參考・跌破", `${fmt(s.stop, 1)} 元`, THEMES.red,
+          { sub: `距現價 ${signed(distStop)}%` })),
         text("或自追蹤起點跌12%、或月營收年增連2月轉負，就重新評估加碼或退出。", { size: "sm" }),
         text(STOCK_DISCLAIMER, { size: "xs", color: "#888888" }),
       ], [
@@ -677,10 +767,14 @@ export function watchFlex(watchList, prices) {
           body: { type: "box", layout: "vertical", spacing: "sm", contents: [
             text(`📌 ${w.name} ${w.code}`, { weight: "bold", size: "xl" }),
             text(`追蹤起點 ${w.startDate}・${fmt(w.startPrice, 1)} 元・已追蹤 ${days} 天`, { size: "sm", color: "#555555" }),
-            text(close ? `💰 現價 ${fmt(close, close >= 100 ? 0 : 1)} 元` : "💰 現價查無",
-              { size: "xxl", weight: "bold", color: "#D84315" }),
-            text(ret != null ? `效益 ${signed(ret)}%・20萬約變 ${value.toLocaleString("zh-TW")} 元` : "效益查無",
-              { size: "md", weight: "bold", color: (ret ?? 0) >= 0 ? "#C62828" : "#2E7D32" }),
+            metricRow(
+              metricBadge("💰 現價", close ? `${fmt(close, close >= 100 ? 0 : 1)} 元` : "查無", THEMES.orange, { valueSize: "xxl" }),
+              metricBadge("已追蹤", `${days} 天`, THEMES.gray, { sub: `起點 ${fmt(w.startPrice, 1)} 元` }),
+            ),
+            metricRow(metricBadge("📌 追蹤效益",
+              ret != null ? `${signed(ret)}%` : "查無",
+              (ret ?? 0) >= 0 ? THEMES.red : THEMES.green,
+              { valueSize: "xxl", sub: ret != null ? `20萬約變 ${value.toLocaleString("zh-TW")} 元` : null })),
             text("每天點「📈 股票優選」重新評分排序；跌破退出參考或營收轉弱就重新評估。", { size: "xs", color: "#888888" }),
           ] },
           footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
