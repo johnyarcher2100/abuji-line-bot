@@ -416,6 +416,24 @@ export async function fetchCurrentPrices(codes) {
 
 const text = (t, opts = {}) => ({ type: "text", text: t, wrap: true, ...opts });
 
+// 綜合評分大字徽章：貼在標題右邊，一眼看到、不可忽視（簡卡與詳細每張共用）
+const scoreBadge = (s) => ({
+  type: "box", layout: "vertical", flex: 0, spacing: "none",
+  backgroundColor: "#FFF8E1", borderColor: "#FFCC80", borderWidth: "1px",
+  cornerRadius: "lg", paddingAll: "8px", paddingStart: "12px", paddingEnd: "12px",
+  contents: [
+    text("綜合評分", { size: "xxs", weight: "bold", color: "#E65100", align: "center" }),
+    text(`${fmt(s.score)}分`, { size: "xxl", weight: "bold", color: "#D84315", align: "center" }),
+  ],
+});
+const titleRow = (title, s, titleSize = "xl") => ({
+  type: "box", layout: "horizontal", spacing: "md", alignItems: "center", margin: "sm",
+  contents: [
+    text(title, { weight: "bold", size: titleSize, flex: 1 }),
+    scoreBadge(s),
+  ],
+});
+
 export function stockFlex(data, watch = {}) {
   return {
     type: "flex",
@@ -429,9 +447,9 @@ export function stockFlex(data, watch = {}) {
           type: "bubble",
           ...(s.pick ? { styles: { body: { backgroundColor: "#FFF8E1" } } } : {}),
           body: { type: "box", layout: "vertical", spacing: "sm", contents: [
-            text(s.pick ? `🏆 優選第 ${s.rank} 名・綜合 ${fmt(s.score)} 分` : `第 ${s.rank} 名・綜合 ${fmt(s.score)} 分`,
+            text(s.pick ? `🏆 優選第 ${s.rank} 名` : `第 ${s.rank} 名`,
               { size: "sm", weight: "bold", color: s.pick ? "#B8860B" : "#555555" }),
-            text(`${s.name} ${s.code}`, { weight: "bold", size: "xl" }),
+            titleRow(`${s.name} ${s.code}`, s),
             text(`${s.industry}・${data.date} 收盤`, { size: "xs", color: "#888888" }),
             text(`💰 ${fmt(s.close, s.close >= 100 ? 0 : 1)} 元`, { size: "xxl", weight: "bold", color: "#D84315" }),
             text(`20萬約可買 ${s.sharesForBudget.toLocaleString("zh-TW")} 股（零股）`, { size: "sm", weight: "bold" }),
@@ -477,7 +495,7 @@ export function stockDetailFlex(s, date, watchEntry = null, news = []) {
   const since = watchEntry?.startPrice ? ((s.close - watchEntry.startPrice) / watchEntry.startPrice) * 100 : null;
   const head = (n, title) => [
     text(`${s.name} ${s.code}・詳細 ${n}/10`, { size: "xs", color: "#888888" }),
-    text(title, { weight: "bold", size: "xl" }),
+    titleRow(title, s),
     { type: "separator", margin: "md" },
   ];
   // 新聞分配（兩階段，10張不重複）：先把各面向關鍵字命中的新聞保留給對應卡（每卡2則），
@@ -555,8 +573,7 @@ export function stockDetailFlex(s, date, watchEntry = null, news = []) {
         text(`20萬約可買 ${s.sharesForBudget.toLocaleString("zh-TW")} 股（零股）`, { size: "sm", weight: "bold" }),
         ...(since != null ? [text(`📌 追蹤以來 ${signed(since)}%（起點 ${fmt(watchEntry.startPrice, 1)} 元・${watchEntry.startDate}）`,
           { size: "sm", weight: "bold", color: since >= 0 ? "#C62828" : "#2E7D32" })] : []),
-        text(`綜合 ${fmt(s.score)} 分`, { size: "lg", weight: "bold" }),
-        text(`營收 ${fmt(p.revenue)}/25・獲利 ${fmt(p.profit)}/25`, { size: "sm" }),
+        text(`評分拆解：營收 ${fmt(p.revenue)}/25・獲利 ${fmt(p.profit)}/25`, { size: "sm", weight: "bold" }),
         text(`法人 ${fmt(p.institutional)}/20・技術 ${fmt(p.technical)}/15・估值 ${fmt(p.valuation)}/15`, { size: "sm" }),
         ...(byRatio.length ? [text(`最強：${byRatio[0][0]}；相對弱：${byRatio[byRatio.length - 1][0]}。半年觀察先看弱項是否改善。`, { size: "sm" })] : []),
       ]),
