@@ -7,14 +7,25 @@
 <style>
 html,body{margin:0;height:100%;overflow:hidden}
 #map{position:absolute;inset:0}
-#gps{position:absolute;right:14px;bottom:34px;width:48px;height:48px;border-radius:50%;border:none;background:rgba(27,107,58,.92);color:#fff;font-size:22px;box-shadow:0 2px 8px rgba(0,0,0,.35);z-index:2;cursor:pointer}
-#gps:active{background:rgba(18,61,34,.95)}
-#toast{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);background:rgba(0,0,0,.62);color:#fff;font:600 13px -apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;padding:5px 12px;border-radius:999px;z-index:2;display:none;white-space:nowrap}
+#btns{position:absolute;right:14px;bottom:34px;display:flex;flex-direction:column;gap:10px;z-index:2}
+.btn{width:50px;height:50px;border-radius:50%;border:none;background:rgba(27,107,58,.92);color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;line-height:1.1;-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.btn .ic{font-size:19px}
+.btn .lb{font-size:9px;font-weight:700;font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif}
+.btn:active{background:rgba(18,61,34,.95)}
+.btn.on{background:rgba(230,110,0,.95)}
+#toast{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);background:rgba(0,0,0,.62);color:#fff;font:600 13px -apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;padding:5px 12px;border-radius:999px;z-index:2;display:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
 .maplibregl-ctrl-attrib{font-size:9px!important;opacity:.55;background:rgba(255,255,255,.55)!important}
 .maplibregl-ctrl-attrib a{color:#333}
+.person{font-size:36px;line-height:1;filter:drop-shadow(0 3px 3px rgba(0,0,0,.45));pointer-events:none}
+.markpt{width:18px;height:18px;border-radius:50%;background:#e66e00;border:2px solid #fff;color:#fff;font:700 10px/15px -apple-system,sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer}
 </style></head><body>
 <div id="map"></div>
-<button id="gps" title="我的位置" aria-label="我的位置">📍</button>
+<div id="btns">
+ <button class="btn" id="compass" title="朝向連動" aria-label="朝向連動"><span class="ic">🧭</span><span class="lb">朝向</span></button>
+ <button class="btn" id="mark" title="標註（長按清除）" aria-label="標註"><span class="ic">📌</span><span class="lb">標註</span></button>
+ <button class="btn" id="play" title="播放軌跡（長按換速度）" aria-label="播放軌跡"><span class="ic" id="playIc">▶️</span><span class="lb">播放</span></button>
+ <button class="btn" id="gps" title="我的位置" aria-label="我的位置"><span class="ic">📍</span><span class="lb">位置</span></button>
+</div>
 <div id="toast"></div>
 <script>
 const map=new maplibregl.Map({container:'map',center:[121.2722,24.1809],zoom:13,pitch:62,bearing:-20,maxPitch:80,
@@ -25,17 +36,11 @@ const map=new maplibregl.Map({container:'map',center:[121.2722,24.1809],zoom:13,
  layers:[{id:'osm',type:'raster',source:'osm'},
   {id:'hillshade',type:'hillshade',source:'demShade',paint:{'hillshade-exaggeration':0.55}}]},
  attributionControl:{compact:true}});
-map.on('load',()=>{map.setTerrain({source:'dem',exaggeration:1.5});
- const q=new URLSearchParams(location.search);
- const qlat=parseFloat(q.get('lat')),qlng=parseFloat(q.get('lng'));
- if(isFinite(qlat)&&isFinite(qlng)&&qlat>=21.5&&qlat<=26.5&&qlng>=118&&qlng<=122.5){
-  map.jumpTo({center:[qlng,qlat],zoom:14,pitch:62});
-  const el=document.createElement('div');el.textContent='📍';el.style.fontSize='30px';
-  new maplibregl.Marker({element:el}).setLngLat([qlng,qlat]).addTo(map);
- }});
 const toast=document.getElementById('toast');let toastTimer=null;
 function showToast(t,ms){toast.textContent=t;toast.style.display='block';
  clearTimeout(toastTimer);if(ms)toastTimer=setTimeout(()=>toast.style.display='none',ms);}
+function fmtTime(t){const d=new Date(t),p=n=>String(n).padStart(2,'0');
+ return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;}
 async function elevationAt(lat,lng){
  try{const e=map.queryTerrainElevation([lng,lat]);if(e!=null&&isFinite(e))return e;}catch(_){}
  const z=14,n=2**z,x=(lng+180)/360*n,y=(1-Math.log(Math.tan(lat*Math.PI/180)+1/Math.cos(lat*Math.PI/180))/Math.PI)/2*n;
@@ -44,21 +49,156 @@ async function elevationAt(lat,lng){
  await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${tx}/${ty}.png`;});
  const c=document.createElement('canvas');c.width=c.height=256;const ctx=c.getContext('2d');ctx.drawImage(img,0,0);
  const d=ctx.getImageData(px,py,1,1).data;return d[0]*256+d[1]+d[2]/256-32768;}
-let gpsMarker=null,watchId=null,follow=false;
-document.getElementById('gps').onclick=()=>{
- if(!navigator.geolocation){showToast('⚠️ 此瀏覽器不支援定位',4000);return;}
- follow=true;showToast('定位中…');
- if(watchId!=null)return;
- watchId=navigator.geolocation.watchPosition(async pos=>{
-  const {latitude:lat,longitude:lng,accuracy}=pos.coords;
-  if(!gpsMarker){const el=document.createElement('div');el.textContent='📍';el.style.fontSize='30px';
-   gpsMarker=new maplibregl.Marker({element:el}).setLngLat([lng,lat]).addTo(map);}
-  else gpsMarker.setLngLat([lng,lat]);
-  if(follow)map.easeTo({center:[lng,lat],zoom:Math.max(map.getZoom(),14),pitch:62});
-  let eleTxt='';
-  try{const e=await elevationAt(lat,lng);eleTxt=`海拔約 ${Math.round(e).toLocaleString()} m｜`;}catch(_){}
-  showToast(`📍 ${eleTxt}精度 ±${Math.round(accuracy)} m${accuracy>100?'（偏低，僅供參考）':''}`,5000);
- },err=>{showToast('⚠️ 定位失敗：'+(err.code===1?'請到瀏覽器設定開啟定位權限':err.message),5000);},
- {enableHighAccuracy:true,maximumAge:5000,timeout:20000});};
+
+/* ---------- 小人圖釘與 GPS ---------- */
+let person=null,lastPos=null,watchId=null,follow=false;
+function setPerson(lat,lng){
+ if(!person){const el=document.createElement('div');el.className='person';el.textContent='🚶';
+  person=new maplibregl.Marker({element:el,anchor:'bottom'}).setLngLat([lng,lat]).addTo(map);}
+ else person.setLngLat([lng,lat]);}
+function onPos(pos,announce){
+ const {latitude:lat,longitude:lng,accuracy}=pos.coords;
+ lastPos={lat,lng,accuracy,t:Date.now()};
+ if(!playing)setPerson(lat,lng);
+ if(follow&&!playing)map.easeTo({center:[lng,lat],zoom:Math.max(map.getZoom(),14),pitch:62});
+ if(announce){let eleTxt='';
+  elevationAt(lat,lng).then(e=>{eleTxt=`海拔約 ${Math.round(e).toLocaleString()} m｜`;}).catch(()=>{})
+  .finally(()=>showToast(`🚶 ${eleTxt}精度 ±${Math.round(accuracy)} m${accuracy>100?'（偏低，僅供參考）':''}`,5000));}}
+function gpsError(err){showToast('⚠️ 定位失敗：'+(err.code===1?'請到瀏覽器設定開啟定位權限':err.message),5000);}
+function startWatch(announce){
+ if(!navigator.geolocation){showToast('⚠️ 此瀏覽器不支援定位',4000);return false;}
+ if(!window.isSecureContext){showToast('⚠️ 定位需要 https 頁面',4000);return false;}
+ if(watchId==null)watchId=navigator.geolocation.watchPosition(p=>onPos(p,false),gpsError,
+  {enableHighAccuracy:true,maximumAge:5000,timeout:20000});
+ if(announce){showToast('定位中…');
+  navigator.geolocation.getCurrentPosition(p=>onPos(p,true),gpsError,
+   {enableHighAccuracy:true,maximumAge:5000,timeout:20000});}
+ return true;}
+document.getElementById('gps').onclick=()=>{follow=true;startWatch(true);};
 map.on('dragstart',()=>{follow=false;});
+
+/* ---------- 標註與軌跡線 ---------- */
+const LS_KEY='hiking3d.marks.v1';
+let marks=[];
+try{marks=JSON.parse(localStorage.getItem(LS_KEY)||'[]').filter(m=>isFinite(m.lat)&&isFinite(m.lng)&&isFinite(m.t));}catch(_){marks=[];}
+let markMarkers=[];
+function saveMarks(){try{localStorage.setItem(LS_KEY,JSON.stringify(marks));return true;}catch(_){return false;}}
+function drawMarks(){
+ markMarkers.forEach(m=>m.remove());markMarkers=[];
+ marks.forEach((m,i)=>{const el=document.createElement('div');el.className='markpt';el.textContent=i+1;
+  el.onclick=()=>showToast(`📌 #${i+1} ${fmtTime(m.t)}`,3500);
+  markMarkers.push(new maplibregl.Marker({element:el}).setLngLat([m.lng,m.lat]).addTo(map));});
+ const src=map.getSource('track');
+ if(src)src.setData({type:'Feature',geometry:{type:'LineString',
+  coordinates:marks.map(m=>[m.lng,m.lat])},properties:{}});}
+map.on('load',()=>{map.setTerrain({source:'dem',exaggeration:1.5});
+ map.addSource('track',{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:[]},properties:{}}});
+ map.addLayer({id:'track-case',type:'line',source:'track',layout:{'line-cap':'round','line-join':'round'},
+  paint:{'line-color':'#ffffff','line-width':7,'line-opacity':.85}});
+ map.addLayer({id:'track-line',type:'line',source:'track',layout:{'line-cap':'round','line-join':'round'},
+  paint:{'line-color':'#e66e00','line-width':4}});
+ drawMarks();
+ const q=new URLSearchParams(location.search);
+ const qlat=parseFloat(q.get('lat')),qlng=parseFloat(q.get('lng'));
+ if(isFinite(qlat)&&isFinite(qlng)&&qlat>=21.5&&qlat<=26.5&&qlng>=118&&qlng<=122.5){
+  map.jumpTo({center:[qlng,qlat],zoom:14,pitch:62});setPerson(qlat,qlng);}
+ if(marks.length)showToast(`📌 已有 ${marks.length} 個標註，點 ▶️ 播放軌跡`,4000);});
+function addMark(lat,lng,accuracy){
+ marks.push({t:Date.now(),lat,lng,acc:accuracy!=null?Math.round(accuracy):null});
+ const saved=saveMarks();drawMarks();setPerson(lat,lng);
+ showToast(`📌 已標註 #${marks.length} ${fmtTime(Date.now())}${saved?'':'（無法存檔，僅本次）'}｜長按📌清除`,4000);}
+let markLongPressed=false,markTimer=null;
+const markBtn=document.getElementById('mark');
+markBtn.addEventListener('pointerdown',()=>{markLongPressed=false;
+ markTimer=setTimeout(()=>{markLongPressed=true;
+  if(!marks.length){showToast('目前沒有標註',3000);return;}
+  if(confirm(`清除全部 ${marks.length} 個標註？`)){marks=[];saveMarks();drawMarks();showToast('🗑️ 標註已清除',3000);}},700);});
+['pointerup','pointerleave','pointercancel'].forEach(ev=>markBtn.addEventListener(ev,()=>clearTimeout(markTimer)));
+markBtn.onclick=()=>{
+ if(markLongPressed){markLongPressed=false;return;}
+ if(lastPos&&Date.now()-lastPos.t<30000){addMark(lastPos.lat,lastPos.lng,lastPos.accuracy);return;}
+ if(!navigator.geolocation){showToast('⚠️ 此瀏覽器不支援定位，無法標註',4000);return;}
+ if(!window.isSecureContext){showToast('⚠️ 標註需要 https 頁面才能定位',4000);return;}
+ showToast('定位中，取得位置就標註…');startWatch(false);
+ navigator.geolocation.getCurrentPosition(p=>{onPos(p,false);
+  addMark(p.coords.latitude,p.coords.longitude,p.coords.accuracy);},gpsError,
+  {enableHighAccuracy:true,maximumAge:0,timeout:20000});};
+
+/* ---------- 軌跡播放 ---------- */
+let playing=false,playRAF=null,playSpeed=1;
+const playBtn=document.getElementById('play'),playIc=document.getElementById('playIc');
+function stopPlay(msg){
+ if(playRAF)cancelAnimationFrame(playRAF);playRAF=null;playing=false;
+ playBtn.classList.remove('on');playIc.textContent='▶️';
+ if(lastPos)setPerson(lastPos.lat,lastPos.lng);
+ if(msg)showToast(msg,3500);}
+function startPlay(){
+ if(marks.length<2){showToast('📌 先標註至少 2 個點才能播放軌跡',4000);return;}
+ playing=true;follow=false;playBtn.classList.add('on');playIc.textContent='⏹️';
+ const totalMs=10000/playSpeed,t0=marks[0].t,t1=marks[marks.length-1].t,span=Math.max(t1-t0,1);
+ const start=performance.now();
+ const frame=now=>{
+  if(!playing)return;
+  const p=Math.min((now-start)/totalMs,1),targetT=t0+span*p;
+  let i=0;while(i<marks.length-2&&marks[i+1].t<targetT)i++;
+  const a=marks[i],b=marks[i+1],seg=Math.max(b.t-a.t,1),f=Math.min(Math.max((targetT-a.t)/seg,0),1);
+  const lat=a.lat+(b.lat-a.lat)*f,lng=a.lng+(b.lng-a.lng)*f;
+  setPerson(lat,lng);
+  map.jumpTo({center:[lng,lat],zoom:Math.max(map.getZoom(),14),pitch:62});
+  showToast(`▶️ ${fmtTime(targetT)}｜第 ${i+1}→${i+2} 點／共 ${marks.length} 點`);
+  if(p<1)playRAF=requestAnimationFrame(frame);
+  else{const last=marks[marks.length-1];setPerson(last.lat,last.lng);
+   stopPlay(`🏁 播放完成 ${fmtTime(last.t)}`);}};
+ playRAF=requestAnimationFrame(frame);}
+let playLongPressed=false,playTimer=null;
+playBtn.addEventListener('pointerdown',()=>{playLongPressed=false;
+ playTimer=setTimeout(()=>{playLongPressed=true;
+  playSpeed=playSpeed===1?2:playSpeed===2?4:1;
+  showToast(`播放速度 ${playSpeed}×（全程約 ${10/playSpeed} 秒）`,3000);},700);});
+['pointerup','pointerleave','pointercancel'].forEach(ev=>playBtn.addEventListener(ev,()=>clearTimeout(playTimer)));
+playBtn.onclick=()=>{if(playLongPressed){playLongPressed=false;return;}
+ playing?stopPlay('⏹️ 已停止播放'):startPlay();};
+
+/* ---------- 手機朝向連動 ---------- */
+let compassOn=false,smoothedHeading=null,compassTimer=null,compassEvent=null;
+const compassBtn=document.getElementById('compass');
+function headingFromEvent(e){
+ let h=null;
+ if(e.webkitCompassHeading!=null&&isFinite(e.webkitCompassHeading))h=e.webkitCompassHeading;
+ else if(e.absolute&&e.alpha!=null&&isFinite(e.alpha))h=(360-e.alpha)%360;
+ if(h==null)return null;
+ const scr=(screen.orientation&&screen.orientation.angle)||window.orientation||0;
+ return ((h+scr)%360+360)%360;}
+function onOrientation(e){
+ const h=headingFromEvent(e);if(h==null)return;
+ clearTimeout(compassTimer);
+ if(smoothedHeading==null)smoothedHeading=h;
+ else{let diff=((h-smoothedHeading+540)%360)-180;
+  smoothedHeading=((smoothedHeading+diff*0.15)%360+360)%360;}
+ if(compassOn&&!playing)map.setBearing(smoothedHeading);}
+function setCompass(off,msg){
+ compassOn=false;smoothedHeading=null;clearTimeout(compassTimer);
+ compassBtn.classList.remove('on');
+ if(compassEvent)window.removeEventListener(compassEvent,onOrientation,true);
+ compassEvent=null;
+ if(msg)showToast(msg,4000);}
+async function toggleCompass(){
+ if(compassOn){setCompass(true,'🧭 朝向連動已關閉');return;}
+ if(!window.DeviceOrientationEvent){showToast('⚠️ 此瀏覽器不支援羅盤朝向',4500);return;}
+ if(!window.isSecureContext){showToast('⚠️ 羅盤需要 https 頁面',4500);return;}
+ try{
+  if(typeof DeviceOrientationEvent.requestPermission==='function'){
+   const r=await DeviceOrientationEvent.requestPermission();
+   if(r!=='granted'){showToast('⚠️ 羅盤權限未授權，無法連動朝向',4500);return;}}
+ }catch(_){showToast('⚠️ 羅盤權限取得失敗，無法連動朝向',4500);return;}
+ compassEvent=('ondeviceorientationabsolute' in window)?'deviceorientationabsolute':'deviceorientation';
+ window.addEventListener(compassEvent,onOrientation,true);
+ compassOn=true;compassBtn.classList.add('on');
+ follow=true;startWatch(false);
+ showToast('🧭 朝向連動開啟：畫面方向跟著手機朝向',4000);
+ compassTimer=setTimeout(()=>{if(compassOn&&smoothedHeading==null)
+  setCompass(true,'⚠️ 讀不到羅盤方向（此瀏覽器可能不支援），已關閉連動');},3500);}
+compassBtn.onclick=toggleCompass;
+map.on('rotatestart',e=>{if(compassOn&&e.originalEvent)
+ setCompass(true,'🧭 手動旋轉地圖，朝向連動已關閉');});
 </script></body></html>
