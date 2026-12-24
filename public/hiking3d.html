@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>⛰️ 3D 登山地圖</title>
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+body{margin:0;font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif}
+#map{position:absolute;inset:0}
+#panel{position:absolute;top:8px;left:8px;right:8px;background:rgba(255,255,255,.94);border-radius:14px;padding:10px 12px;box-shadow:0 2px 10px rgba(0,0,0,.25);z-index:2}
+h1{font-size:19px;margin:0 0 8px}
+.btns{display:flex;flex-wrap:wrap;gap:6px}
+button{font-size:16px;font-weight:700;padding:9px 12px;border-radius:10px;border:2px solid #1b6b3a;background:#e8f5ec;color:#123d22}
+button:active{background:#cdeeda}
+#gps{background:#1b6b3a;color:#fff}
+#info{font-size:17px;font-weight:700;margin-top:8px;line-height:1.45}
+#warn{color:#b00020;font-size:15px;font-weight:700}
+label{font-size:15px;font-weight:700}
+input[type=range]{width:140px;vertical-align:middle}
+#foot{position:absolute;left:8px;right:8px;bottom:26px;background:rgba(255,255,255,.9);border-radius:10px;padding:7px 10px;font-size:13px;z-index:2}
+</style></head><body>
+<div id="map"></div>
+<div id="panel">
+<h1>⛰️ 3D 登山地圖</h1>
+<div class="btns" id="places"></div>
+<div class="btns" style="margin-top:6px">
+<button id="gps">📍 我的位置</button>
+<button id="peaksBtn">🏔️ 附近山峰（OSM）</button>
+<label>地形誇張 <input type="range" id="exg" min="0.5" max="2.5" step="0.1" value="1.4"> <span id="exgVal">1.4</span>×</label>
+</div>
+<div id="info">點上方地點，或按「我的位置」。雙指可旋轉／傾斜／縮放。</div>
+<div id="warn"></div>
+</div>
+<div id="foot">⚠️ 本地圖僅供地形參考，不是登山導航、不保證安全。登山請用官方步道資訊與離線地圖，留意天氣與自身狀況。<br>
+底圖 © OpenStreetMap contributors（ODbL）｜高程：AWS Terrain Tiles / Tilezen（SRTM 等公開資料，各來源授權見 registry.opendata.aws/terrain-tiles）｜MapLibre GL JS（BSD）</div>
+<script>
+const PLACES=[
+ {name:'合歡山主峰',lat:24.1809,lng:121.2722,ele:3417,zoom:13},
+ {name:'玉山主峰',lat:23.4700,lng:120.9573,ele:3952,zoom:13},
+ {name:'阿里山・祝山',lat:23.5113,lng:120.8230,ele:2451,zoom:13.5},
+ {name:'陽明山・七星山',lat:25.1715,lng:121.5510,ele:1120,zoom:13.5},
+ {name:'大坑步道',lat:24.1729,lng:120.7846,ele:null,zoom:14}];
+const PEAKS=[
+ ['合歡山主峰',24.1809,121.2722,3417],['合歡東峰',24.1860,121.2850,3421],['合歡北峰',24.2160,121.2970,3422],['石門山',24.1650,121.2720,3237],
+ ['玉山主峰',23.4700,120.9573,3952],['玉山東峰',23.4690,120.9650,3869],['玉山北峰',23.4850,120.9580,3858],['玉山西峰',23.4760,120.9290,3518],
+ ['祝山',23.5113,120.8230,2451],['大塔山',23.5180,120.8220,2663],['對高岳',23.5170,120.8350,2444],
+ ['七星山',25.1715,121.5510,1120],['七星山東峰',25.1650,121.5590,1107],['大屯山',25.1750,121.5220,1092],
+ ['頭嵙山',24.1860,120.8020,859]];
+const map=new maplibregl.Map({container:'map',center:[121.2722,24.1809],zoom:13,pitch:62,bearing:-20,maxPitch:80,
+ style:{version:8,sources:{
+  osm:{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,maxzoom:19,attribution:'© OpenStreetMap contributors'},
+  dem:{type:'raster-dem',tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],encoding:'terrarium',tileSize:256,maxzoom:15,attribution:'AWS Terrain Tiles / Tilezen'},
+  demShade:{type:'raster-dem',tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],encoding:'terrarium',tileSize:256,maxzoom:15}},
+ layers:[{id:'osm',type:'raster',source:'osm'},
+  {id:'hillshade',type:'hillshade',source:'demShade',paint:{'hillshade-exaggeration':0.55}}]},
+ attributionControl:{compact:true}});
+map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'bottom-right');
+map.on('load',()=>{map.setTerrain({source:'dem',exaggeration:1.4});
+ const q=new URLSearchParams(location.search);
+ const qlat=parseFloat(q.get('lat')),qlng=parseFloat(q.get('lng'));
+ if(isFinite(qlat)&&isFinite(qlng)&&qlat>=21.5&&qlat<=26.5&&qlng>=118&&qlng<=122.5){
+  showPlace({name:'📍 你分享的位置',lat:qlat,lng:qlng,ele:null,zoom:14});
+  const el=document.createElement('div');el.textContent='📍';el.style.fontSize='30px';
+  new maplibregl.Marker({element:el}).setLngLat([qlng,qlat]).addTo(map);
+ }else showPlace(PLACES[0]);});
+document.getElementById('exg').oninput=e=>{const v=+e.target.value;document.getElementById('exgVal').textContent=v.toFixed(1);map.setTerrain({source:'dem',exaggeration:v});};
+const info=document.getElementById('info'),warn=document.getElementById('warn');
+let markers=[];
+function clearMarkers(){markers.forEach(m=>m.remove());markers=[];}
+function addPeak(name,lat,lng,ele){
+ const el=document.createElement('div');el.textContent='⛰️';el.style.fontSize='22px';el.style.cursor='pointer';
+ const m=new maplibregl.Marker({element:el}).setLngLat([lng,lat])
+  .setPopup(new maplibregl.Popup({offset:18}).setHTML(`<b style="font-size:17px">${name}</b><br><span style="font-size:16px">海拔 ${ele?ele.toLocaleString()+' m':'未知'}</span>`)).addTo(map);
+ markers.push(m);}
+function nearbyPeaks(lat,lng){clearMarkers();let n=0;
+ PEAKS.forEach(([name,plat,plng,ele])=>{if(Math.hypot(plat-lat,plng-lng)<0.09){addPeak(name,plat,plng,ele);n++;}});return n;}
+async function elevationAt(lat,lng){
+ try{const e=map.queryTerrainElevation([lng,lat]);if(e!=null&&isFinite(e))return e;}catch(_){}
+ const z=14,n=2**z,x=(lng+180)/360*n,y=(1-Math.log(Math.tan(lat*Math.PI/180)+1/Math.cos(lat*Math.PI/180))/Math.PI)/2*n;
+ const tx=Math.floor(x),ty=Math.floor(y),px=Math.floor((x-tx)*256),py=Math.floor((y-ty)*256);
+ const img=new Image();img.crossOrigin='anonymous';
+ await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${tx}/${ty}.png`;});
+ const c=document.createElement('canvas');c.width=c.height=256;const ctx=c.getContext('2d');ctx.drawImage(img,0,0);
+ const d=ctx.getImageData(px,py,1,1).data;return d[0]*256+d[1]+d[2]/256-32768;}
+async function showPlace(p){
+ map.flyTo({center:[p.lng,p.lat],zoom:p.zoom,pitch:62,duration:1600});
+ const n=nearbyPeaks(p.lat,p.lng);
+ info.textContent=`${p.name}｜已知海拔 ${p.ele?p.ele.toLocaleString()+' m':'—'}｜附近內建山峰 ${n} 座（點 ⛰️ 看名稱）`;
+ warn.textContent='';
+ try{const e=await elevationAt(p.lat,p.lng);
+  info.textContent+=`｜圖磚解碼海拔約 ${Math.round(e).toLocaleString()} m（SRTM 約30m解析，山頂會偏低）`;}
+ catch(_){info.textContent+='｜圖磚海拔查不到';}}
+const btns=document.getElementById('places');
+PLACES.forEach(p=>{const b=document.createElement('button');b.textContent=p.name;b.onclick=()=>showPlace(p);btns.appendChild(b);});
+let gpsMarker=null,watchId=null,follow=false;
+document.getElementById('gps').onclick=()=>{
+ if(!navigator.geolocation){warn.textContent='⚠️ 此瀏覽器不支援定位';return;}
+ follow=true;warn.textContent='';info.textContent='定位中…請允許定位權限';
+ if(watchId!=null)return;
+ watchId=navigator.geolocation.watchPosition(async pos=>{
+  const {latitude:lat,longitude:lng,accuracy}=pos.coords;
+  if(!gpsMarker){const el=document.createElement('div');el.textContent='📍';el.style.fontSize='30px';
+   gpsMarker=new maplibregl.Marker({element:el}).setLngLat([lng,lat]).addTo(map);}
+  else gpsMarker.setLngLat([lng,lat]);
+  if(follow){map.easeTo({center:[lng,lat],zoom:Math.max(map.getZoom(),14),pitch:62});}
+  warn.textContent=accuracy>100?`⚠️ GPS 精度差（約 ±${Math.round(accuracy)} m），位置僅供參考`:'';
+  let eleTxt='海拔查不到';
+  try{const e=await elevationAt(lat,lng);eleTxt=`海拔約 ${Math.round(e).toLocaleString()} m`;}catch(_){}
+  info.textContent=`📍 目前位置 ${lat.toFixed(5)}, ${lng.toFixed(5)}｜${eleTxt}｜精度 ±${Math.round(accuracy)} m`;
+ },err=>{warn.textContent='⚠️ 定位失敗：'+(err.code===1?'你拒絕了定位權限，請到瀏覽器設定開啟':err.message);},
+ {enableHighAccuracy:true,maximumAge:5000,timeout:20000});};
+map.on('dragstart',()=>{follow=false;});
+document.getElementById('peaksBtn').onclick=async()=>{
+ const c=map.getCenter();const key=`peaks:${c.lat.toFixed(2)},${c.lng.toFixed(2)}`;
+ info.textContent='查詢 OSM 附近山峰中…';
+ try{let data;const cached=localStorage.getItem(key);
+  if(cached)data=JSON.parse(cached);
+  else{const q=`[out:json][timeout:20];node["natural"="peak"](around:6000,${c.lat},${c.lng});out body 40;`;
+   const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q)});
+   if(!r.ok)throw new Error('HTTP '+r.status);data=await r.json();
+   try{localStorage.setItem(key,JSON.stringify(data));}catch(_){}}
+  clearMarkers();let n=0;
+  (data.elements||[]).forEach(el=>{addPeak(el.tags?.name||'未命名山峰',el.lat,el.lon,el.tags?.ele?Math.round(+el.tags.ele):null);n++;});
+  info.textContent=n?`OSM 附近山峰 ${n} 座（資料可能不完整）`:'OSM 附近查無山峰標記，已保留內建清單可切換地點查看';
+  if(!n)nearbyPeaks(c.lat,c.lng);
+ }catch(e){const n=nearbyPeaks(c.lat,c.lng);
+  info.textContent=`OSM 查詢失敗（${e.message}），改顯示內建山峰 ${n} 座`;}};
+</script></body></html>

@@ -45,6 +45,7 @@ import { askAi, transcribeAudio } from "./lib/ai.mjs";
 import { geocodeAddress, garbageReport } from "./lib/garbage.mjs";
 import { fetchBoxOfficeTop10, boxOfficeFlex, findCinemas, cinemaFlex, fetchHotMovies } from "./lib/movie.mjs";
 import { auctionReport, upcomingFlex, soldFlex, JUDICIAL_URL } from "./lib/foreclosure.mjs";
+import { elevationAt, nearestPeaks, hikingFlex } from "./lib/hiking.mjs";
 import { fetchStockTop10, stockFlex, fetchStockDetail, stockDetailFlex, fetchCurrentPrices, watchFlex, STOCK_DISCLAIMER } from "./lib/stock.mjs";
 import {
   GACHA_MAX_DONATE, isPhotoPrompt, getGachaSettings, setGachaOpen,
@@ -80,12 +81,14 @@ function quickReplyItems(context = "default") {
       { label: "📊 我的追蹤", text: "我的追蹤" }, { label: "🅿️ 找停車", text: "找停車" },
       { label: "🏞️ 找景點", text: "找景點" }, { label: "🚛 垃圾車", text: "垃圾車" },
       { label: "🏠 法拍屋", text: "法拍屋" }, { label: "🎬 電影情報站", text: "電影情報站" },
+      { label: "⛰️ 3D登山地圖", text: "3D登山地圖" },
     ],
     stock: [
       { label: "📈 找股票", text: "找股票" }, { label: "➕ 新增追蹤", text: "新增追蹤" },
       { label: "📊 我的追蹤", text: "我的追蹤" }, { label: "🅿️ 找停車", text: "找停車" },
       { label: "🏞️ 找景點", text: "找景點" }, { label: "🚛 垃圾車", text: "垃圾車" },
       { label: "🏠 法拍屋", text: "法拍屋" }, { label: "🎬 電影情報站", text: "電影情報站" },
+      { label: "⛰️ 3D登山地圖", text: "3D登山地圖" },
     ],
     travel: [
       { label: "🔥 熱門影片", text: "熱門影片" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "🏕️ 露營趣", text: "露營趣" },
@@ -1777,6 +1780,18 @@ export default async (req, context) => {
           } catch (e) { console.error("auction failed", e.message); await reply(event.replyToken, `🏠 法拍屋查詢失敗，請稍後再試，或到司法院官方查詢：\n${JUDICIAL_URL}`, "life"); }
           return;
         }
+        if (intent === "hiking") {
+          let elevation = null;
+          try { elevation = await elevationAt(event.message.latitude, event.message.longitude); }
+          catch (e) { console.error("hiking elevation failed", e.message); }
+          await replyMessages(event.replyToken, [
+            { type: "text", text: "⛰️ 你的 3D 登山地圖好了，點卡片開啟（可旋轉／縮放／傾斜，進地圖可按「我的位置」持續定位）：" },
+            hikingFlex({ lat: event.message.latitude, lng: event.message.longitude,
+              address: event.message.address || "", elevation,
+              peaks: nearestPeaks(event.message.latitude, event.message.longitude) }),
+          ], "life");
+          return;
+        }
         if (intent === "scenic" || intent === "food") {
           const [foodR, scenicR] = await Promise.allSettled([
             findFood(event.message.latitude, event.message.longitude),
@@ -1838,13 +1853,13 @@ export default async (req, context) => {
         const userId = event.source?.userId || "";
         const rawText = normalize(event.message.text);
         // 選單/功能指令優先於所有等待狀態：先清掉位置意圖，避免之後傳位置被舊意圖誤判
-        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院","扭蛋機","扭蛋","抽扭蛋","我的收藏","收藏","開啟扭蛋","關閉扭蛋","扭蛋管理","法拍屋","法拍","找法拍","找股票","股票優選","股票","優選10檔","我的追蹤","追蹤清單","新增追蹤","加追蹤"];
+        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院","扭蛋機","扭蛋","抽扭蛋","我的收藏","收藏","開啟扭蛋","關閉扭蛋","扭蛋管理","法拍屋","法拍","找法拍","找股票","股票優選","股票","優選10檔","我的追蹤","追蹤清單","新增追蹤","加追蹤","3D登山地圖","登山地圖","3D地圖"];
         const isMenuCommand = MENU_COMMANDS.includes(rawText) || /^(?:查股票|股票)\s*[0-9]{4,6}[A-Z]?$/i.test(rawText);
         if (isMenuCommand && userId) {
           // 選單指令優先於所有等待：清位置意圖/垃圾車/貼圖自訂等待與密碼等待，
           // 避免之後的文字或位置被舊等待誤判（pack/photos/已存住址保留）。
           try { const db=getClient(); const [prev,u0]=await Promise.all([getState(db,userId).catch(()=>null),getUser(db,userId).catch(()=>null)]);
-            const locCmd = ["找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","附近電影院","電影院","找電影院","垃圾車","換住址","法拍屋","法拍","找法拍"].includes(rawText);
+            const locCmd = ["找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","附近電影院","電影院","找電影院","垃圾車","換住址","法拍屋","法拍","找法拍","3D登山地圖","登山地圖","3D地圖"].includes(rawText);
             if (prev && (prev.data?.locIntent || prev.data?.garbageAwait || prev.data?.gachaAdminAwait || ["awaiting_custom","awaiting_subject","awaiting_stock_code"].includes(prev.step))) {
               await setState(db,userId,["awaiting_custom","awaiting_subject","awaiting_stock_code"].includes(prev.step)?"idle":(prev.step||"idle"),
                 {...(prev.data||{}),locIntent:locCmd?(prev.data?.locIntent||null):null,garbageAwait:false,gachaAdminAwait:null,stockAwaitUntil:null});
@@ -1907,6 +1922,16 @@ export default async (req, context) => {
           await replyMessages(event.replyToken, [{
             type: "text",
             text: "🏠 傳位置，給你該縣市預計開拍法拍屋 10 間（2-4拍、點交、全部產權）＋近期透天成交參考 10 筆（實價登錄、備註未標親友/特殊關係）：",
+            quickReply: { items: [{ type: "action", action: { type: "location", label: "📍 傳送位置" } }] },
+          }], false);
+          return;
+        }
+        if (["3D登山地圖", "登山地圖", "3D地圖"].includes(rawText)) {
+          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId).catch(()=>null)]);
+            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"hiking"},prev); } catch {}
+          await replyMessages(event.replyToken, [{
+            type: "text",
+            text: "⛰️ 傳位置，給你 3D 地形地圖（目前海拔＋附近山峰，可旋轉縮放）：",
             quickReply: { items: [{ type: "action", action: { type: "location", label: "📍 傳送位置" } }] },
           }], false);
           return;
@@ -2301,7 +2326,7 @@ export default async (req, context) => {
         if (data === "切換到生活助手") {
           try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
             if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null},prev); } catch {}
-          await reply(event.replyToken, "🏞️ 生活助手：找股票（電子股優選10檔）、➕ 新增追蹤（輸入代號加入）、📊 我的追蹤（看效益）、找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、法拍屋（預計開拍+透天成交參考）、電影情報站（票房/附近影院）。", "life");
+          await reply(event.replyToken, "🏞️ 生活助手：找股票（電子股優選10檔）、➕ 新增追蹤（輸入代號加入）、📊 我的追蹤（看效益）、找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、法拍屋（預計開拍+透天成交參考）、電影情報站（票房/附近影院）、⛰️ 3D登山地圖（傳位置看3D地形/海拔）。", "life");
           return;
         }
         if (data === "切換到旅遊頻道") {
