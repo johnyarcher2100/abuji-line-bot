@@ -84,6 +84,33 @@ export function resolveStyleKey(style, isPhoto) {
   const key = `${isPhoto ? "photo" : "cartoon"}_${family}`;
   return (isPhoto ? PHOTO_STYLES : CARTOON_STYLES)[key] ? key : (isPhoto ? "photo_korean" : "cartoon_korean");
 }
+// 風格家族判定：photo=真人專屬、cartoon=卡通專屬、legacy=舊版單組、null=未知
+export function styleFamilyOf(style) {
+  const raw = String(style || "");
+  if (PHOTO_STYLES[raw]) return "photo";
+  if (CARTOON_STYLES[raw]) return "cartoon";
+  if (LEGACY_STYLES[raw] || STYLE_FAMILY[raw]) return "legacy";
+  return null;
+}
+// 生成閘門（2026-12-24 全可能性 audit）：風格家族與主角類型不符一律停止，
+// 絕不自動轉換成用戶沒選的卡通化/寫實風格，也絕不因照片遺失降級成卡通。
+// 舊版 key 只准在卡通主角同家族對應（anime->cartoon_japanese_q 等用戶當初選的風格）；
+// 照片主角遇到舊版/卡通 key 必須回真人風格選單重選，不轉換。
+export function assertStyleForMode(style, photoUrl) {
+  const fam = styleFamilyOf(style);
+  if (photoUrl) {
+    if (fam !== "photo") throw new Error(`照片主角風格不符（${style || "缺失"} 不是真人專屬風格），已停止生成，請重新選真人照片風格`);
+    return style;
+  }
+  if (fam === "photo") throw new Error(`真人照片風格缺少參考照片（${style}），已停止生成以免生出卡通主角`);
+  if (fam === "cartoon") return style;
+  if (fam === "legacy") return resolveStyleKey(style, false);
+  throw new Error(`風格遺失或未知（${style || "缺失"}），已停止生成，請重新選風格`);
+}
+export function assertSubjectPresent(subject) {
+  const t = String(subject || "").trim();
+  if (!t || t.startsWith("場景裝飾")) throw new Error("主角選擇遺失（subject 空或只剩場景裝飾），已停止生成以免生錯主角");
+}
 export function styleLabel(style, isPhoto) {
   return STYLES[resolveStyleKey(style, isPhoto)]?.label || STYLES[style]?.label || "";
 }
@@ -165,7 +192,7 @@ const PHOTO_BIBLE = "CRITICAL PHOTO IDENTITY: the protagonist in every sticker i
   "Preserve that person's exact recognizable appearance within that style's rendering: the same face shape and facial proportions; the same eyebrows, eye shape, eye size and spacing; the same nose shape, mouth shape, lips, ears, cheekbones, chin and jawline; the same hairstyle, hair color, hair length, hairline and parting; the same age impression, skin tone, and any distinctive facial features visible in the reference photo, so the person is instantly recognizable as themselves. " +
   "The selected dedicated photo style decides the rendering medium and any proportions it explicitly specifies, while the identity anchors above never change. The outfit, facial expression, body action and pose, and the situation, scene atmosphere, props and decorative effects around the person may change; the chosen outfit may replace the clothing in the reference photo. Even a very exaggerated expression only moves the facial muscles; the underlying eyebrows, eyes, nose, mouth, ears, face shape and hairstyle remain that exact person's. " +
   "Changing the outfit never changes the person's apparent age: keep exactly the age impression shown in the reference photo in every sticker; clothing is only clothing worn by that same person at that same age, and only the clothing changes, never the age.";
-const CHARACTER_BIBLE = "CRITICAL: the protagonist is EXACTLY what the user subject says and nothing else. If the subject is a small robot, draw a small robot; if a cat, a cat; never substitute a human or any other character. If the protagonist is an animal or creature (dinosaur, cat, dog, otter, ghost, bubble tea), the body must clearly be that creature with its species features (for a dinosaur: dinosaur head, tail, spikes, claws), never a human child with ears. Outfit and accessories are worn BY that creature, they never change its species. Invent one complete consistent design for THAT protagonist (face, hairstyle or fur or metal body, signature accessory, outfit, main colors, proportions) and keep that identity and base outfit identical in every sticker; only the assigned action, expression, framing, props and text design vary. Style changes rendering and mood only, never the species or body plan.";
+const CHARACTER_BIBLE = "CRITICAL: the protagonist is EXACTLY what the user subject says and nothing else. Never substitute a different character, species or body plan for the one the subject names. The body must clearly be that exact protagonist with its own defining features. Outfit and accessories are worn BY that protagonist, they never change its identity or species. Invent one complete consistent design for THAT protagonist (face, hair or surface texture, signature accessory, outfit, main colors, proportions) and keep that identity and base outfit identical in every sticker; only the assigned action, expression, framing, props and text design vary. Style changes rendering and mood only, never the species or body plan.";
 
 // ── Supabase（沿用 coupon 的 client 介面：select/insert/upsert/update）──
 export async function ensureStickerUser(db, userId) {
@@ -186,16 +213,22 @@ export async function getState(db, userId) {
 // 否則刪掉的貼圖會整批復活（2026-12-20 實測 bug：setState 只保留 pack/photos/garbage）。
 // data 沒帶的保留欄位一律從 prev 補回；data 帶了舊 trash（併發/舊卡 spread）則與最新 trash 取聯集，
 // 只有清舊回收區/入選清原圖才帶 __trashReplace:true。
-const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack", "recentMemeTexts", "recentPoseIds", "recentCellFingerprints"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
+const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack", "recentMemeTexts", "recentPoseIds", "recentCellFingerprints", "stockWatch"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
 export async function setState(db, userId, step, data = {}, prevOpt = undefined) {
   const trashReplace = data?.__trashReplace === true;
   data = { ...data }; delete data.__trashReplace;
   const missing = PRESERVE_KEYS.some((k) => !(k in data));
-  if (missing || (Array.isArray(data.trash) && !trashReplace)) {
-    // trash 聯集要看 DB 最新值，不能用呼叫端可能過期的 prevOpt，否則併發刪除仍會互相洗掉
-    const prev = (Array.isArray(data.trash) && !trashReplace)
-      ? await getState(db, userId).catch(() => prevOpt ?? null)
-      : (prevOpt !== undefined ? prevOpt : await getState(db, userId).catch(() => null));
+  if (missing || (Array.isArray(data.trash) && !trashReplace) || data.flowId) {
+    // trash 聯集與 flow 檢查要看 DB 最新值，不能用呼叫端可能過期的 prevOpt。
+    // 讀取失敗且呼叫端也沒給 prevOpt 時直接 throw，絕不把「查不到」當「無狀態」
+    // 整列覆蓋洗掉 pack/photos/引導（2026-12-24 audit D8）。
+    let prev;
+    try { prev = await getState(db, userId); }
+    catch (e) { if (prevOpt === undefined) throw e; prev = prevOpt; }
+    // 舊一輪引導的延遲寫入（flowId 不同）不得覆蓋新一輪；入口重開（step0 無主角）除外
+    if (prev?.data?.flowId && data.flowId && prev.data.flowId !== data.flowId
+        && !(data.step === 0 && !data.subject))
+      throw new Error("stale sticker flow write rejected");
     const prevPack = prev?.data?.pack || (prev?.step === "pack" ? prev.data : null);
     if (prevPack && !data.pack) data = { ...data, pack: prevPack };
     for (const k of PRESERVE_KEYS) {
@@ -213,7 +246,8 @@ export async function setState(db, userId, step, data = {}, prevOpt = undefined)
     "line_user_id");
 }
 export async function clearState(db, userId, prevOpt = undefined) {
-  const prev = prevOpt !== undefined ? prevOpt : await getState(db, userId).catch(() => null);
+  // prevOpt=null 代表呼叫端查過但無狀態；若其實是讀取失敗，呼叫端不得傳 null 進來清掉全部
+  const prev = prevOpt !== undefined ? prevOpt : await getState(db, userId);
   const prevPack = prev?.data?.pack || (prev?.step === "pack" ? prev.data : null);
   const kept = {};
   for (const k of PRESERVE_KEYS) if (k !== "pack" && prev?.data?.[k] !== undefined) kept[k] = prev.data[k];
@@ -236,9 +270,9 @@ export async function consumeQuota() { /* 不扣額度 */ }
 // 失敗就拋錯讓這組標 failed，不要默默生錯主角。
 // 照片模式主角鎖定：subject 混入舊動物主角（柴犬/喵星人等）一律換成真人照片主角，
 // 風格若是擬人動物也中和掉，避免 prompt 互相打架生出動物。
-const ANIMAL_SUBJECT_RE = /戲精柴犬|傲嬌喵星人|軟爛水獺|暴走小恐龍|百變小幽靈|珍奶小萌物|厭世打工人|天使惡魔|雙面人|柴犬|喵星人|水獺|恐龍|貓|狗|犬|兔|熊|豬|狐|狼|虎|獅|猴|鼠|鳥|魚|鹿|羊|牛|馬|雞|鴨|鵝|蛇|龍|象|蛙|蝶|蜂|幽靈|珍奶|精靈|翅膀|尾巴|獸|機器人|外星人|殭屍|吸血鬼|狼人|美人魚|蘿莉|正太|animal|dog|cat|shiba|rabbit|bear|fox|wolf|tiger|monkey|ghost|creature|pet|deer|sheep|cow|horse|chicken|duck|snake|dragon|elephant|panda|penguin|owl|frog|butterfly|robot|alien|zombie|vampire|mermaid/i;
+const ANIMAL_SUBJECT_RE = /戲精柴犬|傲嬌喵星人|軟爛水獺|暴走小恐龍|百變小幽靈|珍奶小萌物|厭世打工人|天使惡魔|雙面人|柴犬|喵星人|水獺|恐龍|貓|狗|犬|兔|熊|豬|狐|狼|虎|獅|猴|鼠|鳥|魚|鹿|羊|牛|馬|雞|鴨|鵝|蛇|龍|象|蛙|蝶|蜂|幽靈|珍奶|精靈|天使|惡魔|翅膀|尾巴|獸|機器人|外星人|殭屍|吸血鬼|狼人|美人魚|蘿莉|正太|animal|dog|cat|shiba|rabbit|bear|fox|wolf|tiger|monkey|ghost|creature|pet|deer|sheep|cow|horse|chicken|duck|snake|dragon|dinosaur|otter|bunny|kitten|puppy|hamster|unicorn|angel|demon|devil|elf|fairy|wings|tail|elephant|panda|penguin|owl|frog|butterfly|robot|alien|zombie|vampire|mermaid|turtle|shark|whale|octopus|spider|snail|crab|koala|kangaroo|llama|alpaca|giraffe|zebra|hippo|crocodile|dino|lion|furry|fursuit|teddy|reptile|lizard|pig|ant|illustration|rounded cute/i;
 // 照片模式換臉/變形字眼：主角片段含這些整段丟棄（連否定詞都不進 prompt，避免種概念）
-const IDENTITY_CHANGE_RE = /玩偶|公仔|娃娃|黏土|手辦|模型|Q版|卡通|動漫|漫畫臉|大頭|小女孩|小男孩|小孩|兒童|幼兒|寶寶|變年輕|年輕版|換臉|變臉|金髮|染髮|長髮|短髮|捲髮|禿頭|鬍子|化妝|美顏|濾鏡|瘦臉|大眼|圓臉|尖下巴|整形|換髮型|新髮型|爆炸頭|雙馬尾|馬尾|辮子|平頭|光頭|髮色|變瘦|變胖|瘦身|增肌|變老|老化|墨鏡|太陽眼鏡|眼罩|面具|口罩|帽子|棒球帽|睡帽|節慶帽|女僕|公主|王子|doll|toy|plush|clay|figure|chibi|sculpted|collectible|cartoon|anime|manga|kawaii|big eyes|round face|young girl|young boy|child|baby|mascot|figurine/i;
+const IDENTITY_CHANGE_RE = /玩偶|公仔|娃娃|黏土|手辦|模型|Q版|卡通|動漫|漫畫臉|大頭|小女孩|小男孩|小孩|兒童|幼兒|寶寶|變年輕|年輕版|換臉|變臉|金髮|染髮|長髮|短髮|捲髮|禿頭|鬍子|化妝|美顏|濾鏡|瘦臉|大眼|圓臉|尖下巴|整形|換髮型|新髮型|爆炸頭|雙馬尾|馬尾|辮子|平頭|光頭|髮色|變瘦|變胖|瘦身|增肌|變老|老化|墨鏡|太陽眼鏡|眼罩|面具|口罩|帽子|棒球帽|睡帽|節慶帽|女僕|公主|王子|動物裝|海龜|蜘蛛|螞蟻|蜥蜴|毛絨|布偶|漫畫風|假髮|doll|toy|plush|clay|figure|chibi|sculpted|collectible|cartoon|anime|manga|kawaii|sunglasses|mask|wig|party hat|big eyes|round face|young girl|young boy|child|baby|mascot|figurine/i;
 // 照片模式裝扮對照表：只保留服裝本體，拿掉遮臉遮髮配件（墨鏡/眼罩/眼鏡/帽子），
 // 奇幻裝拿掉精靈翅膀等生物元素、保留魔法師騎士造型，避免整段被過濾或蓋過真人臉。
 // 2026-12-21 洗歌定版 8 大裝扮；照片安全版只留服裝本體與氛圍，
@@ -268,15 +302,24 @@ export function photoSafeSubject(subject) {
   // 含任何動物/生物/換臉變形字眼的片段整段丟棄，不讓它進 prompt。
   // 已知裝扮先換成照片安全版（遮臉配件與生物元素已移除），不整段消失。
   let raw = String(subject || "");
+  // 卡通主角完整描述整段移除：逐段過濾會殘留「背部尖刺/豆豆眼/杯身/光環羽翼」
+  // 等無動物字的污染片段，照片模式主角只能是照片本人（2026-12-24 audit）。
+  for (const [name, desc] of Object.entries(PROTAGONISTS)) {
+    raw = raw.split(desc).join("").split(name).join("");
+  }
   // 場景共用規則不變，但照片 prompt 零動物字眼鐵則優先：
   // 清新活力系的「蝴蝶」在照片模式只拿掉該裝飾詞，其餘場景裝飾與純白規則全保留，
   // 避免整段場景因一個動物字眼被丟棄（卡通模式照用完整描述）。
   raw = raw.replace(/彩虹、蝴蝶、清新色彩/g, "彩虹、清新色彩");
+  // 場景描述裡的媒材字（漫畫爆炸框/塗鴉筆觸/手繪線條）在照片模式會種卡通概念，
+  // 只拿掉媒材字、保留裝飾本體（所選真人風格的媒材由風格 prompt 決定）。
+  raw = raw.replace(/漫畫爆炸框/g, "爆炸框").replace(/塗鴉筆觸/g, "彩色筆觸").replace(/手繪線條/g, "細線條");
   for (const [name, safe] of Object.entries(PHOTO_OUTFIT_PROMPTS))
     // 新版展開格式「名稱：描述（配件）」與舊版「名稱（配件）」都整段換安全版
     raw = raw.replace(new RegExp(name + "(?:：[^（]*（[^）]*）|（[^）]*）)", "g"), safe);
   const rest = raw.split(/[，；;。]/)
     .filter((x) => x && !ANIMAL_SUBJECT_RE.test(x) && !IDENTITY_CHANGE_RE.test(x)
+      && !/背部尖刺|尖牙|豆豆眼|杯身|光環|羽翼|肉球|短耳|毛髮|肚皮|水滴狀|尖角|擬人化|變形|拉長|縮成一團|死魚眼|黑眼圈/.test(x)
       && !/照片|真人主角|參考照片/.test(x));
   return ["照片裡的真人主角（照參考照片的長相、髮型固定設計）", ...rest].join("，");
 }
@@ -294,7 +337,16 @@ const PHOTO_EXPRESSION_FIXES = [
   [/melted into a puddle on the ground/g, "slumped flat on the floor"],
   [/melted from heat or tiredness/g, "wiped out from heat or tiredness"],
   [/puddle splash/g, "sweat drops"],
+  [/slumped flat melting onto the floor like a puddle/g, "slumped flat on the floor, arms spread"],
+  [/melting wiped-out expression/g, "wiped-out overheated expression"],
+  [/party hat on head/g, "party decorations floating around"],
+  [/wearing a Santa hat/g, "wearing a red festive scarf"],
+  [/wearing a witch hat/g, "wearing a dark festive cape"],
   [/eyes curved into happy crescents/g, "happy smiling eyes"],
+  [/touching a fresh new hairstyle with both hands, posing proudly/g, "posing proudly with both hands framing the face"],
+  [/sparkles around the hair/g, "sparkles around"],
+  [/wearing (round |big )?(glasses|sunglasses)/g, "with a focused expression"],
+  [/adjusting (round |big )?(glasses|sunglasses)/g, "raising one finger knowingly"],
   [/\b(cartoon|chibi|kawaii|anime|manga|mascot|doll|toy|plush|clay figure|figurine)\b/gi, "real person"],
   [/\bcute\b/gi, "warm"],
   [/\bcutesy\b/gi, "warm"],
@@ -304,6 +356,45 @@ function photoSafeExpressionText(t) {
   let out = String(t || "");
   for (const [re, v] of PHOTO_EXPRESSION_FIXES) out = out.replace(re, v);
   return out;
+}
+// 照片 prompt 生成前審計（2026-12-24 恐龍事件）：主角遺失/被舊狀態覆蓋時，
+// prompt 可能只剩場景裝飾，模型便自行發明卡通主角。審計不過一律停止、不交付。
+// 所選真人專屬風格本身的媒材字（Q版 chibi、黏土 clay、布偶 plush、漫畫 comic）
+// 只在選了該風格時允許；動物/恐龍/卡通主角字眼任何真人風格都不允許。
+export function photoPromptLeaks(prompt, styleKey) {
+  // 引號內是貼圖上要寫的梗字（如「珍奶萬歲」「雞排加珍奶」），不是主角描述，
+  // 審計前先拿掉，避免梗字誤殺整組（2026-12-24 矩陣實測 800 組誤殺 72 組）。
+  const text = String(prompt || "")
+    .replace(/Texts in cell order, exactly these 12 and nothing else: [^.]*\./, "Texts in cell order.")
+    .replace(/"[^"]*"/g, '""').replace(/「[^」]*」/g, "「」");
+  const lower = text.toLowerCase();
+  const banned = ["cartoon", "photo-cartoonized", "mime", "round cute", "mascot",
+    "dinosaur", "creature", "animal",
+    "恐龍", "柴犬", "喵星人", "水獺", "幽靈", "珍奶", "暴走",
+    "貓", "狗", "兔", "熊", "豬", "狐", "狼", "虎", "獅", "猴", "鼠", "鳥", "魚",
+    "鹿", "羊", "牛", "馬", "雞", "鴨", "鵝", "蛇", "龍", "象", "蛙", "蝶", "蜂", "獸",
+    "天使", "惡魔", "精靈", "翅膀", "尾巴", "機器人", "外星人", "殭屍", "吸血鬼",
+    "美人魚", "蘿莉", "正太", "小女孩", "小男孩", "卡通", "動漫", "動物裝", "海龜", "蜘蛛", "螞蟻", "蜥蜴", "假髮", "rounded cute", "furry", "fursuit", "teddy"];
+  const leaks = banned.filter((w) => lower.includes(w));
+  for (const w of ["cat", "dog", "shiba", "otter", "ghost", "rabbit", "bear", "fox", "wolf", "tiger", "monkey", "panda", "penguin", "frog", "butterfly", "dragon", "pet",
+      "bunny", "kitten", "puppy", "hamster", "unicorn", "angel", "demon", "devil", "elf", "fairy", "wings", "tail",
+      "robot", "alien", "zombie", "vampire", "mermaid", "turtle", "shark", "whale", "octopus", "spider", "snail", "crab", "koala", "kangaroo", "llama", "alpaca", "giraffe", "zebra", "hippo", "crocodile", "dino", "lion", "reptile", "lizard", "pig", "ant", "sunglasses", "wig"])
+    if (new RegExp(`\\b${w}\\b`).test(lower)) leaks.push(w);
+  const allowed = { photo_japanese_q: ["chibi", "Q版", "大頭"], photo_clay: ["clay", "figure", "黏土", "公仔"],
+    photo_plush: ["plush", "doll", "布偶", "毛絨", "玩偶"], photo_american: ["comic", "漫畫"], photo_retro: ["comic", "漫畫"],
+    photo_doodle: ["塗鴉", "illustration"], photo_watercolor: ["illustration"], photo_korean: [] }[styleKey] || [];
+  for (const w of ["chibi", "clay", "plush", "doll", "toy", "figurine", "kawaii", "anime", "manga",
+      "Q版", "大頭", "黏土", "公仔", "布偶", "毛絨", "玩偶", "漫畫", "塗鴉", "illustration"])
+    if (!allowed.includes(w) && lower.includes(w.toLowerCase())) leaks.push(w);
+  if (styleKey === "photo_korean" && /\bcomic\b/.test(lower)) leaks.push("comic");
+  return [...new Set(leaks)];
+}
+export function assertPhotoPrompt(prompt, styleKey) {
+  const leaks = photoPromptLeaks(prompt, styleKey);
+  console.log(`[sticker] photo prompt audit style=${styleKey} len=${String(prompt||"").length} cartoonLeaks=${leaks.join(",") || "none"}`);
+  if (leaks.length) throw new Error(`照片 prompt 混入卡通/動物字眼（${leaks.join(",")}），已停止生成以免生錯主角`);
+  if (!String(prompt || "").startsWith(PHOTO_BIBLE) || !String(prompt || "").includes("FINAL REMINDER"))
+    throw new Error("照片 prompt 身分鎖定不在最前/結尾重申，已停止生成以免生錯主角");
 }
 async function relayEditImage(base, apiKey, prompt, size, photoUrl, fetchImpl) {
   const photo = await fetchImpl(photoUrl);
@@ -343,13 +434,14 @@ async function relayEditImage(base, apiKey, prompt, size, photoUrl, fetchImpl) {
 }
 
 export async function generateStickers({ style, subject, photoUrl = null, fetchImpl = fetch }) {
+  assertSubjectPresent(subject);
   let companion = null;
   if (photoUrl) subject = photoSafeSubject(subject);
   else { const d = defixSubjectAction(subject); subject = d.subject; companion = d.companion; }
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
-  const styleKey = resolveStyleKey(style, !!photoUrl);
+  const styleKey = assertStyleForMode(style, photoUrl);
   const s = STYLES[styleKey];
   const picked = pickStickerExpressions();
   // 兩張單圖各指派不同文字版式/顏色，不叫模型自己猜（猜的預設值每張都一樣）
@@ -388,8 +480,12 @@ export async function generateStickers({ style, subject, photoUrl = null, fetchI
   // 2 張直接並行生成（不探測），趕在 Netlify 30 秒時限內存進 Supabase
   // 照片主角只走中轉站 /v1/images/edits 帶照片；非照片走 generations。
   // 失敗拋錯標 failed，不 fallback 其他模型、不默默文字生成。
+  if (photoUrl) picked.forEach((expr, idx) => assertPhotoPrompt(promptFor(expr, idx), styleKey));
   console.log(photoUrl ? `[sticker] photo mode: relay edits only style=${styleKey}` : `[sticker] relay gpt-image-2 generations style=${styleKey}`);
   const settled = await Promise.allSettled(picked.map((expr, idx) => attempts[0].run(expr, idx)));
+  // 照片模式任一張 image_tokens=0 代表參考圖被丟棄，整組明示失敗不交付半套錯主角
+  const tokenFail = settled.find((r) => r.status === "rejected" && /image_tokens=0/.test(r.reason?.message || ""));
+  if (photoUrl && tokenFail) throw tokenFail.reason;
   const urls = settled.filter((r) => r.status === "fulfilled").map((r) => r.value);
   if (!urls.length) throw settled[0].reason;
   return urls;
@@ -468,11 +564,12 @@ export async function storeStickerImage(url, path, raw = false, fetchImpl = fetc
   return signed.startsWith("http") ? signed : `${base}/storage/v1${signed}`;
 }
 
-export function styleQuickReply(isPhoto = false) {
+export function styleQuickReply(isPhoto = false, flowId = null) {
   return {
     items: Object.entries(isPhoto ? PHOTO_STYLES : CARTOON_STYLES).map(([key, s]) => ({
       type: "action",
-      action: { type: "postback", label: s.label, data: `sticker:style:${key}`, displayText: s.label },
+      action: { type: "postback", label: s.label,
+        data: `sticker:style:${key}${flowId ? `:${flowId}` : ""}`, displayText: s.label },
     })),
   };
 }
@@ -486,14 +583,15 @@ export const GUIDED_STEPS = [
   { key: "scene", question: "最後選場景氛圍：",
     options: ["心動夢幻系", "搞怪爆擊系", "暖心療癒系", "酷炫潮流系", "清新活力系", "厭世崩潰系", "歡樂慶祝系", "極簡質感系", "純白背景"] },
 ];
-export function guidedQuickReply(stepIdx) {
+export function guidedQuickReply(stepIdx, flowId = null) {
   const step = GUIDED_STEPS[stepIdx];
+  const suffix = flowId ? `:${flowId}` : "";
   return { items: [
     ...step.options.map((o) => ({ type: "action", action: {
       type: "postback", label: o.slice(0, 20),
-      data: `sticker:pick:${stepIdx}:${encodeURIComponent(o)}`, displayText: o } })),
+      data: `sticker:pick:${stepIdx}:${encodeURIComponent(o)}${suffix}`, displayText: o } })),
     { type: "action", action: { type: "postback", label: "✏️ 自己輸入",
-      data: `sticker:custom:${stepIdx}`, displayText: "自己輸入" } },
+      data: `sticker:custom:${stepIdx}${suffix}`, displayText: "自己輸入" } },
   ]};
 }
 export const PROTAGONISTS = {
@@ -511,9 +609,9 @@ export const OUTFITS = {
   "韓系日常穿搭": "韓系日常穿搭：穿上韓系潮流服飾，打造清新可愛、百搭又有型的日常造型（針織上衣、連帽衣、寬褲牛仔褲、運動鞋、背包耳機）",
   "社畜職場求生": "社畜職場求生：從正經上班族到厭世打工人，用職場穿搭演繹各種爆笑日常（西裝襯衫領帶、識別證眼鏡、咖啡杯筆電）",
   "軟萌居家療癒": "軟萌居家療癒：換上舒服睡衣與毛絨配件，展現慵懶、撒嬌又療癒的居家魅力（睡衣浴袍拖鞋、睡帽抱枕、眼罩毛毯）",
-  "青春學院偶像": "青春學院偶像：穿上青春制服與學院配件，變身充滿活力的校園人氣角色（制服百褶裙領結、書包眼鏡、書本耳機）",
+  "青春學院偶像": "青春學院偶像：穿上學院風外套與領結，充滿活力的校園人氣造型（學院風外套、領結、格紋下著、書包、書本耳機）",
   "運動元氣明星": "運動元氣明星：穿上帥氣運動服與球鞋，展現熱血、活力與自信滿滿的運動風格（運動服球衣、球鞋護腕、籃球足球毛巾）",
-  "奇幻魔法冒險": "奇幻魔法冒險：化身魔法師、天使、惡魔或騎士，展開充滿想像力的奇幻變身（魔法師長袍、騎士披風、天使惡魔精靈、魔法棒翅膀皇冠）",
+  "奇幻魔法冒險": "奇幻魔法冒險：穿上魔法師長袍與騎士披風，展開充滿想像力的奇幻冒險（魔法師長袍、騎士披風、魔法棒、皇冠）",
   "街頭潮流玩家": "街頭潮流玩家：搭配嘻哈服飾、墨鏡與潮流配件，展現酷帥、有態度的個性魅力（Oversize衣服、墨鏡金項鍊、帽子潮鞋）",
   "節慶派對變裝": "節慶派對變裝：穿梭新年、聖誕、萬聖節與生日派對，打造歡樂又吸睛的限定造型（節慶服飾、節慶帽、禮物燈籠彩帶）",
   // 舊裝扮名稱相容（舊卡/舊狀態）：展開成對應新版裝扮
@@ -1820,13 +1918,14 @@ export function defixSubjectAction(subject) {
 // ── 一組 12 張：生成一張 4×3 素材圖再裁切 ──
 export const SET_EXPRESSIONS = ["開心笑","大笑","比讚OK","謝謝鞠躬","驚訝","想睡","加油歡呼","愛心眼","哭哭","生氣","害羞","揮手掰掰"];
 export async function generateStickerSheet({ style, subject, photoUrl = null, recentTexts = [], onTexts = null, recentPoses = [], onPoses = null, recentFingerprints = [], onFingerprints = null, fetchImpl = fetch }) {
+  assertSubjectPresent(subject);
   let companion = null;
   if (photoUrl) subject = photoSafeSubject(subject);
   else { const d = defixSubjectAction(subject); subject = d.subject; companion = d.companion; }
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
   if (!apiKey) throw new Error("NEW_API_KEY 未設定");
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
-  const styleKey = resolveStyleKey(style, !!photoUrl);
+  const styleKey = assertStyleForMode(style, photoUrl);
   const s = STYLES[styleKey];
   const sheetTexts = pickMemeTexts(12, recentTexts); onTexts?.(sheetTexts);
   const sheetActions = pickTextActions(sheetTexts, recentPoses); onPoses?.(sheetActions.map((x) => x.id));
@@ -1856,9 +1955,7 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, re
     (photoUrl && styleKey === "photo_korean" ? ` PHOTOGRAPHIC REALISM REMINDER: all 12 cells remain photorealistic photographs of that exact same real person with natural adult proportions and real skin and hair texture.` : "") +
     (photoUrl ? ` FINAL REMINDER: all 12 cells show the same real human person from the attached reference photo, redrawn in the selected dedicated photo style, with that person's recognizable face shape, hairstyle, eyebrows, eyes, nose, mouth and ears in every cell; the outfit, expression, action and situation change.` : "");
   if (photoUrl) {
-    const leaks = ["cartoon","photo-cartoonized","mime","round cute"].filter((w) => prompt.toLowerCase().includes(w));
-    console.log(`[sticker] photo prompt audit style=${styleKey} len=${prompt.length} cartoonLeaks=${leaks.join(",") || "none"}`);
-    if (leaks.length) throw new Error(`照片 prompt 混入卡通字眼（${leaks.join(",")}），已停止生成`);
+    assertPhotoPrompt(prompt, styleKey);
     console.log(`[sticker] photo mode sheet: relay edits only style=${styleKey}`);
     return relayEditImage(base, apiKey, prompt, "1536x1024", photoUrl, fetchImpl);
   }

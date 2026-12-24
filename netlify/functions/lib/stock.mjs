@@ -5,6 +5,10 @@
 //     公開商業使用前須確認授權或升級；token 放 Netlify env FINMIND_TOKEN，有設才帶）：
 //     日K（均線/RSI/量比）、三大法人、單季 EPS/毛利率趨勢、個股新聞 TaiwanStockNews
 //   TWSE 重大訊息（t187ap04_L 官方公告）+ Google News RSS（新聞備援，只連標題原文）
+//   TWSE 備援（FinMind 任一 dataset 失敗/空時自動補，2026-12-24 新增）：
+//     三大法人 T86（全市場共用、近5交易日）+ 個股日線 STOCK_DAY（近3~4個月算均線/RSI/量比/波動）。
+//     季 EPS/毛利率趨勢 TWSE 無直接對應，仍依賴 FinMind，查無就如實顯示查無，
+//     不用累計 EPS 冒充季 EPS。備援填同一套欄位，評分公式與卡片介面不變。
 // 流程：TWSE 批量初篩電子股 -> 取 18 檔候選 -> FinMind 補資料 -> 100 分評分排序取 10。
 // 結果快取 3 小時（記憶體），避免每次點擊重打 API 耗額度；失敗回舊快取或明示錯誤，不編造數字。
 const TWSE = "https://openapi.twse.com.tw/v1";
@@ -47,10 +51,18 @@ async function getJson(url, ms = 8000, headers = {}) {
 function finmindUrl(dataset, code, startDate) {
   return `${FINMIND}?dataset=${dataset}&data_id=${code}&start_date=${startDate}`;
 }
+let finmindDownUntil = 0; // 403（IP 被擋）/429（超額）熔斷 10 分鐘：其餘候選直接走 TWSE 備援，不逐檔重打
 async function finmind(dataset, code, startDate) {
+  if (Date.now() < finmindDownUntil) throw new Error("FinMind circuit open");
   const token = (process.env.FINMIND_TOKEN || "").trim();
-  const j = await getJson(finmindUrl(dataset, code, startDate), 8000,
-    token ? { Authorization: `Bearer ${token}` } : {});
+  let j;
+  try {
+    j = await getJson(finmindUrl(dataset, code, startDate), 8000,
+      token ? { Authorization: `Bearer ${token}` } : {});
+  } catch (e) {
+    if (/HTTP (403|429)/.test(String(e?.message))) finmindDownUntil = Date.now() + 10 * 60e3;
+    throw e;
+  }
   if (!Array.isArray(j.data)) throw new Error(`FinMind ${dataset} no data`);
   return j.data;
 }
@@ -69,6 +81,118 @@ async function pool(items, size, fn) {
 }
 
 const isoDaysAgo = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
+const taipeiToday = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+
+// ---- TWSE 備援（FinMind 失效時）----
+// 法人：T86 一次回全市場，5 個交易日共用同一批請求，不逐檔重抓；快取 1 小時
+// （T86 盤後才發布，今日無資料屬正常，往回找最近 5 個有資料的交易日）。
+let instCache = { at: 0, data: null };
+let instInflight = null;
+async function twseInst5() {
+  if (instCache.data && Date.now() - instCache.at < 3600e3) return instCache.data;
+  if (instInflight) return instInflight;
+  instInflight = (async () => {
+    const today = taipeiToday();
+    const ymd = (offset) => {
+      const d = new Date(Date.parse(today) - offset * 864e5);
+      return d.toISOString().slice(0, 10).replace(/-/g, "");
+    };
+    const fetchDay = async (offset) => {
+      try {
+        const j = await getJson(
+          `https://www.twse.com.tw/rwd/zh/fund/T86?date=${ymd(offset)}&selectType=ALLBUT0999&response=json`, 5000);
+        return j.stat === "OK" && Array.isArray(j.data) && j.data.length
+          ? { date: ymd(offset), fields: j.fields || [], rows: j.data } : null;
+      } catch { return null; }
+    };
+    // 先平行抓近 8 個日曆日（通常含 5 個交易日），不足再往回補 4 天，上限回溯 12 天
+    let days = (await pool([0, 1, 2, 3, 4, 5, 6, 7], 4, fetchDay)).filter(Boolean);
+    if (days.length < 5) {
+      days = days.concat((await pool([8, 9, 10, 11], 4, fetchDay)).filter(Boolean));
+    }
+    days = days.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
+    if (!days.length) return null;
+    const byCode = new Map();
+    for (const day of days) {
+      // 欄位位置以實際回應 fields 名稱為準，不寫死索引
+      const idx = (name) => day.fields.findIndex((f) => String(f).includes(name));
+      const iCode = idx("證券代號");
+      const iForeign = idx("外陸資買賣超股數");
+      const iForeignSelf = idx("外資自營商買賣超股數");
+      const iTrust = idx("投信買賣超股數");
+      const iDealer = day.fields.findIndex((f) => String(f) === "自營商買賣超股數");
+      if ([iCode, iForeign, iTrust, iDealer].some((i) => i < 0)) continue;
+      for (const row of day.rows) {
+        const code = String(row[iCode] || "").trim();
+        if (!code) continue;
+        const cur = byCode.get(code) || { foreign: 0, trust: 0, dealer: 0 };
+        cur.foreign += (num(row[iForeign]) || 0) + (iForeignSelf >= 0 ? num(row[iForeignSelf]) || 0 : 0);
+        cur.trust += num(row[iTrust]) || 0;
+        cur.dealer += num(row[iDealer]) || 0;
+        byCode.set(code, cur);
+      }
+    }
+    const data = {
+      byCode,
+      dates: days.map((d) => `${d.date.slice(0, 4)}-${d.date.slice(4, 6)}-${d.date.slice(6, 8)}`).sort(),
+    };
+    instCache = { at: Date.now(), data };
+    return data;
+  })();
+  try { return await instInflight; } finally { instInflight = null; }
+}
+
+// 日K：STOCK_DAY 一次回一個月。先抓近 3 個月，不足 62 個交易日（月初常見）再補第 4 個月，
+// 保證 MA60 算得出來。請求量取捨：只對 FinMind 日K 失敗的候選檔抓（全失效時 18 檔 × 3~4 支
+// = 54~72 支），以全域並行上限 12 + 每支 5 秒 timeout 控制；結果快取 3 小時，
+// 詳細卡重用不重抓。只抓最終 10 檔會讓 18→10 排名的技術/法人分用預設值、排名失真，故不採。
+const dailyCache = new Map(); // code -> {at, rows:[{date,close,volume}]}
+let twseDailyActive = 0;
+const twseDailyQueue = [];
+async function twseDailyFetch(url) {
+  if (twseDailyActive >= 12) await new Promise((r) => twseDailyQueue.push(r));
+  twseDailyActive++;
+  try { return await getJson(url, 5000); }
+  finally {
+    twseDailyActive--;
+    twseDailyQueue.shift()?.();
+  }
+}
+async function twseDaily(code) {
+  const hit = dailyCache.get(code);
+  if (hit && Date.now() - hit.at < CACHE_TTL) return hit.rows;
+  const now = new Date(Date.now() + 8 * 3600e3);
+  const monthParam = (back) => {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1));
+    return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}01`;
+  };
+  const fetchMonth = async (back) => {
+    try {
+      const j = await twseDailyFetch(
+        `https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?date=${monthParam(back)}&stockNo=${code}&response=json`);
+      if (j.stat !== "OK" || !Array.isArray(j.data)) return [];
+      const iDate = (j.fields || []).findIndex((f) => String(f).includes("日期"));
+      const iVol = (j.fields || []).findIndex((f) => String(f).includes("成交股數"));
+      const iClose = (j.fields || []).findIndex((f) => String(f).includes("收盤價"));
+      if ([iDate, iVol, iClose].some((i) => i < 0)) return [];
+      return j.data.map((row) => {
+        const m = String(row[iDate] || "").match(/^(\d+)\/(\d+)\/(\d+)$/);
+        const close = num(row[iClose]);
+        if (!m || !close) return null; // 停牌/無成交日收盤為 --，跳過不補假價
+        return {
+          date: `${Number(m[1]) + 1911}-${m[2]}-${m[3]}`,
+          close,
+          volume: num(row[iVol]) || 0,
+        };
+      }).filter(Boolean);
+    } catch { return []; }
+  };
+  let rows = (await Promise.all([0, 1, 2].map(fetchMonth))).flat();
+  if (rows.length < 62) rows = rows.concat(await fetchMonth(3));
+  rows = rows.sort((a, b) => a.date.localeCompare(b.date));
+  if (rows.length) dailyCache.set(code, { at: Date.now(), rows });
+  return rows;
+}
 
 function sma(values, n) {
   if (values.length < n) return null;
@@ -156,12 +280,24 @@ async function fetchUniverse(includeCode = null) {
 }
 
 async function enrich(s) {
-  const [priceRows, finRows, instRows] = await Promise.all([
+  let [priceRows, finRows, instRows] = await Promise.all([
     finmind("TaiwanStockPrice", s.code, isoDaysAgo(150)).catch(() => null),
     finmind("TaiwanStockFinancialStatements", s.code, isoDaysAgo(800)).catch(() => null),
     finmind("TaiwanStockInstitutionalInvestorsBuySell", s.code, isoDaysAgo(21)).catch(() => null),
   ]);
-  const out = { ...s, enriched: Boolean(priceRows || finRows || instRows) };
+  const out = { ...s };
+  // 資料來源與缺漏（失效可見性）：enriched = 技術+法人+季財報三類都齊全才 true；
+  // 任一類查無就列入 missing，卡片開頭明示、評分該面向以中性分計，不假裝完整。
+  out.sources = { price: null, inst: null, fin: null };
+  if (!priceRows?.length) {
+    // 截到初篩收盤日，避免日線已更新到更新一日、均線與卡片收盤價對不齊
+    const daily = (await twseDaily(s.code).catch(() => []))
+      .filter((r) => !s.date || r.date <= s.date);
+    if (daily.length) {
+      priceRows = daily.map((r) => ({ date: r.date, close: r.close, Trading_Volume: r.volume }));
+      out.sources.price = "TWSE";
+    }
+  } else out.sources.price = "FinMind";
   if (priceRows?.length) {
     const rows = [...priceRows].sort((a, b) => a.date.localeCompare(b.date));
     const closes = rows.map((r) => Number(r.close)).filter(Number.isFinite);
@@ -177,6 +313,7 @@ async function enrich(s) {
     out.priceDate = rows[rows.length - 1].date;
   }
   if (finRows?.length) {
+    out.sources.fin = "FinMind"; // 季EPS/毛利率趨勢無 TWSE 備援，查無就留空如實顯示
     const byDate = new Map();
     for (const r of finRows) {
       if (!byDate.has(r.date)) byDate.set(r.date, {});
@@ -196,6 +333,7 @@ async function enrich(s) {
     out.finQuarter = latest;
   }
   if (instRows?.length) {
+    out.sources.inst = "FinMind";
     const dates = [...new Set(instRows.map((r) => r.date))].sort().slice(-5);
     const sum = { foreign: 0, trust: 0, dealer: 0 };
     for (const r of instRows) {
@@ -208,8 +346,38 @@ async function enrich(s) {
     out.inst5 = sum;
     out.inst5Total = sum.foreign + sum.trust + sum.dealer;
     out.instDays = dates.length;
+    out.instDates = dates;
   }
+  return finalizeDataStatus(out);
+}
+
+// 依目前欄位重算缺漏狀態（法人備援補完後也要再跑一次）
+function finalizeDataStatus(out) {
+  out.missing = [];
+  if (out.ma20 == null) out.missing.push("技術");
+  if (out.inst5Total == null) out.missing.push("法人");
+  if (out.epsQuarter == null) out.missing.push("季EPS");
+  out.enriched = out.missing.length === 0;
   return out;
+}
+
+// 法人備援：清單中任一檔 FinMind 法人缺漏時，抓一次 T86 全市場共用補齊（不逐檔重抓）
+async function applyInstFallback(list) {
+  if (!list.some((s) => s && s.inst5Total == null)) return list;
+  const twse = await twseInst5().catch(() => null);
+  if (!twse) return list;
+  for (const s of list) {
+    if (!s || s.inst5Total != null) continue;
+    const sum = twse.byCode.get(s.code);
+    if (!sum) continue;
+    s.inst5 = sum;
+    s.inst5Total = sum.foreign + sum.trust + sum.dealer;
+    s.instDays = twse.dates.length;
+    s.instDates = twse.dates;
+    s.sources = { ...(s.sources || {}), inst: "TWSE" };
+    finalizeDataStatus(s);
+  }
+  return list;
 }
 
 // 100 分評分：營收25 + EPS/毛利25 + 法人20 + 技術15 + 估值15（缺資料給中性分並在卡片標示查無）
@@ -253,7 +421,8 @@ function riskText(s) {
   if ((s.inst5Total ?? 0) < 0) bits.push("法人近5日賣超");
   if ((s.grossMarginDelta ?? 0) < -1) bits.push("毛利率較去年同季下滑");
   if ((s.revYoY ?? 0) < 0) bits.push("月營收年增轉負");
-  if (!s.enriched) bits.push("部分資料查無、評分可信度較低");
+  if (s.missing?.length) bits.push(`${s.missing.join("、")}資料暫時查無，評分該面向以中性分計、可信度較低`);
+  else if (!s.enriched) bits.push("部分資料查無、評分可信度較低");
   return bits.length ? bits.join("；") : "景氣/訂單變化、法人調節與大盤波動";
 }
 
@@ -282,6 +451,7 @@ export async function fetchStockTop10() {
     if (universe.length < 10) throw new Error("電子股候選不足10檔");
     const candidates = universe.slice(0, 18);
     const enriched = await pool(candidates, 6, enrich);
+    await applyInstFallback(enriched.filter(Boolean));
     const list = enriched.map((s, i) => decorate(s || candidates[i]))
       .sort((a, b) => b.score - a.score)
       .slice(0, 10)
@@ -289,6 +459,8 @@ export async function fetchStockTop10() {
     const data = {
       date: list[0]?.date || list[0]?.priceDate || "", // 以 TWSE 收盤日為準，避免與價格日期不一致
       universeCount: universe.length,
+      // 整批缺漏彙總（任一檔缺該類就列）：供開頭/卡片明示，不藏在風險行
+      dataWarnings: [...new Set(list.flatMap((s) => s.missing || []))],
       list,
     };
     cache = { at: Date.now(), data };
@@ -399,6 +571,7 @@ export async function fetchStockDetail(code) {
     enrich(base).catch(() => base),
     fetchStockNews(code, base.name).catch(() => []),
   ]);
+  await applyInstFallback([enriched]);
   return { stock: decorate(enriched), date: base.date, news };
 }
 
@@ -485,6 +658,12 @@ const buyZonePanel = (s) => ({
     ...(s.buyNote ? [text(s.buyNote.replace(/^[（(]|[）)]$/g, ""), { size: "xxs", color: "#757575", align: "center" })] : []),
   ],
 });
+// 資料暫缺警示：放卡片開頭明示哪類查無、評分非完整，不只藏在風險行
+const missingPanel = (s) => infoPanel(
+  "⚠️ 資料暫缺",
+  `${(s.missing || []).join("、")}資料暫時查無，評分該面向以中性分計、非完整評分，排名僅供參考。`,
+  THEMES.red, { bodyColor: "#B71C1C", bodyWeight: "bold" },
+);
 // 追蹤以來效益：漲紅跌綠柔和底色面板
 const sincePanel = (since, startPrice, startDate) => infoPanel(
   "📌 追蹤以來",
@@ -510,6 +689,7 @@ export function stockFlex(data, watch = {}) {
               { size: "sm", weight: "bold", color: s.pick ? "#B8860B" : "#555555" }),
             titleRow(`${s.name} ${s.code}`, s),
             text(`${s.industry}・${data.date} 收盤`, { size: "xs", color: "#888888" }),
+            ...(s.missing?.length ? [missingPanel(s)] : []),
             priceRow(s),
             ...(since != null ? [sincePanel(since, w.startPrice, w.startDate)] : []),
             // 平常只看關鍵數據，細節點「詳細分析」展開單股10張輪播；
@@ -634,6 +814,7 @@ export function stockDetailFlex(s, date, watchEntry = null, news = []) {
     contents: { type: "carousel", contents: [
       card(1, "🏆 總覽與評分", [
         text(`${s.industry}・${date || s.date} 收盤`, { size: "sm", color: "#555555" }),
+        ...(s.missing?.length ? [missingPanel(s)] : []),
         priceRow(s),
         ...(since != null ? [sincePanel(since, watchEntry.startPrice, watchEntry.startDate)] : []),
         text("評分拆解", { size: "xs", weight: "bold", color: "#B8860B", margin: "md" }),
@@ -667,6 +848,7 @@ export function stockDetailFlex(s, date, watchEntry = null, news = []) {
         ),
         text(`累計EPS ${fmt(s.epsCum, 2)} 元（${s.finPeriod || "查無"}）`, { size: "sm" }),
         text(`財報季別：${s.finQuarter || "查無"}`, { size: "sm", color: "#555555" }),
+        ...(s.epsQuarter == null ? [text("⚠️ 季EPS來源暫時查無；上方累計EPS為累計數，不冒充單季EPS。", { size: "sm", weight: "bold", color: "#B71C1C" })] : []),
         text((s.epsQuarterYoY ?? 0) >= 20 ? "獲利成長明顯，營收有轉成盈餘" : (s.epsQuarterYoY ?? 0) >= 0 ? "獲利小幅成長" : "獲利衰退，留意成本或業外影響", { size: "sm" }),
         text("季EPS年增若連兩季轉負，半年持有邏輯要重新評估。", { size: "xs", color: "#888888" }),
       ]),
@@ -694,7 +876,10 @@ export function stockDetailFlex(s, date, watchEntry = null, news = []) {
         text((s.inst5?.foreign ?? 0) > 0 && (s.inst5?.trust ?? 0) > 0 ? "外資投信同步買超，籌碼面偏多"
           : (s.inst5?.foreign ?? 0) < 0 && (s.inst5?.trust ?? 0) < 0 ? "外資投信同步賣超，籌碼面偏空"
           : "法人方向不一致，籌碼面中性", { size: "sm" }),
-        text("正數為買超、負數為賣超（FinMind 三大法人）", { size: "xs", color: "#888888" }),
+        text(s.inst5Total == null
+          ? "⚠️ 法人資料暫時查無（FinMind 與 TWSE 皆無），評分法人面向以中性分計。"
+          : `正數為買超、負數為賣超（${s.sources?.inst === "TWSE" ? "TWSE 三大法人 T86" : "FinMind 三大法人"}${s.instDates?.length ? `・${s.instDates[0]}~${s.instDates[s.instDates.length - 1]}` : ""}）`,
+          { size: "xs", color: s.inst5Total == null ? "#B71C1C" : "#888888" }),
       ]),
       card(6, "📊 技術面", [
         metricRow(
@@ -709,6 +894,10 @@ export function stockDetailFlex(s, date, watchEntry = null, news = []) {
             { sub: `${(s.volumeRatio ?? 0) >= 1.1 ? "量能放大" : "量能平穩"}・波動 ${fmt(s.volatility, 2)}%` }),
         ),
         text((s.volatility ?? 0) > 2.8 ? "波動偏高，半年持有要有承受震盪的準備" : "波動溫和，較適合長抱觀察", { size: "sm" }),
+        text(s.ma20 == null
+          ? "⚠️ 技術資料暫時查無（FinMind 與 TWSE 日線皆無），評分技術面向以中性分計。"
+          : `日線來源：${s.sources?.price === "TWSE" ? "TWSE 個股日線" : "FinMind 日K"}${s.priceDate ? `・至 ${s.priceDate}` : ""}`,
+          { size: "xs", color: s.ma20 == null ? "#B71C1C" : "#888888" }),
       ]),
       card(7, "⚖️ 估值", [
         metricRow(
