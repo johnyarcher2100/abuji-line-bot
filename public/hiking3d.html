@@ -5,42 +5,83 @@
 <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <style>
-html,body{margin:0;height:100%;overflow:hidden}
+html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif}
 #map{position:absolute;inset:0}
-#btns{position:absolute;right:14px;bottom:34px;display:flex;flex-direction:column;gap:10px;z-index:2}
-.btn{width:50px;height:50px;border-radius:50%;border:none;background:rgba(27,107,58,.92);color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;line-height:1.1;-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none;-webkit-user-select:none}
-.btn .ic{font-size:19px}
-.btn .lb{font-size:9px;font-weight:700;font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif}
+#btns{position:absolute;right:12px;bottom:34px;display:flex;flex-direction:column;gap:8px;z-index:3}
+.btn{width:48px;height:48px;border-radius:50%;border:none;background:rgba(27,107,58,.92);color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;line-height:1.1;-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.btn .ic{font-size:18px}
+.btn .lb{font-size:9px;font-weight:700}
 .btn:active{background:rgba(18,61,34,.95)}
 .btn.on{background:rgba(230,110,0,.95)}
-#toast{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);background:rgba(0,0,0,.62);color:#fff;font:600 13px -apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;padding:5px 12px;border-radius:999px;z-index:2;display:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
+.btn.rec{background:rgba(200,30,30,.95)}
+#hud{position:absolute;left:12px;top:12px;z-index:3;background:rgba(0,0,0,.45);color:#fff;border-radius:12px;padding:8px 12px;display:none;backdrop-filter:blur(3px)}
+#hud .big{font-size:22px;font-weight:800;line-height:1.15}
+#hud .big small{font-size:12px;font-weight:600;opacity:.85}
+#hud .sub{font-size:12px;font-weight:600;opacity:.92}
+#hud .tag{font-size:10px;font-weight:700;color:#ffd23f}
+#profile{position:absolute;left:12px;bottom:34px;z-index:3;background:rgba(0,0,0,.45);border-radius:10px;display:none}
+#toast{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);background:rgba(0,0,0,.62);color:#fff;font-size:13px;font-weight:600;padding:5px 12px;border-radius:999px;z-index:4;display:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
+#photoChip{position:absolute;left:50%;bottom:74px;transform:translateX(-50%);z-index:4;display:none;background:rgba(230,110,0,.95);color:#fff;border:none;border-radius:999px;padding:9px 16px;font-size:14px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer}
+#photoCard{position:absolute;left:50%;top:16%;transform:translateX(-50%);z-index:4;display:none;background:#fff;border-radius:14px;padding:6px 6px 4px;box-shadow:0 6px 24px rgba(0,0,0,.45);text-align:center}
+#photoCard img{max-width:62vw;max-height:38vh;border-radius:10px;display:block}
+#photoCard .cap{font-size:12px;font-weight:700;color:#333;padding:3px 0 2px}
 .maplibregl-ctrl-attrib{font-size:9px!important;opacity:.55;background:rgba(255,255,255,.55)!important}
 .maplibregl-ctrl-attrib a{color:#333}
 .person{font-size:36px;line-height:1;filter:drop-shadow(0 3px 3px rgba(0,0,0,.45));pointer-events:none}
-.markpt{width:18px;height:18px;border-radius:50%;background:#e66e00;border:2px solid #fff;color:#fff;font:700 10px/15px -apple-system,sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer}
+.markpt{width:18px;height:18px;border-radius:50%;background:#e66e00;border:2px solid #fff;color:#fff;font-size:10px;font-weight:700;line-height:15px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer}
 </style></head><body>
 <div id="map"></div>
+<div id="hud"><div class="tag" id="hudTag"></div>
+ <div class="big"><span id="hudDist">0.00</span> <small>km</small></div>
+ <div class="sub">⏱ <span id="hudTime">00:00</span>　⛰️ <span id="hudEle">—</span> m</div></div>
+<canvas id="profile" width="440" height="112" style="width:220px;height:56px"></canvas>
 <div id="btns">
  <button class="btn" id="compass" title="朝向連動" aria-label="朝向連動"><span class="ic">🧭</span><span class="lb">朝向</span></button>
+ <button class="btn" id="base" title="衛星圖/地圖切換" aria-label="底圖切換"><span class="ic" id="baseIc">🗺️</span><span class="lb">底圖</span></button>
+ <button class="btn" id="rec" title="記錄軌跡" aria-label="記錄軌跡"><span class="ic" id="recIc">⏺️</span><span class="lb" id="recLb">記錄</span></button>
  <button class="btn" id="mark" title="標註（長按清除）" aria-label="標註"><span class="ic">📌</span><span class="lb">標註</span></button>
- <button class="btn" id="play" title="播放軌跡（長按換速度）" aria-label="播放軌跡"><span class="ic" id="playIc">▶️</span><span class="lb">播放</span></button>
+ <button class="btn" id="play" title="飛越播放（長按換速度）" aria-label="飛越播放"><span class="ic" id="playIc">▶️</span><span class="lb">播放</span></button>
  <button class="btn" id="gps" title="我的位置" aria-label="我的位置"><span class="ic">📍</span><span class="lb">位置</span></button>
 </div>
+<button id="photoChip">📷 為這個標註加照片</button>
+<input type="file" id="photoInput" accept="image/*" style="display:none">
+<div id="photoCard"><img id="photoImg" alt="標註照片"><div class="cap" id="photoCap"></div></div>
 <div id="toast"></div>
 <script>
-const map=new maplibregl.Map({container:'map',center:[121.2722,24.1809],zoom:13,pitch:62,bearing:-20,maxPitch:80,
+const map=new maplibregl.Map({container:'map',center:[120.7846,24.1729],zoom:13.5,pitch:62,bearing:-20,maxPitch:80,
  style:{version:8,sources:{
-  osm:{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,maxzoom:19,attribution:'© OpenStreetMap contributors (ODbL) | 高程 AWS Terrain Tiles/Tilezen | 僅供地形參考，非登山導航'},
+  sat:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Esri, Maxar, Earthstar Geographics | 高程 AWS Terrain Tiles/Tilezen | 僅供地形參考，非登山導航'},
+  osm:{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,maxzoom:19,attribution:'© OpenStreetMap contributors (ODbL)'},
   dem:{type:'raster-dem',tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],encoding:'terrarium',tileSize:256,maxzoom:15,attribution:'AWS Terrain Tiles / Tilezen'},
   demShade:{type:'raster-dem',tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],encoding:'terrarium',tileSize:256,maxzoom:15}},
- layers:[{id:'osm',type:'raster',source:'osm'},
-  {id:'hillshade',type:'hillshade',source:'demShade',paint:{'hillshade-exaggeration':0.55}}]},
+ layers:[{id:'sat',type:'raster',source:'sat'},
+  {id:'osm',type:'raster',source:'osm',layout:{visibility:'none'}},
+  {id:'hillshade',type:'hillshade',source:'demShade',paint:{'hillshade-exaggeration':0.35}}]},
  attributionControl:{compact:true}});
-const toast=document.getElementById('toast');let toastTimer=null;
+const $=id=>document.getElementById(id);
+const toast=$('toast');let toastTimer=null;
 function showToast(t,ms){toast.textContent=t;toast.style.display='block';
  clearTimeout(toastTimer);if(ms)toastTimer=setTimeout(()=>toast.style.display='none',ms);}
 function fmtTime(t){const d=new Date(t),p=n=>String(n).padStart(2,'0');
  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;}
+function fmtDur(ms){const s=Math.max(0,Math.round(ms/1000)),p=n=>String(n).padStart(2,'0');
+ const h=Math.floor(s/3600),m=Math.floor(s%3600/60);
+ return h?`${h}:${p(m)}:${p(s%60)}`:`${p(m)}:${p(s%60)}`;}
+function haversine(a,b){const R=6371000,dLa=(b.lat-a.lat)*Math.PI/180,dLo=(b.lng-a.lng)*Math.PI/180;
+ const s=Math.sin(dLa/2)**2+Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLo/2)**2;
+ return 2*R*Math.asin(Math.sqrt(s));}
+function bearingOf(a,b){const dLo=(b.lng-a.lng)*Math.PI/180,la1=a.lat*Math.PI/180,la2=b.lat*Math.PI/180;
+ const y=Math.sin(dLo)*Math.cos(la2),x=Math.cos(la1)*Math.sin(la2)-Math.sin(la1)*Math.cos(la2)*Math.cos(dLo);
+ return (Math.atan2(y,x)*180/Math.PI+360)%360;}
+function cumDist(pts){const c=[0];for(let i=1;i<pts.length;i++)c.push(c[i-1]+haversine(pts[i-1],pts[i]));return c;}
+function interpAt(pts,cum,d){ /* 依累計距離內插，回傳 {lat,lng,ele,t,i} */
+ const total=cum[cum.length-1]||0;d=Math.min(Math.max(d,0),total);
+ let i=0;while(i<pts.length-2&&cum[i+1]<d)i++;
+ const seg=Math.max(cum[i+1]-cum[i],0.001),f=Math.min(Math.max((d-cum[i])/seg,0),1);
+ const a=pts[i],b=pts[i+1],L=(x,y)=>x+(y-x)*f;
+ return {lat:L(a.lat,b.lat),lng:L(a.lng,b.lng),
+  ele:(a.ele!=null&&b.ele!=null)?L(a.ele,b.ele):(a.ele!=null?a.ele:b.ele),
+  t:L(a.t,b.t),i};}
 async function elevationAt(lat,lng){
  try{const e=map.queryTerrainElevation([lng,lat]);if(e!=null&&isFinite(e))return e;}catch(_){}
  const z=14,n=2**z,x=(lng+180)/360*n,y=(1-Math.log(Math.tan(lat*Math.PI/180)+1/Math.cos(lat*Math.PI/180))/Math.PI)/2*n;
@@ -50,6 +91,14 @@ async function elevationAt(lat,lng){
  const c=document.createElement('canvas');c.width=c.height=256;const ctx=c.getContext('2d');ctx.drawImage(img,0,0);
  const d=ctx.getImageData(px,py,1,1).data;return d[0]*256+d[1]+d[2]/256-32768;}
 
+/* ---------- 底圖切換 ---------- */
+let satOn=true;
+$('base').onclick=()=>{satOn=!satOn;
+ map.setLayoutProperty('sat','visibility',satOn?'visible':'none');
+ map.setLayoutProperty('osm','visibility',satOn?'none':'visible');
+ $('baseIc').textContent=satOn?'🗺️':'🛰️';
+ showToast(satOn?'🛰️ 衛星圖':'🗺️ 一般地圖',2000);};
+
 /* ---------- 小人圖釘與 GPS ---------- */
 let person=null,lastPos=null,watchId=null,follow=false;
 function setPerson(lat,lng){
@@ -57,10 +106,11 @@ function setPerson(lat,lng){
   person=new maplibregl.Marker({element:el,anchor:'bottom'}).setLngLat([lng,lat]).addTo(map);}
  else person.setLngLat([lng,lat]);}
 function onPos(pos,announce){
- const {latitude:lat,longitude:lng,accuracy}=pos.coords;
- lastPos={lat,lng,accuracy,t:Date.now()};
+ const {latitude:lat,longitude:lng,accuracy,altitude}=pos.coords;
+ lastPos={lat,lng,accuracy,altitude,t:Date.now()};
  if(!playing)setPerson(lat,lng);
- if(follow&&!playing)map.easeTo({center:[lng,lat],zoom:Math.max(map.getZoom(),14),pitch:62});
+ if(recording)recPoint(lat,lng,altitude);
+ if(follow&&!playing)map.easeTo({center:[lng,lat],zoom:Math.max(map.getZoom(),14.5),pitch:62});
  if(announce){let eleTxt='';
   elevationAt(lat,lng).then(e=>{eleTxt=`海拔約 ${Math.round(e).toLocaleString()} m｜`;}).catch(()=>{})
   .finally(()=>showToast(`🚶 ${eleTxt}精度 ±${Math.round(accuracy)} m${accuracy>100?'（偏低，僅供參考）':''}`,5000));}}
@@ -69,50 +119,134 @@ function startWatch(announce){
  if(!navigator.geolocation){showToast('⚠️ 此瀏覽器不支援定位',4000);return false;}
  if(!window.isSecureContext){showToast('⚠️ 定位需要 https 頁面',4000);return false;}
  if(watchId==null)watchId=navigator.geolocation.watchPosition(p=>onPos(p,false),gpsError,
-  {enableHighAccuracy:true,maximumAge:5000,timeout:20000});
+  {enableHighAccuracy:true,maximumAge:3000,timeout:20000});
  if(announce){showToast('定位中…');
   navigator.geolocation.getCurrentPosition(p=>onPos(p,true),gpsError,
-   {enableHighAccuracy:true,maximumAge:5000,timeout:20000});}
+   {enableHighAccuracy:true,maximumAge:3000,timeout:20000});}
  return true;}
-document.getElementById('gps').onclick=()=>{follow=true;startWatch(true);};
+$('gps').onclick=()=>{follow=true;startWatch(true);};
 map.on('dragstart',()=>{follow=false;});
 
-/* ---------- 標註與軌跡線 ---------- */
-const LS_KEY='hiking3d.marks.v1';
-let marks=[];
-try{marks=JSON.parse(localStorage.getItem(LS_KEY)||'[]').filter(m=>isFinite(m.lat)&&isFinite(m.lng)&&isFinite(m.t));}catch(_){marks=[];}
-let markMarkers=[];
-function saveMarks(){try{localStorage.setItem(LS_KEY,JSON.stringify(marks));return true;}catch(_){return false;}}
+/* ---------- HUD 與高度剖面 ---------- */
+function showHud(tag){$('hud').style.display='block';$('profile').style.display='block';
+ $('hudTag').textContent=tag||'';}
+function hideHud(){$('hud').style.display='none';$('profile').style.display='none';}
+function updateHud(distM,elapsedMs,ele){
+ $('hudDist').textContent=(distM/1000).toFixed(2);
+ $('hudTime').textContent=fmtDur(elapsedMs);
+ $('hudEle').textContent=ele!=null&&isFinite(ele)?Math.round(ele).toLocaleString():'—';}
+function drawProfile(pts,cum,curD){
+ const cv=$('profile'),ctx=cv.getContext('2d'),W=cv.width,H=cv.height;
+ ctx.clearRect(0,0,W,H);
+ const eles=pts.map(p=>p.ele).filter(e=>e!=null&&isFinite(e));
+ if(eles.length<2)return;
+ let mn=Math.min(...eles),mx=Math.max(...eles);if(mx-mn<20){mx+=10;mn-=10;}
+ const total=cum[cum.length-1]||1,pad=14;
+ const X=d=>pad+(W-2*pad)*d/total,Y=e=>H-16-(H-34)*(e-mn)/(mx-mn);
+ ctx.beginPath();let started=false;
+ pts.forEach((p,i)=>{if(p.ele==null)return;
+  const x=X(cum[i]),y=Y(p.ele);started?ctx.lineTo(x,y):ctx.moveTo(x,y);started=true;});
+ ctx.strokeStyle='rgba(255,255,255,.9)';ctx.lineWidth=3;ctx.stroke();
+ ctx.lineTo(X(total),H-8);ctx.lineTo(X(0),H-8);ctx.closePath();
+ ctx.fillStyle='rgba(255,210,63,.35)';ctx.fill();
+ const cur=interpAt(pts,cum,curD);
+ if(cur.ele!=null){ctx.beginPath();ctx.arc(X(curD),Y(cur.ele),7,0,7);
+  ctx.fillStyle='#ffd23f';ctx.fill();ctx.lineWidth=3;ctx.strokeStyle='#fff';ctx.stroke();}
+ ctx.fillStyle='rgba(255,255,255,.9)';ctx.font='700 19px sans-serif';
+ ctx.fillText(`${Math.round(mx)}m`,pad,22);
+ ctx.fillText(`${Math.round(mn)}m`,pad,H-20);}
+
+/* ---------- 軌跡錄製 ---------- */
+const TRACK_KEY='hiking3d.track.v1',MARKS_KEY='hiking3d.marks.v1';
+let track=[];try{track=JSON.parse(localStorage.getItem(TRACK_KEY)||'[]')
+ .filter(p=>isFinite(p.lat)&&isFinite(p.lng)&&isFinite(p.t));}catch(_){track=[];}
+let recording=false,recStartT=null,recTimer=null,wakeLock=null;
+function saveTrack(){try{localStorage.setItem(TRACK_KEY,JSON.stringify(track));return true;}catch(_){return false;}}
+function drawRoute(pts,progressPts){
+ const full=map.getSource('route'),prog=map.getSource('routeProg');
+ if(full)full.setData({type:'Feature',geometry:{type:'LineString',
+  coordinates:pts.map(p=>[p.lng,p.lat])},properties:{}});
+ if(prog)prog.setData({type:'Feature',geometry:{type:'LineString',
+  coordinates:(progressPts||pts).map(p=>[p.lng,p.lat])},properties:{}});}
+function recPoint(lat,lng,altitude){
+ const now=Date.now(),last=track[track.length-1];
+ if(last&&now-last.t<3000)return;
+ if(last&&haversine(last,{lat,lng})<8&&now-last.t<15000)return;
+ const pt={t:now,lat,lng,ele:(altitude!=null&&isFinite(altitude))?Math.round(altitude):null};
+ track.push(pt);
+ if(pt.ele==null)elevationAt(lat,lng).then(e=>{pt.ele=Math.round(e);saveTrack();}).catch(()=>{});
+ saveTrack();drawRoute(track);
+ const cum=cumDist(track);
+ updateHud(cum[cum.length-1],now-recStartT,pt.ele);
+ drawProfile(track,cum,cum[cum.length-1]);}
+async function toggleRec(){
+ if(recording){recording=false;clearInterval(recTimer);
+  $('rec').classList.remove('rec');$('recIc').textContent='⏺️';$('recLb').textContent='記錄';
+  if(wakeLock){try{await wakeLock.release();}catch(_){}wakeLock=null;}
+  const cum=cumDist(track),km=(cum[cum.length-1]/1000).toFixed(2);
+  showToast(track.length>=2?`🏁 記錄完成 ${km} km，點 ▶️ 看飛越播放`:'記錄點太少，未形成軌跡',5000);
+  return;}
+ if(!startWatch(false))return;
+ if(track.length>=2&&!confirm('開始新記錄會覆蓋上一條軌跡，繼續？'))return;
+ track=[];saveTrack();recording=true;recStartT=Date.now();follow=true;
+ $('rec').classList.add('rec');$('recIc').textContent='⏹️';$('recLb').textContent='停止';
+ showHud('⏺️ 記錄中');updateHud(0,0,null);
+ showToast('⏺️ 開始記錄：請保持地圖頁開啟，螢幕關閉或切換 App 會中斷 GPS',6000);
+ try{if(navigator.wakeLock)wakeLock=await navigator.wakeLock.request('screen');}catch(_){}
+ recTimer=setInterval(()=>{if(!recording)return;
+  const cum=cumDist(track);
+  updateHud(cum[cum.length-1]||0,Date.now()-recStartT,
+   track.length?track[track.length-1].ele:null);},1000);
+ if(lastPos)recPoint(lastPos.lat,lastPos.lng,lastPos.altitude);}
+$('rec').onclick=toggleRec;
+
+/* ---------- 標註與照片 ---------- */
+let marks=[];try{marks=JSON.parse(localStorage.getItem(MARKS_KEY)||'[]')
+ .filter(m=>isFinite(m.lat)&&isFinite(m.lng)&&isFinite(m.t));}catch(_){marks=[];}
+let markMarkers=[],pendingPhotoMark=null,chipTimer=null;
+function saveMarks(){try{localStorage.setItem(MARKS_KEY,JSON.stringify(marks));return true;}catch(_){return false;}}
 function drawMarks(){
  markMarkers.forEach(m=>m.remove());markMarkers=[];
- marks.forEach((m,i)=>{const el=document.createElement('div');el.className='markpt';el.textContent=i+1;
-  el.onclick=()=>showToast(`📌 #${i+1} ${fmtTime(m.t)}`,3500);
-  markMarkers.push(new maplibregl.Marker({element:el}).setLngLat([m.lng,m.lat]).addTo(map));});
- const src=map.getSource('track');
- if(src)src.setData({type:'Feature',geometry:{type:'LineString',
-  coordinates:marks.map(m=>[m.lng,m.lat])},properties:{}});}
-map.on('load',()=>{map.setTerrain({source:'dem',exaggeration:1.5});
- map.addSource('track',{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:[]},properties:{}}});
- map.addLayer({id:'track-case',type:'line',source:'track',layout:{'line-cap':'round','line-join':'round'},
-  paint:{'line-color':'#ffffff','line-width':7,'line-opacity':.85}});
- map.addLayer({id:'track-line',type:'line',source:'track',layout:{'line-cap':'round','line-join':'round'},
-  paint:{'line-color':'#e66e00','line-width':4}});
- drawMarks();
- const q=new URLSearchParams(location.search);
- const qlat=parseFloat(q.get('lat')),qlng=parseFloat(q.get('lng'));
- if(isFinite(qlat)&&isFinite(qlng)&&qlat>=21.5&&qlat<=26.5&&qlng>=118&&qlng<=122.5){
-  map.jumpTo({center:[qlng,qlat],zoom:14,pitch:62});setPerson(qlat,qlng);}
- if(marks.length)showToast(`📌 已有 ${marks.length} 個標註，點 ▶️ 播放軌跡`,4000);});
+ marks.forEach((m,i)=>{const el=document.createElement('div');el.className='markpt';
+  el.textContent=m.photo?'📷':i+1;
+  el.onclick=()=>{showToast(`📌 #${i+1} ${fmtTime(m.t)}`,3500);
+   if(m.photo)showPhotoCard(m.photo,`📌 #${i+1} ${fmtTime(m.t)}`,3500);};
+  markMarkers.push(new maplibregl.Marker({element:el}).setLngLat([m.lng,m.lat]).addTo(map));});}
+function showPhotoCard(src,cap,ms){$('photoImg').src=src;$('photoCap').textContent=cap;
+ $('photoCard').style.display='block';
+ clearTimeout(showPhotoCard._t);
+ showPhotoCard._t=setTimeout(()=>$('photoCard').style.display='none',ms||3000);}
 function addMark(lat,lng,accuracy){
- marks.push({t:Date.now(),lat,lng,acc:accuracy!=null?Math.round(accuracy):null});
- const saved=saveMarks();drawMarks();setPerson(lat,lng);
- showToast(`📌 已標註 #${marks.length} ${fmtTime(Date.now())}${saved?'':'（無法存檔，僅本次）'}｜長按📌清除`,4000);}
+ const m={t:Date.now(),lat,lng,acc:accuracy!=null?Math.round(accuracy):null};
+ marks.push(m);const saved=saveMarks();drawMarks();setPerson(lat,lng);
+ showToast(`📌 已標註 #${marks.length} ${fmtTime(m.t)}${saved?'':'（無法存檔，僅本次）'}｜長按📌清除`,4000);
+ pendingPhotoMark=m;$('photoChip').style.display='block';
+ clearTimeout(chipTimer);chipTimer=setTimeout(()=>$('photoChip').style.display='none',8000);}
+$('photoChip').onclick=()=>{$('photoChip').style.display='none';$('photoInput').click();};
+$('photoInput').onchange=ev=>{
+ const file=ev.target.files[0];ev.target.value='';
+ if(!file||!pendingPhotoMark)return;
+ const img=new Image(),url=URL.createObjectURL(file);
+ img.onload=()=>{URL.revokeObjectURL(url);
+  const max=480,scale=Math.min(1,max/Math.max(img.width,img.height));
+  const c=document.createElement('canvas');
+  c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);
+  c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  const data=c.toDataURL('image/jpeg',0.72);
+  pendingPhotoMark.photo=data;
+  if(saveMarks()){drawMarks();showPhotoCard(data,'📷 照片已存到標註',3000);}
+  else{delete pendingPhotoMark.photo;saveMarks();
+   showToast('⚠️ 儲存空間不足，照片存不下（標註本身已保留）',5000);}
+  pendingPhotoMark=null;};
+ img.onerror=()=>{URL.revokeObjectURL(url);showToast('⚠️ 照片讀取失敗',4000);};
+ img.src=url;};
 let markLongPressed=false,markTimer=null;
-const markBtn=document.getElementById('mark');
+const markBtn=$('mark');
 markBtn.addEventListener('pointerdown',()=>{markLongPressed=false;
  markTimer=setTimeout(()=>{markLongPressed=true;
   if(!marks.length){showToast('目前沒有標註',3000);return;}
-  if(confirm(`清除全部 ${marks.length} 個標註？`)){marks=[];saveMarks();drawMarks();showToast('🗑️ 標註已清除',3000);}},700);});
+  if(confirm(`清除全部 ${marks.length} 個標註（含照片）？`)){
+   marks=[];saveMarks();drawMarks();showToast('🗑️ 標註已清除',3000);}},700);});
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>markBtn.addEventListener(ev,()=>clearTimeout(markTimer)));
 markBtn.onclick=()=>{
  if(markLongPressed){markLongPressed=false;return;}
@@ -124,44 +258,74 @@ markBtn.onclick=()=>{
   addMark(p.coords.latitude,p.coords.longitude,p.coords.accuracy);},gpsError,
   {enableHighAccuracy:true,maximumAge:0,timeout:20000});};
 
-/* ---------- 軌跡播放 ---------- */
+/* ---------- 示範路線（大坑，示意座標，非洗歌紀錄） ---------- */
+const DEMO=(()=>{const raw=[
+ [24.1729,120.7846,459],[24.1742,120.7858,512],[24.1756,120.7864,575],
+ [24.1771,120.7869,638],[24.1786,120.7878,692],[24.1801,120.7889,731],
+ [24.1817,120.7896,705],[24.1832,120.7904,748],[24.1848,120.7915,786],
+ [24.1863,120.7922,742],[24.1878,120.7931,688],[24.1892,120.7940,626]];
+ const t0=Date.now()-3600e3;
+ return raw.map((r,i)=>({lat:r[0],lng:r[1],ele:r[2],t:t0+i*300e3}));})();
+
+/* ---------- 飛越播放 ---------- */
 let playing=false,playRAF=null,playSpeed=1;
-const playBtn=document.getElementById('play'),playIc=document.getElementById('playIc');
+const playBtn=$('play'),playIc=$('playIc');
 function stopPlay(msg){
  if(playRAF)cancelAnimationFrame(playRAF);playRAF=null;playing=false;
  playBtn.classList.remove('on');playIc.textContent='▶️';
+ $('photoCard').style.display='none';
  if(lastPos)setPerson(lastPos.lat,lastPos.lng);
- if(msg)showToast(msg,3500);}
+ if(!recording)hideHud();
+ if(msg)showToast(msg,4000);}
 function startPlay(){
- if(marks.length<2){showToast('📌 先標註至少 2 個點才能播放軌跡',4000);return;}
+ let pts,tag;
+ if(track.length>=2){pts=track;tag='▶️ 我的軌跡';}
+ else if(marks.length>=2){pts=marks;tag='▶️ 標註路線';}
+ else{pts=DEMO;tag='▶️ 示範路線（大坑示意，非你的紀錄）';}
+ const cum=cumDist(pts),total=cum[cum.length-1];
+ if(total<10){showToast('路線太短，無法播放',4000);return;}
  playing=true;follow=false;playBtn.classList.add('on');playIc.textContent='⏹️';
- const totalMs=10000/playSpeed,t0=marks[0].t,t1=marks[marks.length-1].t,span=Math.max(t1-t0,1);
- const start=performance.now();
+ showHud(tag);drawRoute(pts,[]);
+ const durMs=Math.min(30000,Math.max(12000,total/25))/playSpeed;
+ const t0=pts[0].t,tSpan=Math.max(pts[pts.length-1].t-t0,1);
+ let start=performance.now(),smoothBearing=null,shownPhotos=new Set(),pauseUntil=0;
+ map.jumpTo({center:[pts[0].lng,pts[0].lat],zoom:15,pitch:62});
  const frame=now=>{
   if(!playing)return;
-  const p=Math.min((now-start)/totalMs,1),targetT=t0+span*p;
-  let i=0;while(i<marks.length-2&&marks[i+1].t<targetT)i++;
-  const a=marks[i],b=marks[i+1],seg=Math.max(b.t-a.t,1),f=Math.min(Math.max((targetT-a.t)/seg,0),1);
-  const lat=a.lat+(b.lat-a.lat)*f,lng=a.lng+(b.lng-a.lng)*f;
-  setPerson(lat,lng);
-  map.jumpTo({center:[lng,lat],zoom:Math.max(map.getZoom(),14),pitch:62});
-  showToast(`▶️ ${fmtTime(targetT)}｜第 ${i+1}→${i+2} 點／共 ${marks.length} 點`);
+  if(now<pauseUntil){playRAF=requestAnimationFrame(frame);return;}
+  const p=Math.min((now-start)/durMs,1),d=total*p;
+  const cur=interpAt(pts,cum,d);
+  setPerson(cur.lat,cur.lng);
+  const ahead=interpAt(pts,cum,Math.min(d+60,total));
+  let b=bearingOf(cur,ahead);
+  if(smoothBearing==null)smoothBearing=b;
+  else{let diff=((b-smoothBearing+540)%360)-180;smoothBearing=((smoothBearing+diff*0.06)+360)%360;}
+  map.jumpTo({center:[cur.lng,cur.lat],zoom:15,pitch:62,bearing:smoothBearing});
+  const prog=pts.slice(0,cur.i+1).concat([{lat:cur.lat,lng:cur.lng}]);
+  drawRoute(pts,prog);
+  updateHud(d,tSpan*p,cur.ele);drawProfile(pts,cum,d);
+  /* 照片圖釘：播放時間接近標註時間就跳出並短暫停留 */
+  for(const m of marks){if(!m.photo||shownPhotos.has(m))continue;
+   if(Math.abs(m.t-cur.t)<tSpan*0.02+15000){shownPhotos.add(m);
+    showPhotoCard(m.photo,`📷 ${fmtTime(m.t)}`,2600);
+    pauseUntil=now+2600;start+=2600;break;}}
   if(p<1)playRAF=requestAnimationFrame(frame);
-  else{const last=marks[marks.length-1];setPerson(last.lat,last.lng);
-   stopPlay(`🏁 播放完成 ${fmtTime(last.t)}`);}};
+  else{const last=pts[pts.length-1];setPerson(last.lat,last.lng);
+   drawRoute(pts,pts);updateHud(total,tSpan,last.ele);drawProfile(pts,cum,total);
+   stopPlay(`🏁 播放完成 ${(total/1000).toFixed(2)} km`);}};
  playRAF=requestAnimationFrame(frame);}
 let playLongPressed=false,playTimer=null;
 playBtn.addEventListener('pointerdown',()=>{playLongPressed=false;
  playTimer=setTimeout(()=>{playLongPressed=true;
   playSpeed=playSpeed===1?2:playSpeed===2?4:1;
-  showToast(`播放速度 ${playSpeed}×（全程約 ${10/playSpeed} 秒）`,3000);},700);});
+  showToast(`播放速度 ${playSpeed}×`,3000);},700);});
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>playBtn.addEventListener(ev,()=>clearTimeout(playTimer)));
 playBtn.onclick=()=>{if(playLongPressed){playLongPressed=false;return;}
  playing?stopPlay('⏹️ 已停止播放'):startPlay();};
 
 /* ---------- 手機朝向連動 ---------- */
 let compassOn=false,smoothedHeading=null,compassTimer=null,compassEvent=null;
-const compassBtn=document.getElementById('compass');
+const compassBtn=$('compass');
 function headingFromEvent(e){
  let h=null;
  if(e.webkitCompassHeading!=null&&isFinite(e.webkitCompassHeading))h=e.webkitCompassHeading;
@@ -176,14 +340,14 @@ function onOrientation(e){
  else{let diff=((h-smoothedHeading+540)%360)-180;
   smoothedHeading=((smoothedHeading+diff*0.15)%360+360)%360;}
  if(compassOn&&!playing)map.setBearing(smoothedHeading);}
-function setCompass(off,msg){
+function setCompass(msg){
  compassOn=false;smoothedHeading=null;clearTimeout(compassTimer);
  compassBtn.classList.remove('on');
  if(compassEvent)window.removeEventListener(compassEvent,onOrientation,true);
  compassEvent=null;
  if(msg)showToast(msg,4000);}
 async function toggleCompass(){
- if(compassOn){setCompass(true,'🧭 朝向連動已關閉');return;}
+ if(compassOn){setCompass('🧭 朝向連動已關閉');return;}
  if(!window.DeviceOrientationEvent){showToast('⚠️ 此瀏覽器不支援羅盤朝向',4500);return;}
  if(!window.isSecureContext){showToast('⚠️ 羅盤需要 https 頁面',4500);return;}
  try{
@@ -197,8 +361,27 @@ async function toggleCompass(){
  follow=true;startWatch(false);
  showToast('🧭 朝向連動開啟：畫面方向跟著手機朝向',4000);
  compassTimer=setTimeout(()=>{if(compassOn&&smoothedHeading==null)
-  setCompass(true,'⚠️ 讀不到羅盤方向（此瀏覽器可能不支援），已關閉連動');},3500);}
+  setCompass('⚠️ 讀不到羅盤方向（此瀏覽器可能不支援），已關閉連動');},3500);}
 compassBtn.onclick=toggleCompass;
 map.on('rotatestart',e=>{if(compassOn&&e.originalEvent)
- setCompass(true,'🧭 手動旋轉地圖，朝向連動已關閉');});
+ setCompass('🧭 手動旋轉地圖，朝向連動已關閉');});
+
+/* ---------- 初始化 ---------- */
+map.on('load',()=>{map.setTerrain({source:'dem',exaggeration:1.5});
+ map.addSource('route',{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:[]},properties:{}}});
+ map.addSource('routeProg',{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:[]},properties:{}}});
+ map.addLayer({id:'route-case',type:'line',source:'route',layout:{'line-cap':'round','line-join':'round'},
+  paint:{'line-color':'#ffffff','line-width':6,'line-opacity':.55}});
+ map.addLayer({id:'route-line',type:'line',source:'route',layout:{'line-cap':'round','line-join':'round'},
+  paint:{'line-color':'#ffd23f','line-width':3.5,'line-opacity':.65}});
+ map.addLayer({id:'route-prog',type:'line',source:'routeProg',layout:{'line-cap':'round','line-join':'round'},
+  paint:{'line-color':'#ffd23f','line-width':5}});
+ drawMarks();
+ if(track.length>=2){drawRoute(track);
+  showToast('▶️ 已有記錄軌跡，點播放看飛越；⏺️ 重新記錄',4500);}
+ else showToast('▶️ 點播放看大坑示範飛越；⏺️ 開始記錄你的軌跡',4500);
+ const q=new URLSearchParams(location.search);
+ const qlat=parseFloat(q.get('lat')),qlng=parseFloat(q.get('lng'));
+ if(isFinite(qlat)&&isFinite(qlng)&&qlat>=21.5&&qlat<=26.5&&qlng>=118&&qlng<=122.5){
+  map.jumpTo({center:[qlng,qlat],zoom:14.5,pitch:62});setPerson(qlat,qlng);}});
 </script></body></html>
