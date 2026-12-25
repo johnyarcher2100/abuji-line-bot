@@ -578,9 +578,15 @@ const CAM_STYLES=[
  {name:'🌀 螺旋上升',mode:'orbit',orbitFrom:0,orbitTo:720,zoom:16.0,zoomEle:-0.3,pitch:70,pitchEle:-6,centroid:0.1,ahead:60,spiral:true},
  {name:'🎬 電影感慢推',mode:'travel',bOff:-25,zoom:15.0,zoomEle:-0.4,pitch:58,pitchEle:-8,centroid:0.05,ahead:70,push:true}];
 let camStyle=null; /* 本次飛行運鏡，預覽與輸出共用 */
+let camBag=[]; /* 洗牌袋：10 種抽完才重洗，按🎲不會短期重複同一種 */
 function pickCamStyle(exclude){
- let i;do{i=Math.floor(Math.random()*CAM_STYLES.length);}
- while(CAM_STYLES.length>1&&exclude!=null&&i===exclude);
+ if(!camBag.length){camBag=CAM_STYLES.map((_,i)=>i);
+  for(let i=camBag.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));
+   [camBag[i],camBag[j]]=[camBag[j],camBag[i]];}
+  if(camBag.length>1&&camBag[camBag.length-1]===exclude)
+   [camBag[0],camBag[camBag.length-1]]=[camBag[camBag.length-1],camBag[0]];}
+ let i=camBag.pop();
+ if(i===exclude&&camBag.length){const j=camBag.pop();camBag.push(i);i=j;}
  return i;}
 function flightCam(p,relEle,fitZoom,styleIdx){
  const st=CAM_STYLES[styleIdx==null?0:styleIdx];
@@ -936,7 +942,7 @@ function startFlight(pts,tag,record,styleIdx){
    slope:(cur.ele!=null&&ahead2.ele!=null)?(ahead2.ele-cur.ele)/segD:0});
   drawRoute(pts,pts.slice(0,cur.i+1).concat([{lat:cur.lat,lng:cur.lng}]));
   updateHud(d,tSpan*p,cur.ele);drawProfile(pts,cum,d);
-  const remainSec=(1-p)*durMs/1000; /* 最後約4秒淡入結尾數據卡 */
+  const remainSec=(1-p)*durSec; /* 最後約4秒（時間軸）淡入結尾數據卡，預覽加速也不提早 */
   const endAlpha=clamp((4.2-remainSec)/1.2,0,1);
   if(endAlpha>0)showEndCard(summary,endAlpha);else hideEndCard();
   flightState={pts,cum,total,tag,dist:d,elapsed:tSpan*p,ele:cur.ele,
