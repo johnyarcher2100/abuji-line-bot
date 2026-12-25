@@ -39,6 +39,17 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 .shareBtn.link{background:rgba(230,110,0,.95)}
 #subBtn{border:none;border-radius:999px;padding:8px 18px;font-size:14px;font-weight:700;color:#fff;background:rgba(0,0,0,.55);cursor:pointer;backdrop-filter:blur(3px)}
 #recDot{display:none;color:#fff;background:rgba(200,30,30,.9);font-size:13px;font-weight:800;padding:4px 12px;border-radius:999px}
+#endCard{position:absolute;left:50%;bottom:218px;transform:translateX(-50%) translateY(14px);z-index:4;width:min(92vw,440px);box-sizing:border-box;background:rgba(8,18,14,.78);color:#fff;border:1px solid rgba(255,210,63,.55);border-radius:20px;padding:14px 16px 12px;box-shadow:0 10px 34px rgba(0,0,0,.5);backdrop-filter:blur(6px);display:none;opacity:0;pointer-events:none;text-align:center}
+#endBadge{display:inline-block;background:linear-gradient(135deg,#ffd23f,#e66e00);color:#231300;font-size:19px;font-weight:900;padding:6px 18px;border-radius:999px;box-shadow:0 3px 12px rgba(230,110,0,.55)}
+#endRecord{display:none;margin-top:8px;color:#ffd23f;font-size:15px;font-weight:900}
+#endComment{margin:9px 2px 11px;font-size:16px;font-weight:800;line-height:1.35}
+#endGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.endStat{background:rgba(255,255,255,.09);border-radius:12px;padding:7px 2px 6px}
+.endStat .v{font-size:21px;font-weight:900;line-height:1.1;color:#ffd23f;white-space:nowrap}
+.endStat .v small{font-size:11px;font-weight:700;color:#fff;opacity:.85}
+.endStat .k{font-size:11px;font-weight:700;opacity:.85;margin-top:2px}
+#endCompare{margin-top:10px;font-size:13px;font-weight:700;opacity:.95}
+#endDemo{display:none;margin-top:5px;font-size:11px;font-weight:700;color:#ffd23f;opacity:.9}
 .markpt{width:18px;height:18px;border-radius:50%;background:#e66e00;border:2px solid #fff;color:#fff;font-size:10px;font-weight:700;line-height:15px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer}
 </style></head><body>
 <div id="map"></div>
@@ -63,6 +74,9 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 <div id="flowRow"><button id="photoBtn">📷 照片點</button><button id="mainBtn">▶ 開始記錄</button></div>
 <div id="shareRow"><button class="shareBtn" id="shareBtn">📤 分享影片</button><button class="shareBtn link" id="linkBtn">🔗 產生連結</button></div>
 <button id="subBtn">🎬 示範飛行影片</button></div>
+<div id="endCard"><span id="endBadge"></span><div id="endRecord"></div>
+<div id="endComment"></div><div id="endGrid"></div>
+<div id="endCompare"></div><div id="endDemo">示範路線數據（依 Relive 影片重建近似）</div></div>
 <div id="toast"></div>
 <script>
 const map=new maplibregl.Map({container:'map',preserveDrawingBuffer:true,center:[120.7846,24.1729],zoom:13.5,pitch:62,bearing:-20,maxPitch:80,
@@ -313,6 +327,7 @@ function flowIdle(){
  setFlow('idle','▶ 開始記錄',
   lastFlight?'🎬 再次輸出飛行影片':(track.length>=2?'🎬 輸出飛行影片':'🎬 示範飛行影片'));}
 async function startRecording(){
+ hideEndCard();
  if(playing)stopPlay();
  if(!startWatch(false))return;
  if(track.length>=2&&!confirm('開始新記錄會覆蓋上一條軌跡，繼續？'))return;
@@ -596,6 +611,130 @@ function centroidOf(pts){
  let la=0,lo=0;pts.forEach(q=>{la+=q.lat;lo+=q.lng;});
  return {lat:la/pts.length,lng:lo/pts.length};}
 
+
+/* ---------- 結尾數據卡：關鍵數據 + 評價徽章 + 個人紀錄 ---------- */
+const RECORDS_KEY='hiking3d.records.v1';
+const PRAISE=[
+ '這趟走得漂亮，山都被你征服了，太值了！',
+ '稜線在腳下、風景在眼前，這就是登山的浪漫！',
+ '每一步都算數，今天的你比昨天更強！',
+ '汗水換美景，這筆交易穩賺不賠！',
+ '心肺和雙腿一起升級，這趟完全值回票價！',
+ '山頂的風景，只留給願意走上去的人，你做到了！',
+ '這不是散步，這是把山谷走成自己的主場！',
+ '腳步穩、氣勢足，這趟根本是王者巡山！',
+ '累是真的累，爽也是真的爽，這就叫值得！',
+ '把城市的煩惱留在山下，把成就感帶回家！',
+ '今天的海拔，是你親手一公尺一公尺賺來的！',
+ '走完這一趟，今晚的飯一定特別香！'];
+let summaryCache={sig:null,data:null};
+function fmtPace(msPerKm){
+ if(!isFinite(msPerKm)||msPerKm<=0)return '—';
+ const sec=Math.round(msPerKm/1000),m=Math.floor(sec/60),ss=sec%60;
+ return m+"'"+String(ss).padStart(2,'0')+'"';}
+function routeSummary(pts,total,isDemo){
+ const sig=pts[0].t+'|'+pts[pts.length-1].t+'|'+pts.length+'|'+Math.round(total)+'|'+(isDemo?'d':'r');
+ if(summaryCache.sig===sig)return summaryCache.data;
+ const durMs=Math.max(pts[pts.length-1].t-pts[0].t,0);
+ let gain=0,maxEle=null,prevEle=null;
+ for(const q of pts){if(q.ele==null||!isFinite(q.ele))continue;
+  if(maxEle==null||q.ele>maxEle)maxEle=q.ele;
+  if(prevEle!=null&&q.ele>prevEle)gain+=q.ele-prevEle;
+  prevEle=q.ele;}
+ gain=Math.round(gain);
+ const km=total/1000;
+ const paceMs=km>0.05?durMs/km:Infinity;
+ const kcal=Math.round(km*62+gain*0.55); /* 估計：距離+爬升，標示約 */
+ let badge;
+ if(km>=15||gain>=1000)badge='🏆 山岳征服者';
+ else if(km>=10||gain>=600)badge='🦅 稜線飛行員';
+ else if(paceMs<12*60e3&&km>=5)badge='⚡ 疾風健行者';
+ else if(km>=6||gain>=350)badge='🔥 燃脂達人';
+ else if(km>=3||gain>=150)badge='🌿 山徑探索者';
+ else badge='🌱 初登小將';
+ let ci=Math.floor(Math.random()*PRAISE.length);
+ try{const last=parseInt(localStorage.getItem('hiking3d.lastPraise')||'-1',10);
+  if(PRAISE.length>1&&ci===last)ci=(ci+1)%PRAISE.length;
+  localStorage.setItem('hiking3d.lastPraise',String(ci));}catch(_){}
+ let newDist=false,newGain=false;
+ if(!isDemo){ /* 示範路線不污染個人紀錄 */
+  let rec={bestDist:0,bestGain:0};
+  try{rec=Object.assign(rec,JSON.parse(localStorage.getItem(RECORDS_KEY)||'{}'));}catch(_){}
+  newDist=total>rec.bestDist&&rec.bestDist>0;
+  newGain=gain>rec.bestGain&&rec.bestGain>0;
+  rec.bestDist=Math.max(rec.bestDist,Math.round(total));
+  rec.bestGain=Math.max(rec.bestGain,gain);
+  try{localStorage.setItem(RECORDS_KEY,JSON.stringify(rec));}catch(_){}}
+ const data={sig,isDemo,km,durMs,gain,maxEle,pace:fmtPace(paceMs),kcal,badge,
+  comment:PRAISE[ci],floors:Math.round(gain/3),laps:(total/400).toFixed(1),
+  newDist,newGain};
+ summaryCache={sig,data};return data;}
+function endStats(sum){return [
+ [(sum.km).toFixed(2),'km','距離'],
+ [fmtDur(sum.durMs),'','時間'],
+ [sum.gain.toLocaleString(),'m','爬升'],
+ [sum.maxEle!=null?Math.round(sum.maxEle).toLocaleString():'—','m','最高海拔'],
+ [sum.pace,'/km','平均配速'],
+ ['約 '+sum.kcal.toLocaleString(),'kcal','消耗熱量']];}
+function showEndCard(sum,alpha){
+ const card=$('endCard');
+ if(card.dataset.sig!==sum.sig){
+  card.dataset.sig=sum.sig;
+  $('endBadge').textContent=sum.badge;
+  const recTxt=[sum.newDist?'🎉 新紀錄：最長距離！':'',sum.newGain?'🎉 新紀錄：最高爬升！':'']
+   .filter(Boolean).join('　');
+  $('endRecord').textContent=recTxt;
+  $('endRecord').style.display=recTxt?'block':'none';
+  $('endComment').textContent=sum.comment;
+  $('endGrid').innerHTML=endStats(sum).map(a=>
+   `<div class="endStat"><div class="v">${a[0]} <small>${a[1]}</small></div><div class="k">${a[2]}</div></div>`).join('');
+  $('endCompare').textContent=
+   `🏢 爬升相當於爬了 ${sum.floors} 層樓　🏟️ 距離相當於繞操場 ${sum.laps} 圈`;
+  $('endDemo').style.display=sum.isDemo?'block':'none';}
+ card.style.display='block';
+ card.style.opacity=alpha;
+ card.style.transform=`translateX(-50%) translateY(${Math.round((1-alpha)*14)}px)`;
+ $('profile').style.display=alpha>0.05?'none':'block';}
+function hideEndCard(){const c=$('endCard');c.style.display='none';c.style.opacity=0;}
+function drawEndCardCanvas(ctx,W,H,sum,alpha){
+ if(!sum||alpha<=0)return;
+ const recTxt=[sum.newDist?'🎉 新紀錄：最長距離！':'',sum.newGain?'🎉 新紀錄：最高爬升！':'']
+  .filter(Boolean).join('　');
+ const chars=[...sum.comment],lines=[];
+ for(let i=0;i<chars.length;i+=17)lines.push(chars.slice(i,i+17).join(''));
+ const shownLines=lines.slice(0,2);
+ const h=116+(recTxt?40:0)+shownLines.length*40+8+2*(84+8)+18+2*36+(sum.isDemo?34:8);
+ ctx.save();ctx.globalAlpha=alpha;ctx.textAlign='center';
+ const x=36,w=W-72,y=H-150-h;
+ rr(ctx,x,y,w,h,30);ctx.fillStyle='rgba(8,18,14,.80)';ctx.fill();
+ ctx.lineWidth=3;ctx.strokeStyle='rgba(255,210,63,.65)';ctx.stroke();
+ ctx.font='900 38px sans-serif';
+ const bw=ctx.measureText(sum.badge).width+64;
+ const grad=ctx.createLinearGradient(W/2-bw/2,0,W/2+bw/2,0);
+ grad.addColorStop(0,'#ffd23f');grad.addColorStop(1,'#e66e00');
+ rr(ctx,W/2-bw/2,y+24,bw,62,31);ctx.fillStyle=grad;ctx.fill();
+ ctx.fillStyle='#231300';ctx.fillText(sum.badge,W/2,y+67);
+ let cy=y+122;
+ if(recTxt){ctx.fillStyle='#ffd23f';ctx.font='900 30px sans-serif';
+  ctx.fillText(recTxt,W/2,cy);cy+=40;}
+ ctx.fillStyle='#fff';ctx.font='800 32px sans-serif';
+ shownLines.forEach(l=>{ctx.fillText(l,W/2,cy);cy+=40;});
+ const stats=endStats(sum),gw=(w-56)/3,gh=84,gx=x+28;
+ stats.forEach((a,i)=>{
+  const col=i%3,row=Math.floor(i/3),sx=gx+col*gw,sy=cy+8+row*(gh+8);
+  rr(ctx,sx+5,sy,gw-10,gh,18);ctx.fillStyle='rgba(255,255,255,.10)';ctx.fill();
+  ctx.fillStyle='#ffd23f';ctx.font='900 34px sans-serif';
+  ctx.fillText(a[0]+(a[1]?' '+a[1]:''),sx+gw/2,sy+42);
+  ctx.fillStyle='rgba(255,255,255,.88)';ctx.font='700 22px sans-serif';
+  ctx.fillText(a[2],sx+gw/2,sy+70);});
+ cy=cy+8+2*(gh+8)+20;
+ ctx.fillStyle='rgba(255,255,255,.95)';ctx.font='700 26px sans-serif';
+ ctx.fillText(`🏢 爬升相當於爬了 ${sum.floors} 層樓`,W/2,cy);cy+=36;
+ ctx.fillText(`🏟️ 距離相當於繞操場 ${sum.laps} 圈`,W/2,cy);cy+=34;
+ if(sum.isDemo){ctx.fillStyle='#ffd23f';ctx.font='700 22px sans-serif';
+  ctx.fillText('示範路線數據（依 Relive 影片重建近似）',W/2,cy);}
+ ctx.restore();ctx.textAlign='left';}
+
 /* 影片合成：HTML overlay 不會進 canvas，HUD/照片/小人全畫進合成 canvas 再錄 */
 let recorder=null,recChunks=[],exporting=false,exportDiscard=false,lastVideo=null;
 let flightState=null; /* {pts,cum,total,tag,dist,elapsed,ele,progress,cur,photo} */
@@ -644,9 +783,9 @@ function drawComposite(cv){
    ctx.drawImage(im,px,py,pw,ph);
    ctx.fillStyle='#333';ctx.font='700 26px sans-serif';ctx.textAlign='center';
    ctx.fillText('📷 '+fmtTime(st.photo.t),W/2,py+ph+38);ctx.textAlign='left';}}
- /* 高度剖面 */
+ /* 高度剖面（結尾卡出現時讓位） */
  const pts=st.pts,cum=st.cum,eles=pts.map(q=>q.ele).filter(e=>e!=null&&isFinite(e));
- if(eles.length>=2){
+ if(eles.length>=2&&!(st.endAlpha>0.05)){
   const bx=24,by=H-190,bw=W-48,bh=120;
   rr(ctx,bx,by,bw,bh,18);ctx.fillStyle='rgba(0,0,0,.45)';ctx.fill();
   let mn=Math.min(...eles),mx=Math.max(...eles);if(mx-mn<20){mx+=10;mn-=10;}
@@ -663,6 +802,7 @@ function drawComposite(cv){
   ctx.fillStyle='rgba(255,255,255,.92)';ctx.font='700 24px sans-serif';
   ctx.fillText(Math.round(mx)+'m',bx+pad,by+32);
   ctx.fillText(Math.round(mn)+'m',bx+pad,by+bh-30);}
+ drawEndCardCanvas(ctx,W,H,st.summary,st.endAlpha||0);
  /* 進度條與來源標示 */
  ctx.fillStyle='rgba(255,255,255,.35)';ctx.fillRect(0,0,W,8);
  ctx.fillStyle='#ffd23f';ctx.fillRect(0,0,W*st.progress,8);
@@ -704,7 +844,8 @@ function cancelExport(){
  exportDiscard=true;
  if(recorder&&recorder.state!=='inactive')recorder.stop();
  stopPlay('⏹️ 已取消錄製');}
-function stopPlay(msg){
+function stopPlay(msg,keepCard){
+ if(!keepCard)hideEndCard();
  stopMusic(0.6);
  if(playRAF)cancelAnimationFrame(playRAF);playRAF=null;playing=false;
  playBtn.classList.remove('on');playIc.textContent='▶️';
@@ -722,12 +863,14 @@ function startFlight(pts,tag,record,styleIdx){
  if(total<10){showToast('路線太短，無法飛行',4000);return;}
  if(playing)stopPlay();
  lastFlight={pts,tag};
+ const summary=routeSummary(pts,total,pts===DEMO);
+ hideEndCard();
  const durSec=flightDurationSec(total);
  const durMs=durSec*1000/(record?1:playSpeed);
  let cv=null;
  if(record){
   cv=document.createElement('canvas');cv.width=720;cv.height=1280;
-  flightState={pts,cum,total,tag,dist:0,elapsed:0,ele:pts[0].ele,progress:0,cur:pts[0],photo:null};
+  flightState={pts,cum,total,tag,dist:0,elapsed:0,ele:pts[0].ele,progress:0,cur:pts[0],photo:null,summary,endAlpha:0};
   drawComposite(cv);
   let audioStream=null;
   if(musicOn){
@@ -753,7 +896,7 @@ function startFlight(pts,tag,record,styleIdx){
  const baseBearing=bearingOf(pts[0],pts[pts.length-1]);
  let start=performance.now(),shownPhotos=new Set(),activePhoto=null,photoUntil=0;
  let sm=null; /* 平滑後鏡頭 {lat,lng,zoom,pitch,bearing} */
- let lastPct=-1;
+ let lastPct=-1,finishAt=null;
  const frame=now=>{
   if(!playing)return;
   const p=clamp((now-start)/durMs,0,1),d=total*p;
@@ -789,16 +932,25 @@ function startFlight(pts,tag,record,styleIdx){
    slope:(cur.ele!=null&&ahead2.ele!=null)?(ahead2.ele-cur.ele)/segD:0});
   drawRoute(pts,pts.slice(0,cur.i+1).concat([{lat:cur.lat,lng:cur.lng}]));
   updateHud(d,tSpan*p,cur.ele);drawProfile(pts,cum,d);
+  const remainSec=(1-p)*durMs/1000; /* 最後約4秒淡入結尾數據卡 */
+  const endAlpha=clamp((4.2-remainSec)/1.2,0,1);
+  if(endAlpha>0)showEndCard(summary,endAlpha);else hideEndCard();
   flightState={pts,cum,total,tag,dist:d,elapsed:tSpan*p,ele:cur.ele,
-   progress:p,cur,photo:activePhoto};
+   progress:p,cur,photo:activePhoto,summary,endAlpha};
   if(record&&cv){drawComposite(cv);
    const pct=Math.round(p*100);
    if(pct!==lastPct){lastPct=pct;$('recPct').textContent=pct+'%';}}
   if(p<1)playRAF=requestAnimationFrame(frame);
-  else{const last=pts[pts.length-1];setPerson(last.lat,last.lng);
-   drawRoute(pts,pts);updateHud(total,tSpan,last.ele);drawProfile(pts,cum,total);
+  else{ /* 結尾停留0.7秒讓數據卡完整進影片 */
+   if(!finishAt){finishAt=now+700;
+    const last=pts[pts.length-1];setPerson(last.lat,last.lng);
+    drawRoute(pts,pts);updateHud(total,tSpan,last.ele);
+    showEndCard(summary,1);
+    flightState={pts,cum,total,tag,dist:total,elapsed:tSpan,ele:last.ele,
+     progress:1,cur:last,photo:null,summary,endAlpha:1};}
    if(record&&cv)drawComposite(cv);
-   stopPlay(record?null:`🏁 飛行完成 ${(total/1000).toFixed(2)} km，點 🎬 輸出影片`);}};
+   if(now<finishAt)playRAF=requestAnimationFrame(frame);
+   else stopPlay(record?null:`🏁 飛行完成 ${(total/1000).toFixed(2)} km，點 🎬 輸出影片`,true);}};
  playRAF=requestAnimationFrame(frame);}
 function startPlay(){
  if(track.length>=2)startFlight(track,'🦅 我的飛行軌跡',false);
