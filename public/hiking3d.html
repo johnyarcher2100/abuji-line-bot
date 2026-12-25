@@ -354,7 +354,7 @@ $('subBtn').onclick=()=>{
  if(flowState==='preview'){stopPlay('⏹️ 已停止預覽');return;}
  if(lastFlight)startFlight(lastFlight.pts,lastFlight.tag,true);
  else if(track.length>=2)startFlight(track,'🦅 我的飛行軌跡',true);
- else startFlight(DEMO,'🦅 示範飛行（大坑示意，非你的紀錄）',false);};
+ else startFlight(DEMO,'🦅 示範飛行（依 Relive 影片重建近似路線，非原始 GPS）',false);};
 
 /* ---------- 標註與照片 ---------- */
 let marks=[];try{marks=JSON.parse(localStorage.getItem(MARKS_KEY)||'[]')
@@ -414,14 +414,35 @@ markBtn.onclick=()=>{
   addMark(p.coords.latitude,p.coords.longitude,p.coords.accuracy);},gpsError,
   {enableHighAccuracy:true,maximumAge:0,timeout:20000});};
 
-/* ---------- 示範路線（大坑，示意座標，非洗歌紀錄） ---------- */
+/* ---------- 示範路線：依洗歌 2026-12-25 Relive 影片（9.4km/2h51m/爬升465m）重建的近似環狀路線，非原始 GPS ---------- */
 const DEMO=(()=>{const raw=[
- [24.1729,120.7846,459],[24.1742,120.7858,512],[24.1756,120.7864,575],
- [24.1771,120.7869,638],[24.1786,120.7878,692],[24.1801,120.7889,731],
- [24.1817,120.7896,705],[24.1832,120.7904,748],[24.1848,120.7915,786],
- [24.1863,120.7922,742],[24.1878,120.7931,688],[24.1892,120.7940,626]];
- const t0=Date.now()-3600e3;
- return raw.map((r,i)=>({lat:r[0],lng:r[1],ele:r[2],t:t0+i*300e3}));})();
+ [24.1594,120.7415,185],
+ [24.162,120.7403,210],
+ [24.1651,120.7392,250],
+ [24.1681,120.7385,295],
+ [24.1711,120.7397,330],
+ [24.1739,120.742,345],
+ [24.1764,120.7403,320],
+ [24.1792,120.741,350],
+ [24.1821,120.7433,390],
+ [24.1851,120.7455,425],
+ [24.1879,120.7476,455],
+ [24.1904,120.7502,440],
+ [24.1926,120.7529,420],
+ [24.1914,120.756,400],
+ [24.1886,120.7572,415],
+ [24.1856,120.7585,430],
+ [24.1827,120.7578,405],
+ [24.1795,120.759,380],
+ [24.1764,120.7567,350],
+ [24.1734,120.7546,320],
+ [24.1704,120.7532,290],
+ [24.1672,120.752,260],
+ [24.1641,120.7494,230],
+ [24.1617,120.7459,205],
+ [24.1594,120.7415,185]];
+ const t0=Date.now()-171*60e3;
+ return raw.map((r,i)=>({lat:r[0],lng:r[1],ele:r[2],t:t0+i*(171*60e3/(raw.length-1))}));})();
 
 
 /* ---------- 輕快配樂（WebAudio 程序生成，無外部音樂檔、無版權問題） ----------
@@ -782,7 +803,7 @@ function startFlight(pts,tag,record,styleIdx){
 function startPlay(){
  if(track.length>=2)startFlight(track,'🦅 我的飛行軌跡',false);
  else if(marks.length>=2)startFlight(marks,'🦅 標註路線飛行',false);
- else startFlight(DEMO,'🦅 示範飛行（大坑示意，非你的紀錄）',false);}
+ else startFlight(DEMO,'🦅 示範飛行（依 Relive 影片重建近似路線，非原始 GPS）',false);}
 let playLongPressed=false,playTimer=null;
 playBtn.addEventListener('pointerdown',()=>{playLongPressed=false;
  playTimer=setTimeout(()=>{playLongPressed=true;
