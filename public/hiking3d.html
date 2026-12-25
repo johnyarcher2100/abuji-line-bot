@@ -20,7 +20,7 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 #hud .sub{font-size:12px;font-weight:600;opacity:.92}
 #hud .tag{font-size:10px;font-weight:700;color:#ffd23f}
 #profile{position:absolute;left:12px;bottom:178px;z-index:3;background:rgba(0,0,0,.45);border-radius:10px;display:none}
-#toast{position:absolute;left:50%;bottom:178px;transform:translateX(-50%);background:rgba(0,0,0,.62);color:#fff;font-size:13px;font-weight:600;padding:5px 12px;border-radius:999px;z-index:4;display:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
+#toast{position:absolute;left:50%;bottom:178px;transform:translateX(-50%);background:rgba(0,0,0,.62);color:#fff;font-size:13px;font-weight:600;padding:5px 12px;border-radius:16px;z-index:4;display:none;white-space:normal;text-align:center;line-height:1.45;max-width:92vw}
 #photoChip{position:absolute;left:50%;bottom:178px;transform:translateX(-50%);z-index:4;display:none;background:rgba(230,110,0,.95);color:#fff;border:none;border-radius:999px;padding:9px 16px;font-size:14px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer}
 #photoCard{position:absolute;left:50%;top:16%;transform:translateX(-50%);z-index:4;display:none;background:#fff;border-radius:14px;padding:6px 6px 4px;box-shadow:0 6px 24px rgba(0,0,0,.45);text-align:center}
 #photoCard img{max-width:62vw;max-height:38vh;border-radius:10px;display:block}
@@ -29,11 +29,12 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 .maplibregl-ctrl-attrib a{color:#333}
 .person{pointer-events:none}
 #flow{position:absolute;left:50%;bottom:30px;transform:translateX(-50%);z-index:5;display:flex;flex-direction:column;align-items:center;gap:8px}
-#flowRow{display:flex;gap:10px;align-items:center}
-#mainBtn{border:none;border-radius:999px;padding:15px 30px;font-size:19px;font-weight:800;color:#fff;background:rgba(27,107,58,.95);box-shadow:0 4px 16px rgba(0,0,0,.4);cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+#flowRow{display:flex;gap:8px;align-items:center}
+#mainBtn{border:none;border-radius:999px;padding:14px 24px;font-size:18px;white-space:nowrap;font-weight:800;color:#fff;background:rgba(27,107,58,.95);box-shadow:0 4px 16px rgba(0,0,0,.4);cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 #mainBtn.rec{background:rgba(200,30,30,.95)}
 #mainBtn.export{background:rgba(230,110,0,.95)}
-#photoBtn{display:none;border:none;border-radius:999px;padding:15px 22px;font-size:17px;font-weight:800;color:#fff;background:rgba(230,110,0,.95);box-shadow:0 4px 16px rgba(0,0,0,.4);cursor:pointer}
+#abandonBtn{display:none;border:2px solid rgba(255,255,255,.75);border-radius:999px;padding:12px 13px;font-size:14px;white-space:nowrap;font-weight:800;color:#fff;background:rgba(0,0,0,.55);box-shadow:0 4px 16px rgba(0,0,0,.4);cursor:pointer}
+#photoBtn{display:none;border:none;border-radius:999px;padding:14px 16px;font-size:16px;white-space:nowrap;font-weight:800;color:#fff;background:rgba(230,110,0,.95);box-shadow:0 4px 16px rgba(0,0,0,.4);cursor:pointer}
 #shareRow{display:none;gap:10px}
 .shareBtn{border:none;border-radius:999px;padding:12px 22px;font-size:16px;font-weight:800;color:#fff;background:rgba(27,107,58,.95);box-shadow:0 4px 16px rgba(0,0,0,.4);cursor:pointer}
 .shareBtn.link{background:rgba(230,110,0,.95)}
@@ -73,12 +74,12 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 <input type="file" id="photoInput" accept="image/*" style="display:none">
 <div id="photoCard"><img id="photoImg" alt="標註照片"><div class="cap" id="photoCap"></div></div>
 <div id="flow"><div id="recDot">🔴 錄製影片中 <span id="recPct">0%</span>（即時錄製，請勿切換 App）</div>
-<div id="flowRow"><button id="photoBtn">📷 照片點</button><button id="mainBtn">▶ 開始記錄</button></div>
+<div id="flowRow"><button id="photoBtn">📷 照片點</button><button id="mainBtn">▶ 開始記錄</button><button id="abandonBtn">🗑 放棄</button></div>
 <div id="shareRow"><button class="shareBtn" id="shareBtn">📤 分享影片</button><button class="shareBtn link" id="linkBtn">🔗 產生連結</button></div>
-<button id="subBtn">🎬 示範飛行影片</button></div>
+<button id="subBtn">🎬 今天的健行飛行</button></div>
 <div id="endCard"><span id="endBadge"></span><div id="endRecord"></div>
 <div id="endComment"></div><div id="endGrid"></div>
-<div id="endCompare"></div><div id="endDemo">示範路線數據</div><button id="endShareBtn">📤 分享</button></div>
+<div id="endCompare"></div><div id="endDemo">2026-12-25 健行</div><button id="endShareBtn">📤 分享</button></div>
 <div id="toast"></div>
 <script>
 const map=new maplibregl.Map({container:'map',preserveDrawingBuffer:true,center:[120.7846,24.1729],zoom:13.5,pitch:62,bearing:-20,maxPitch:80,
@@ -290,11 +291,27 @@ function drawProfile(pts,cum,curD){
  ctx.fillText(`${Math.round(mn)}m`,pad,H-20);}
 
 /* ---------- 軌跡錄製 ---------- */
-const TRACK_KEY='hiking3d.track.v1',MARKS_KEY='hiking3d.marks.v1';
+const TRACK_KEY='hiking3d.track.v1',MARKS_KEY='hiking3d.marks.v1',SESSION_KEY='hiking3d.recSession.v1';
 let track=[];try{track=JSON.parse(localStorage.getItem(TRACK_KEY)||'[]')
  .filter(p=>isFinite(p.lat)&&isFinite(p.lng)&&isFinite(p.t));}catch(_){track=[];}
-let recording=false,recStartT=null,recTimer=null,wakeLock=null;
-function saveTrack(){try{localStorage.setItem(TRACK_KEY,JSON.stringify(track));return true;}catch(_){return false;}}
+let recording=false,recStartT=null,recTimer=null,wakeLock=null,resumeGapPending=false;
+function saveSession(){if(!recording)return;
+ try{localStorage.setItem(SESSION_KEY,JSON.stringify(
+  {state:'recording',startT:recStartT,lastSaveT:Date.now(),pointCount:track.length}));}catch(_){}}
+function clearSession(){try{localStorage.removeItem(SESSION_KEY);}catch(_){}}
+function loadSession(){try{const v=JSON.parse(localStorage.getItem(SESSION_KEY)||'null');
+ return (v&&v.state==='recording'&&isFinite(v.startT))?v:null;}catch(_){return null;}}
+function saveTrack(){try{localStorage.setItem(TRACK_KEY,JSON.stringify(track));saveSession();return true;}catch(_){return false;}}
+/* LINE 跳出/切換 App/頁面被系統回收前即時存檔，資料不消失 */
+function persistRecording(){if(recording){saveTrack();saveSession();}}
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState==='hidden')persistRecording();
+ else if(recording){startWatch(false);requestWakeLock();
+  showToast('⏺️ 已回到記錄中，繼續記錄（離開期間沒有 GPS 點）',5000);}});
+window.addEventListener('pagehide',persistRecording);
+window.addEventListener('beforeunload',persistRecording);
+async function requestWakeLock(){try{if(navigator.wakeLock&&!wakeLock)
+ wakeLock=await navigator.wakeLock.request('screen');}catch(_){}}
 function drawRoute(pts,progressPts){
  const full=map.getSource('route'),prog=map.getSource('routeProg');
  if(full)full.setData({type:'Feature',geometry:{type:'LineString',
@@ -303,9 +320,10 @@ function drawRoute(pts,progressPts){
   coordinates:(progressPts||pts).map(p=>[p.lng,p.lat])},properties:{}});}
 function recPoint(lat,lng,altitude){
  const now=Date.now(),last=track[track.length-1];
- if(last&&now-last.t<3000)return;
+ if(last&&now>last.t&&now-last.t<3000)return;
  if(last&&haversine(last,{lat,lng})<8&&now-last.t<15000)return;
  const pt={t:now,lat,lng,ele:(altitude!=null&&isFinite(altitude))?Math.round(altitude):null};
+ if(resumeGapPending&&last){pt.gap=true;resumeGapPending=false;}
  track.push(pt);
  if(pt.ele==null)elevationAt(lat,lng).then(e=>{pt.ele=Math.round(e);saveTrack();}).catch(()=>{});
  saveTrack();drawRoute(track);
@@ -321,31 +339,59 @@ function setFlow(state,mainText,subText){
  mb.className=state==='recording'?'rec':(state==='preview'||state==='done')?'export':'';
  mb.id='mainBtn';
  $('photoBtn').style.display=state==='recording'?'block':'none';
+ $('abandonBtn').style.display=state==='recording'?'block':'none';
  $('btns').style.display=state==='recording'?'none':'flex';
  $('recDot').style.display=state==='exporting'?'block':'none';
  if(subText){sb.textContent=subText;sb.style.display='block';}
  else sb.style.display='none';}
 function flowIdle(){
  setFlow('idle','▶ 開始記錄',
-  lastFlight?'🎬 再次輸出飛行影片':(track.length>=2?'🎬 輸出飛行影片':'🎬 示範飛行影片'));}
+  lastFlight?'🎬 再次輸出飛行影片':(track.length>=2?'🎬 輸出飛行影片':'🎬 今天的健行飛行'));}
 async function startRecording(){
  hideEndCard();
  if(playing)stopPlay();
  if(!startWatch(false))return;
  if(track.length>=2&&!confirm('開始新記錄會覆蓋上一條軌跡，繼續？'))return;
- track=[];saveTrack();recording=true;recStartT=Date.now();follow=true;
+ track=[];recording=true;recStartT=Date.now();follow=true;saveTrack();saveSession();
  $('rec').classList.add('rec');$('recIc').textContent='⏹️';$('recLb').textContent='停止';
  setFlow('recording','⏹ 結束',null);
  showHud('⏺️ 記錄中');updateHud(0,0,null);
- showToast('⏺️ 自動記錄中：不用操作，要拍照按 📷，走完按結束',6000);
- try{if(navigator.wakeLock)wakeLock=await navigator.wakeLock.request('screen');}catch(_){}
+ showToast('⏺️ 自動記錄中：請保持此頁開啟，要拍照按 📷，走完按結束',6000);
+ await requestWakeLock();startRecTimer();
+ if(lastPos)recPoint(lastPos.lat,lastPos.lng,lastPos.altitude);}
+function startRecTimer(){clearInterval(recTimer);
  recTimer=setInterval(()=>{if(!recording)return;
   const cum=cumDist(track);
   updateHud(cum[cum.length-1]||0,Date.now()-recStartT,
-   track.length?track[track.length-1].ele:null);},1000);
- if(lastPos)recPoint(lastPos.lat,lastPos.lng,lastPos.altitude);}
+   track.length?track[track.length-1].ele:null);
+  saveSession();},1000);}
+/* 重新開啟頁面：發現未按結束的記錄就自動恢復續記，不消失、不覆蓋 */
+function resumeRecordingIfAny(){
+ const sess=loadSession();if(!sess)return false;
+ recording=true;recStartT=sess.startT;follow=true;resumeGapPending=track.length>0;
+ $('rec').classList.add('rec');$('recIc').textContent='⏹️';$('recLb').textContent='停止';
+ setFlow('recording','⏹ 結束',null);
+ const cum=cumDist(track),km=((cum[cum.length-1]||0)/1000).toFixed(2);
+ showHud('⏺️ 記錄中（已恢復）');
+ updateHud(cum[cum.length-1]||0,Date.now()-recStartT,
+  track.length?track[track.length-1].ele:null);
+ if(track.length>=2){drawRoute(track);drawProfile(track,cum,cum[cum.length-1]);}
+ if(track.length){const last=track[track.length-1];
+  map.jumpTo({center:[last.lng,last.lat],zoom:14.5,pitch:62});setPerson(last.lat,last.lng);}
+ startWatch(false);requestWakeLock();startRecTimer();
+ showToast(`⏺️ 已恢復記錄：${km} km／${fmtDur(Date.now()-recStartT)}／${track.length} 點，繼續記錄中。離開期間沒有 GPS 點，路線會直線連接；請保持此頁開啟`,9000);
+ return true;}
+async function abandonRecording(){
+ if(!recording)return;
+ if(!confirm('放棄這次記錄？已記錄的軌跡會刪除，無法復原。'))return;
+ recording=false;clearInterval(recTimer);clearSession();
+ track=[];saveTrack();drawRoute(track);
+ $('rec').classList.remove('rec');$('recIc').textContent='⏺️';$('recLb').textContent='記錄';
+ if(wakeLock){try{await wakeLock.release();}catch(_){}wakeLock=null;}
+ hideHud();flowIdle();showToast('🗑 已放棄這次記錄',4000);}
+$('abandonBtn').onclick=abandonRecording;
 async function stopRecording(){
- recording=false;clearInterval(recTimer);
+ recording=false;clearInterval(recTimer);clearSession();
  $('rec').classList.remove('rec');$('recIc').textContent='⏺️';$('recLb').textContent='記錄';
  if(wakeLock){try{await wakeLock.release();}catch(_){}wakeLock=null;}
  const cum=cumDist(track),km=(cum[cum.length-1]/1000).toFixed(2);
@@ -371,7 +417,7 @@ $('subBtn').onclick=()=>{
  if(flowState==='preview'){stopPlay('⏹️ 已停止預覽');return;}
  if(lastFlight)startFlight(lastFlight.pts,lastFlight.tag,true);
  else if(track.length>=2)startFlight(track,'🦅 我的飛行軌跡',true);
- else startFlight(DEMO,'🦅 示範飛行',false);};
+ else startFlight(DEMO,'🦅 2026-12-25 健行',false);};
 
 /* ---------- 標註與照片 ---------- */
 let marks=[];try{marks=JSON.parse(localStorage.getItem(MARKS_KEY)||'[]')
@@ -431,7 +477,8 @@ markBtn.onclick=()=>{
   addMark(p.coords.latitude,p.coords.longitude,p.coords.accuracy);},gpsError,
   {enableHighAccuracy:true,maximumAge:0,timeout:20000});};
 
-/* ---------- 示範路線：大坑一帶環狀示意路線（9.4km/2h51m/爬升465m） ---------- */
+/* ---------- 今天的健行（2026-12-25）：大坑環狀路線，數據為當日運動紀錄 ---------- */
+const TODAY={distM:8560,durMs:10433e3,gain:542,kcal:842};
 const DEMO=(()=>{const raw=[
  [24.1594,120.7415,185],
  [24.162,120.7403,210],
@@ -458,8 +505,8 @@ const DEMO=(()=>{const raw=[
  [24.1641,120.7494,230],
  [24.1617,120.7459,205],
  [24.1594,120.7415,185]];
- const t0=Date.now()-171*60e3;
- return raw.map((r,i)=>({lat:r[0],lng:r[1],ele:r[2],t:t0+i*(171*60e3/(raw.length-1))}));})();
+ const t0=Date.now()-TODAY.durMs;
+ return raw.map((r,i)=>({lat:r[0],lng:r[1],ele:r[2],t:t0+i*(TODAY.durMs/(raw.length-1))}));})();
 
 
 /* ---------- 輕快配樂（WebAudio 程序生成，無外部音樂檔、無版權問題） ----------
@@ -643,16 +690,16 @@ function fmtPace(msPerKm){
 function routeSummary(pts,total,isDemo){
  const sig=pts[0].t+'|'+pts[pts.length-1].t+'|'+pts.length+'|'+Math.round(total)+'|'+(isDemo?'d':'r');
  if(summaryCache.sig===sig)return summaryCache.data;
- const durMs=Math.max(pts[pts.length-1].t-pts[0].t,0);
+ const durMs=isDemo?TODAY.durMs:Math.max(pts[pts.length-1].t-pts[0].t,0);
  let gain=0,maxEle=null,prevEle=null;
  for(const q of pts){if(q.ele==null||!isFinite(q.ele))continue;
   if(maxEle==null||q.ele>maxEle)maxEle=q.ele;
   if(prevEle!=null&&q.ele>prevEle)gain+=q.ele-prevEle;
   prevEle=q.ele;}
- gain=Math.round(gain);
- const km=total/1000;
+ gain=isDemo?TODAY.gain:Math.round(gain);
+ const km=isDemo?TODAY.distM/1000:total/1000;
  const paceMs=km>0.05?durMs/km:Infinity;
- const kcal=Math.round(km*62+gain*0.55); /* 估計：距離+爬升，標示約 */
+ const kcal=isDemo?TODAY.kcal:Math.round(km*62+gain*0.55); /* 一般路線估計標示約 */
  let badge;
  if(km>=15||gain>=1000)badge='🏆 山岳征服者';
  else if(km>=10||gain>=600)badge='🦅 稜線飛行員';
@@ -665,7 +712,7 @@ function routeSummary(pts,total,isDemo){
   if(PRAISE.length>1&&ci===last)ci=(ci+1)%PRAISE.length;
   localStorage.setItem('hiking3d.lastPraise',String(ci));}catch(_){}
  let newDist=false,newGain=false;
- if(!isDemo){ /* 示範路線不污染個人紀錄 */
+ if(!isDemo){ /* 今天的健行不污染個人紀錄 */
   let rec={bestDist:0,bestGain:0};
   try{rec=Object.assign(rec,JSON.parse(localStorage.getItem(RECORDS_KEY)||'{}'));}catch(_){}
   newDist=total>rec.bestDist&&rec.bestDist>0;
@@ -674,7 +721,7 @@ function routeSummary(pts,total,isDemo){
   rec.bestGain=Math.max(rec.bestGain,gain);
   try{localStorage.setItem(RECORDS_KEY,JSON.stringify(rec));}catch(_){}}
  const data={sig,isDemo,km,durMs,gain,maxEle,pace:fmtPace(paceMs),kcal,badge,
-  comment:PRAISE[ci],floors:Math.round(gain/3),laps:(total/400).toFixed(1),
+  comment:PRAISE[ci],floors:Math.round(gain/3),laps:((isDemo?TODAY.distM:total)/400).toFixed(1),kcalExact:isDemo,
   newDist,newGain};
  summaryCache={sig,data};return data;}
 function endStats(sum){return [
@@ -683,7 +730,7 @@ function endStats(sum){return [
  [sum.gain.toLocaleString(),'m','爬升'],
  [sum.maxEle!=null?Math.round(sum.maxEle).toLocaleString():'—','m','最高海拔'],
  [sum.pace,'/km','平均配速'],
- ['約 '+sum.kcal.toLocaleString(),'kcal','消耗熱量']];}
+ [(sum.kcalExact?'':'約 ')+sum.kcal.toLocaleString(),'kcal','消耗熱量']];}
 let lastSummary=null;
 function showEndCard(sum,alpha){
  lastSummary=sum;
@@ -742,7 +789,7 @@ function drawEndCardCanvas(ctx,W,H,sum,alpha){
  ctx.fillText(`🏢 爬升相當於爬了 ${sum.floors} 層樓`,W/2,cy);cy+=36;
  ctx.fillText(`🏟️ 距離相當於繞操場 ${sum.laps} 圈`,W/2,cy);cy+=34;
  if(sum.isDemo){ctx.fillStyle='#ffd23f';ctx.font='700 22px sans-serif';
-  ctx.fillText('示範路線數據',W/2,cy);}
+  ctx.fillText('2026-12-25 健行',W/2,cy);}
  ctx.restore();ctx.textAlign='left';}
 
 /* 影片合成：HTML overlay 不會進 canvas，HUD/照片/小人全畫進合成 canvas 再錄 */
@@ -899,7 +946,8 @@ function startFlight(pts,tag,record,styleIdx){
  if(!record)showToast('🎲 本次運鏡：'+CAM_STYLES[camStyle].name+'（🎲 可換）',3500);
  if(record)setFlow('exporting','⏹ 取消錄製',null);
  else setFlow('preview',`🎬 輸出影片（約 ${Math.round(durSec)} 秒）`,'⏹ 停止預覽');
- const t0=pts[0].t,tSpan=Math.max(pts[pts.length-1].t-t0,1);
+ const t0=pts[0].t,tSpan=pts===DEMO?TODAY.durMs:Math.max(pts[pts.length-1].t-t0,1);
+ const dispTotal=pts===DEMO?TODAY.distM:total;
  const eles=pts.map(q=>q.ele).filter(e=>e!=null&&isFinite(e));
  const eleMn=eles.length?Math.min(...eles):0,eleMx=eles.length?Math.max(...eles):1;
  const fitZoom=fitZoomOf(pts),centroid=centroidOf(pts);
@@ -941,11 +989,11 @@ function startFlight(pts,tag,record,styleIdx){
    speed:total/durSec*(record?1:playSpeed),moving:true,
    slope:(cur.ele!=null&&ahead2.ele!=null)?(ahead2.ele-cur.ele)/segD:0});
   drawRoute(pts,pts.slice(0,cur.i+1).concat([{lat:cur.lat,lng:cur.lng}]));
-  updateHud(d,tSpan*p,cur.ele);drawProfile(pts,cum,d);
+  updateHud(d/total*dispTotal,tSpan*p,cur.ele);drawProfile(pts,cum,d);
   const remainSec=(1-p)*durSec; /* 最後約4秒（時間軸）淡入結尾數據卡，預覽加速也不提早 */
   const endAlpha=clamp((4.2-remainSec)/1.2,0,1);
   if(endAlpha>0)showEndCard(summary,endAlpha);else hideEndCard();
-  flightState={pts,cum,total,tag,dist:d,elapsed:tSpan*p,ele:cur.ele,
+  flightState={pts,cum,total,tag,dist:d/total*dispTotal,elapsed:tSpan*p,ele:cur.ele,
    progress:p,cur,photo:activePhoto,summary,endAlpha};
   if(record&&cv){drawComposite(cv);
    const pct=Math.round(p*100);
@@ -954,18 +1002,18 @@ function startFlight(pts,tag,record,styleIdx){
   else{ /* 結尾停留0.7秒讓數據卡完整進影片 */
    if(!finishAt){finishAt=now+700;
     const last=pts[pts.length-1];setPerson(last.lat,last.lng);
-    drawRoute(pts,pts);updateHud(total,tSpan,last.ele);
+    drawRoute(pts,pts);updateHud(dispTotal,tSpan,last.ele);
     showEndCard(summary,1);
-    flightState={pts,cum,total,tag,dist:total,elapsed:tSpan,ele:last.ele,
+    flightState={pts,cum,total,tag,dist:dispTotal,elapsed:tSpan,ele:last.ele,
      progress:1,cur:last,photo:null,summary,endAlpha:1};}
    if(record&&cv)drawComposite(cv);
    if(now<finishAt)playRAF=requestAnimationFrame(frame);
-   else stopPlay(record?null:`🏁 飛行完成 ${(total/1000).toFixed(2)} km，點 🎬 輸出影片`,true);}};
+   else stopPlay(record?null:`🏁 飛行完成 ${(dispTotal/1000).toFixed(2)} km，點 🎬 輸出影片`,true);}};
  playRAF=requestAnimationFrame(frame);}
 function startPlay(){
  if(track.length>=2)startFlight(track,'🦅 我的飛行軌跡',false);
  else if(marks.length>=2)startFlight(marks,'🦅 標註路線飛行',false);
- else startFlight(DEMO,'🦅 示範飛行',false);}
+ else startFlight(DEMO,'🦅 2026-12-25 健行',false);}
 let playLongPressed=false,playTimer=null;
 playBtn.addEventListener('pointerdown',()=>{playLongPressed=false;
  playTimer=setTimeout(()=>{playLongPressed=true;
@@ -1126,10 +1174,11 @@ map.on('load',()=>{map.setTerrain({source:'dem',exaggeration:1.5});
   paint:{'line-color':'#ffd23f','line-width':3.5,'line-opacity':.65}});
  map.addLayer({id:'route-prog',type:'line',source:'routeProg',layout:{'line-cap':'round','line-join':'round'},
   paint:{'line-color':'#ffd23f','line-width':5}});
- drawMarks();flowIdle();
- if(track.length>=2){drawRoute(track);
-  showToast('🎬 已有記錄軌跡，點下方輸出飛行影片；或重新開始記錄',4500);}
- else showToast('▶ 開始記錄自動錄軌跡；或點 🎬 看大坑示範飛行',4500);
+ drawMarks();
+ if(!resumeRecordingIfAny()){flowIdle();
+  if(track.length>=2){drawRoute(track);
+   showToast('🎬 已有記錄軌跡，點下方輸出飛行影片；或重新開始記錄',4500);}
+  else showToast('▶ 開始記錄自動錄軌跡；或點 🎬 看今天的健行飛行',4500);}
  const q=new URLSearchParams(location.search);
  const qlat=parseFloat(q.get('lat')),qlng=parseFloat(q.get('lng'));
  if(isFinite(qlat)&&isFinite(qlng)&&qlat>=21.5&&qlat<=26.5&&qlng>=118&&qlng<=122.5){
