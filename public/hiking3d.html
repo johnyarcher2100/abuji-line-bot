@@ -19,15 +19,23 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 #hud .big small{font-size:12px;font-weight:600;opacity:.85}
 #hud .sub{font-size:12px;font-weight:600;opacity:.92}
 #hud .tag{font-size:10px;font-weight:700;color:#ffd23f}
-#profile{position:absolute;left:12px;bottom:34px;z-index:3;background:rgba(0,0,0,.45);border-radius:10px;display:none}
-#toast{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);background:rgba(0,0,0,.62);color:#fff;font-size:13px;font-weight:600;padding:5px 12px;border-radius:999px;z-index:4;display:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
-#photoChip{position:absolute;left:50%;bottom:74px;transform:translateX(-50%);z-index:4;display:none;background:rgba(230,110,0,.95);color:#fff;border:none;border-radius:999px;padding:9px 16px;font-size:14px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer}
+#profile{position:absolute;left:12px;bottom:178px;z-index:3;background:rgba(0,0,0,.45);border-radius:10px;display:none}
+#toast{position:absolute;left:50%;bottom:178px;transform:translateX(-50%);background:rgba(0,0,0,.62);color:#fff;font-size:13px;font-weight:600;padding:5px 12px;border-radius:999px;z-index:4;display:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
+#photoChip{position:absolute;left:50%;bottom:178px;transform:translateX(-50%);z-index:4;display:none;background:rgba(230,110,0,.95);color:#fff;border:none;border-radius:999px;padding:9px 16px;font-size:14px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer}
 #photoCard{position:absolute;left:50%;top:16%;transform:translateX(-50%);z-index:4;display:none;background:#fff;border-radius:14px;padding:6px 6px 4px;box-shadow:0 6px 24px rgba(0,0,0,.45);text-align:center}
 #photoCard img{max-width:62vw;max-height:38vh;border-radius:10px;display:block}
 #photoCard .cap{font-size:12px;font-weight:700;color:#333;padding:3px 0 2px}
 .maplibregl-ctrl-attrib{font-size:9px!important;opacity:.55;background:rgba(255,255,255,.55)!important}
 .maplibregl-ctrl-attrib a{color:#333}
 .person{font-size:36px;line-height:1;filter:drop-shadow(0 3px 3px rgba(0,0,0,.45));pointer-events:none}
+#flow{position:absolute;left:50%;bottom:30px;transform:translateX(-50%);z-index:5;display:flex;flex-direction:column;align-items:center;gap:8px}
+#flowRow{display:flex;gap:10px;align-items:center}
+#mainBtn{border:none;border-radius:999px;padding:15px 30px;font-size:19px;font-weight:800;color:#fff;background:rgba(27,107,58,.95);box-shadow:0 4px 16px rgba(0,0,0,.4);cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+#mainBtn.rec{background:rgba(200,30,30,.95)}
+#mainBtn.export{background:rgba(230,110,0,.95)}
+#photoBtn{display:none;border:none;border-radius:999px;padding:15px 22px;font-size:17px;font-weight:800;color:#fff;background:rgba(230,110,0,.95);box-shadow:0 4px 16px rgba(0,0,0,.4);cursor:pointer}
+#subBtn{border:none;border-radius:999px;padding:8px 18px;font-size:14px;font-weight:700;color:#fff;background:rgba(0,0,0,.55);cursor:pointer;backdrop-filter:blur(3px)}
+#recDot{display:none;color:#fff;background:rgba(200,30,30,.9);font-size:13px;font-weight:800;padding:4px 12px;border-radius:999px}
 .markpt{width:18px;height:18px;border-radius:50%;background:#e66e00;border:2px solid #fff;color:#fff;font-size:10px;font-weight:700;line-height:15px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer}
 </style></head><body>
 <div id="map"></div>
@@ -46,9 +54,12 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 <button id="photoChip">📷 為這個標註加照片</button>
 <input type="file" id="photoInput" accept="image/*" style="display:none">
 <div id="photoCard"><img id="photoImg" alt="標註照片"><div class="cap" id="photoCap"></div></div>
+<div id="flow"><div id="recDot">🔴 錄製影片中 <span id="recPct">0%</span>（即時錄製，請勿切換 App）</div>
+<div id="flowRow"><button id="photoBtn">📷 照片點</button><button id="mainBtn">▶ 開始記錄</button></div>
+<button id="subBtn">🎬 示範飛行影片</button></div>
 <div id="toast"></div>
 <script>
-const map=new maplibregl.Map({container:'map',center:[120.7846,24.1729],zoom:13.5,pitch:62,bearing:-20,maxPitch:80,
+const map=new maplibregl.Map({container:'map',preserveDrawingBuffer:true,center:[120.7846,24.1729],zoom:13.5,pitch:62,bearing:-20,maxPitch:80,
  style:{version:8,sources:{
   sat:{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Esri, Maxar, Earthstar Geographics | 高程 AWS Terrain Tiles/Tilezen | 僅供地形參考，非登山導航'},
   osm:{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,maxzoom:19,attribution:'© OpenStreetMap contributors (ODbL)'},
@@ -179,26 +190,65 @@ function recPoint(lat,lng,altitude){
  const cum=cumDist(track);
  updateHud(cum[cum.length-1],now-recStartT,pt.ele);
  drawProfile(track,cum,cum[cum.length-1]);}
-async function toggleRec(){
- if(recording){recording=false;clearInterval(recTimer);
-  $('rec').classList.remove('rec');$('recIc').textContent='⏺️';$('recLb').textContent='記錄';
-  if(wakeLock){try{await wakeLock.release();}catch(_){}wakeLock=null;}
-  const cum=cumDist(track),km=(cum[cum.length-1]/1000).toFixed(2);
-  showToast(track.length>=2?`🏁 記錄完成 ${km} km，點 ▶️ 看飛越播放`:'記錄點太少，未形成軌跡',5000);
-  return;}
+let flowState='idle'; /* idle|recording|preview|exporting|done */
+let lastFlight=null; /* {pts,tag} 供再次輸出 */
+function setFlow(state,mainText,subText){
+ flowState=state;
+ const mb=$('mainBtn'),sb=$('subBtn');
+ mb.textContent=mainText;
+ mb.className=state==='recording'?'rec':(state==='preview'||state==='done')?'export':'';
+ mb.id='mainBtn';
+ $('photoBtn').style.display=state==='recording'?'block':'none';
+ $('btns').style.display=state==='recording'?'none':'flex';
+ $('recDot').style.display=state==='exporting'?'block':'none';
+ if(subText){sb.textContent=subText;sb.style.display='block';}
+ else sb.style.display='none';}
+function flowIdle(){
+ setFlow('idle','▶ 開始記錄',
+  lastFlight?'🎬 再次輸出飛行影片':(track.length>=2?'🎬 輸出飛行影片':'🎬 示範飛行影片'));}
+async function startRecording(){
+ if(playing)stopPlay();
  if(!startWatch(false))return;
  if(track.length>=2&&!confirm('開始新記錄會覆蓋上一條軌跡，繼續？'))return;
  track=[];saveTrack();recording=true;recStartT=Date.now();follow=true;
  $('rec').classList.add('rec');$('recIc').textContent='⏹️';$('recLb').textContent='停止';
+ setFlow('recording','⏹ 結束',null);
  showHud('⏺️ 記錄中');updateHud(0,0,null);
- showToast('⏺️ 開始記錄：請保持地圖頁開啟，螢幕關閉或切換 App 會中斷 GPS',6000);
+ showToast('⏺️ 自動記錄中：不用操作，要拍照按 📷，走完按結束',6000);
  try{if(navigator.wakeLock)wakeLock=await navigator.wakeLock.request('screen');}catch(_){}
  recTimer=setInterval(()=>{if(!recording)return;
   const cum=cumDist(track);
   updateHud(cum[cum.length-1]||0,Date.now()-recStartT,
    track.length?track[track.length-1].ele:null);},1000);
  if(lastPos)recPoint(lastPos.lat,lastPos.lng,lastPos.altitude);}
+async function stopRecording(){
+ recording=false;clearInterval(recTimer);
+ $('rec').classList.remove('rec');$('recIc').textContent='⏺️';$('recLb').textContent='記錄';
+ if(wakeLock){try{await wakeLock.release();}catch(_){}wakeLock=null;}
+ const cum=cumDist(track),km=(cum[cum.length-1]/1000).toFixed(2);
+ if(track.length>=2){showToast(`🏁 記錄完成 ${km} km，自動產生飛行預覽 🦅`,4500);
+  startFlight(track,'🦅 我的飛行軌跡',false);}
+ else{showToast('記錄點太少，未形成軌跡',4500);hideHud();flowIdle();}}
+function toggleRec(){recording?stopRecording():startRecording();}
 $('rec').onclick=toggleRec;
+$('photoBtn').onclick=()=>{
+ const doMark=(lat,lng,acc)=>{addMark(lat,lng,acc);
+  $('photoChip').style.display='none';$('photoInput').click();};
+ if(lastPos&&Date.now()-lastPos.t<30000){doMark(lastPos.lat,lastPos.lng,lastPos.accuracy);return;}
+ showToast('定位中，取得位置就加照片點…');startWatch(false);
+ navigator.geolocation.getCurrentPosition(p=>{onPos(p,false);
+  doMark(p.coords.latitude,p.coords.longitude,p.coords.accuracy);},gpsError,
+  {enableHighAccuracy:true,maximumAge:0,timeout:20000});};
+$('mainBtn').onclick=()=>{
+ if(flowState==='idle'||flowState==='done')startRecording();
+ else if(flowState==='recording')stopRecording();
+ else if(flowState==='preview'){if(lastFlight)startFlight(lastFlight.pts,lastFlight.tag,true);}
+ else if(flowState==='exporting')cancelExport();};
+$('subBtn').onclick=()=>{
+ if(flowState==='preview'){stopPlay('⏹️ 已停止預覽');return;}
+ if(lastFlight)startFlight(lastFlight.pts,lastFlight.tag,true);
+ else if(track.length>=2)startFlight(track,'🦅 我的飛行軌跡',true);
+ else startFlight(DEMO,'🦅 示範飛行（大坑示意，非你的紀錄）',false);};
 
 /* ---------- 標註與照片 ---------- */
 let marks=[];try{marks=JSON.parse(localStorage.getItem(MARKS_KEY)||'[]')
@@ -267,61 +317,227 @@ const DEMO=(()=>{const raw=[
  const t0=Date.now()-3600e3;
  return raw.map((r,i)=>({lat:r[0],lng:r[1],ele:r[2],t:t0+i*300e3}));})();
 
-/* ---------- 飛越播放 ---------- */
+/* ---------- 老鷹盤旋飛行 + 影片輸出 ---------- */
 let playing=false,playRAF=null,playSpeed=1;
 const playBtn=$('play'),playIc=$('playIc');
+function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
+function smoothstep(a,b,x){const f=clamp((x-a)/(b-a),0,1);return f*f*(3-2*f);}
+function flightDurationSec(totalM){return clamp(30+totalM/250,30,50);}
+/* 純運鏡參數：p=進度0..1, relEle=相對海拔0..1(谷0峰1), fitZoom=全景zoom
+   開場全景拉近→盤旋跟隨(谷低飛zoom in/pitch高、峰拉高環繞zoom out)→結尾拉高全景 */
+function flightCam(p,relEle,fitZoom){
+ let zoom,pitch,centroidMix,orbit;
+ if(p<0.15){const f=smoothstep(0,0.15,p);
+  centroidMix=1-f;zoom=fitZoom+(14.8-fitZoom)*f;pitch=45+15*f;orbit=40*f;}
+ else if(p>0.85){const f=smoothstep(0.85,1,p);
+  const bz=15.3-relEle*1.1,bp=68-relEle*16;
+  centroidMix=f;zoom=bz+(fitZoom-bz)*f;pitch=bp+(48-bp)*f;orbit=340+35*f;}
+ else{const f=(p-0.15)/0.7;
+  centroidMix=0;zoom=15.3-relEle*1.1+Math.sin(f*Math.PI*4)*0.15;
+  pitch=68-relEle*16+Math.sin(f*Math.PI*4+1)*3;orbit=40+300*f;}
+ return {zoom,pitch,centroidMix,orbit};}
+function fitZoomOf(pts){
+ let mnLa=90,mxLa=-90,mnLo=180,mxLo=-180;
+ pts.forEach(q=>{mnLa=Math.min(mnLa,q.lat);mxLa=Math.max(mxLa,q.lat);
+  mnLo=Math.min(mnLo,q.lng);mxLo=Math.max(mxLo,q.lng);});
+ const span=Math.max(mxLo-mnLo,(mxLa-mnLa)*1.2,0.002);
+ return clamp(Math.log2(360/span)-1.6,10.5,15);}
+function centroidOf(pts){
+ let la=0,lo=0;pts.forEach(q=>{la+=q.lat;lo+=q.lng;});
+ return {lat:la/pts.length,lng:lo/pts.length};}
+
+/* 影片合成：HTML overlay 不會進 canvas，HUD/照片/小人全畫進合成 canvas 再錄 */
+let recorder=null,recChunks=[],exporting=false,exportDiscard=false;
+let flightState=null; /* {pts,cum,total,tag,dist,elapsed,ele,progress,cur,photo} */
+const photoImgCache=new Map();
+function photoImage(mark){
+ if(!photoImgCache.has(mark)){const im=new Image();im.src=mark.photo;photoImgCache.set(mark,im);}
+ return photoImgCache.get(mark);}
+function rr(ctx,x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);
+ ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
+ ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function drawComposite(cv){
+ const ctx=cv.getContext('2d'),W=cv.width,H=cv.height;
+ const src=map.getCanvas();
+ const scale=Math.max(W/src.width,H/src.height);
+ const dw=src.width*scale,dh=src.height*scale,ox=(W-dw)/2,oy=(H-dh)/2;
+ ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+ ctx.drawImage(src,ox,oy,dw,dh);
+ const st=flightState;if(!st)return;
+ const proj=(lat,lng)=>{const pt=map.project([lng,lat]);
+  const sx=pt.x*src.width/map.getContainer().clientWidth;
+  const sy=pt.y*src.height/map.getContainer().clientHeight;
+  return {x:sx*scale+ox,y:sy*scale+oy};};
+ /* 標註點與小人（HTML marker 不進影片，改畫進來） */
+ marks.forEach(m=>{const q=proj(m.lat,m.lng);
+  if(q.x<-20||q.x>W+20||q.y<-20||q.y>H+20)return;
+  ctx.beginPath();ctx.arc(q.x,q.y,11,0,7);ctx.fillStyle='#e66e00';ctx.fill();
+  ctx.lineWidth=3;ctx.strokeStyle='#fff';ctx.stroke();});
+ if(st.cur){const q=proj(st.cur.lat,st.cur.lng);
+  ctx.font='44px sans-serif';ctx.textAlign='center';
+  ctx.fillText('🚶',q.x,q.y-6);}
+ /* HUD */
+ ctx.textAlign='left';
+ rr(ctx,24,24,330,150,20);ctx.fillStyle='rgba(0,0,0,.48)';ctx.fill();
+ ctx.fillStyle='#ffd23f';ctx.font='700 22px sans-serif';
+ ctx.fillText(st.tag.replace(/^[^\u4e00-\u9fff]+/,''),44,60);
+ ctx.fillStyle='#fff';ctx.font='800 52px sans-serif';
+ ctx.fillText((st.dist/1000).toFixed(2)+' km',44,118);
+ ctx.font='600 27px sans-serif';
+ ctx.fillText('⏱ '+fmtDur(st.elapsed)+'　⛰️ '+(st.ele!=null?Math.round(st.ele).toLocaleString():'—')+' m',44,156);
+ /* 照片卡 */
+ if(st.photo){const im=photoImage(st.photo);
+  if(im.complete&&im.naturalWidth){
+   const pw=Math.min(W*0.72,im.naturalWidth*1.4),ph=pw*im.naturalHeight/im.naturalWidth;
+   const px=(W-pw)/2,py=H*0.16;
+   rr(ctx,px-10,py-10,pw+20,ph+58,22);ctx.fillStyle='#fff';ctx.fill();
+   ctx.drawImage(im,px,py,pw,ph);
+   ctx.fillStyle='#333';ctx.font='700 26px sans-serif';ctx.textAlign='center';
+   ctx.fillText('📷 '+fmtTime(st.photo.t),W/2,py+ph+38);ctx.textAlign='left';}}
+ /* 高度剖面 */
+ const pts=st.pts,cum=st.cum,eles=pts.map(q=>q.ele).filter(e=>e!=null&&isFinite(e));
+ if(eles.length>=2){
+  const bx=24,by=H-190,bw=W-48,bh=120;
+  rr(ctx,bx,by,bw,bh,18);ctx.fillStyle='rgba(0,0,0,.45)';ctx.fill();
+  let mn=Math.min(...eles),mx=Math.max(...eles);if(mx-mn<20){mx+=10;mn-=10;}
+  const total=cum[cum.length-1]||1,pad=22;
+  const X=d=>bx+pad+(bw-2*pad)*d/total,Y=e=>by+bh-24-(bh-48)*(e-mn)/(mx-mn);
+  ctx.beginPath();let started=false;
+  pts.forEach((q,i)=>{if(q.ele==null)return;
+   started?ctx.lineTo(X(cum[i]),Y(q.ele)):ctx.moveTo(X(cum[i]),Y(q.ele));started=true;});
+  ctx.strokeStyle='rgba(255,255,255,.92)';ctx.lineWidth=4;ctx.stroke();
+  ctx.lineTo(X(total),by+bh-14);ctx.lineTo(X(0),by+bh-14);ctx.closePath();
+  ctx.fillStyle='rgba(255,210,63,.35)';ctx.fill();
+  if(st.ele!=null){ctx.beginPath();ctx.arc(X(st.dist),Y(st.ele),10,0,7);
+   ctx.fillStyle='#ffd23f';ctx.fill();ctx.lineWidth=4;ctx.strokeStyle='#fff';ctx.stroke();}
+  ctx.fillStyle='rgba(255,255,255,.92)';ctx.font='700 24px sans-serif';
+  ctx.fillText(Math.round(mx)+'m',bx+pad,by+32);
+  ctx.fillText(Math.round(mn)+'m',bx+pad,by+bh-30);}
+ /* 進度條與來源標示 */
+ ctx.fillStyle='rgba(255,255,255,.35)';ctx.fillRect(0,0,W,8);
+ ctx.fillStyle='#ffd23f';ctx.fillRect(0,0,W*st.progress,8);
+ ctx.fillStyle='rgba(255,255,255,.75)';ctx.font='18px sans-serif';
+ ctx.fillText('Esri World Imagery｜AWS Terrain Tiles｜僅供地形參考，非登山導航',24,H-22);}
+function pickMime(){
+ if(!window.MediaRecorder)return null;
+ const list=['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4',
+  'video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'];
+ for(const m of list)try{if(MediaRecorder.isTypeSupported(m))return m;}catch(_){}
+ return null;}
+function startRecorder(cv){
+ const mime=pickMime();
+ if(!mime||!cv.captureStream)return false;
+ try{
+  recorder=new MediaRecorder(cv.captureStream(30),
+   {mimeType:mime,videoBitsPerSecond:10000000});
+ }catch(_){return false;}
+ recChunks=[];exportDiscard=false;
+ recorder.ondataavailable=e=>{if(e.data&&e.data.size)recChunks.push(e.data);};
+ recorder.onstop=()=>{
+  const discard=exportDiscard;recorder=null;exporting=false;
+  if(discard||!recChunks.length){showToast('⏹️ 已取消錄製',4000);return;}
+  const ext=mime.includes('mp4')?'mp4':'webm';
+  const blob=new Blob(recChunks,{type:mime.split(';')[0]});
+  const d=new Date(),p=n=>String(n).padStart(2,'0');
+  const name=`hiking-flight-${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.${ext}`;
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  showToast(`🎬 影片已輸出 ${name}（${(blob.size/1048576).toFixed(1)} MB）`,7000);};
+ recorder.start(1000);exporting=true;return true;}
+function cancelExport(){
+ exportDiscard=true;
+ if(recorder&&recorder.state!=='inactive')recorder.stop();
+ stopPlay('⏹️ 已取消錄製');}
 function stopPlay(msg){
  if(playRAF)cancelAnimationFrame(playRAF);playRAF=null;playing=false;
  playBtn.classList.remove('on');playIc.textContent='▶️';
  $('photoCard').style.display='none';
+ if(recorder&&recorder.state!=='inactive'&&!exportDiscard)recorder.stop();
  if(lastPos)setPerson(lastPos.lat,lastPos.lng);
  if(!recording)hideHud();
- if(msg)showToast(msg,4000);}
-function startPlay(){
- let pts,tag;
- if(track.length>=2){pts=track;tag='▶️ 我的軌跡';}
- else if(marks.length>=2){pts=marks;tag='▶️ 標註路線';}
- else{pts=DEMO;tag='▶️ 示範路線（大坑示意，非你的紀錄）';}
+ if(flowState==='preview'||flowState==='exporting')
+  setFlow('done','▶ 開始記錄','🎬 再次輸出飛行影片');
+ if(msg)showToast(msg,4500);}
+function startFlight(pts,tag,record){
  const cum=cumDist(pts),total=cum[cum.length-1];
- if(total<10){showToast('路線太短，無法播放',4000);return;}
+ if(total<10){showToast('路線太短，無法飛行',4000);return;}
+ if(playing)stopPlay();
+ lastFlight={pts,tag};
+ const durSec=flightDurationSec(total);
+ const durMs=durSec*1000/(record?1:playSpeed);
+ let cv=null;
+ if(record){
+  cv=document.createElement('canvas');cv.width=720;cv.height=1280;
+  flightState={pts,cum,total,tag,dist:0,elapsed:0,ele:pts[0].ele,progress:0,cur:pts[0],photo:null};
+  drawComposite(cv);
+  if(!startRecorder(cv)){
+   showToast('⚠️ 此瀏覽器不支援錄製影片，請用 Safari 或 Chrome 開啟（LINE 內建瀏覽器常不支援）',7000);
+   record=false;cv=null;}}
  playing=true;follow=false;playBtn.classList.add('on');playIc.textContent='⏹️';
  showHud(tag);drawRoute(pts,[]);
- const durMs=Math.min(30000,Math.max(12000,total/25))/playSpeed;
+ if(record)setFlow('exporting','⏹ 取消錄製',null);
+ else setFlow('preview',`🎬 輸出影片（約 ${Math.round(durSec)} 秒）`,'⏹ 停止預覽');
  const t0=pts[0].t,tSpan=Math.max(pts[pts.length-1].t-t0,1);
- let start=performance.now(),smoothBearing=null,shownPhotos=new Set(),pauseUntil=0;
- map.jumpTo({center:[pts[0].lng,pts[0].lat],zoom:15,pitch:62});
+ const eles=pts.map(q=>q.ele).filter(e=>e!=null&&isFinite(e));
+ const eleMn=eles.length?Math.min(...eles):0,eleMx=eles.length?Math.max(...eles):1;
+ const fitZoom=fitZoomOf(pts),centroid=centroidOf(pts);
+ const baseBearing=bearingOf(pts[0],pts[pts.length-1]);
+ let start=performance.now(),shownPhotos=new Set(),activePhoto=null,photoUntil=0;
+ let sm=null; /* 平滑後鏡頭 {lat,lng,zoom,pitch,bearing} */
+ let lastPct=-1;
  const frame=now=>{
   if(!playing)return;
-  if(now<pauseUntil){playRAF=requestAnimationFrame(frame);return;}
-  const p=Math.min((now-start)/durMs,1),d=total*p;
+  const p=clamp((now-start)/durMs,0,1),d=total*p;
   const cur=interpAt(pts,cum,d);
-  setPerson(cur.lat,cur.lng);
-  const ahead=interpAt(pts,cum,Math.min(d+60,total));
-  let b=bearingOf(cur,ahead);
-  if(smoothBearing==null)smoothBearing=b;
-  else{let diff=((b-smoothBearing+540)%360)-180;smoothBearing=((smoothBearing+diff*0.06)+360)%360;}
-  map.jumpTo({center:[cur.lng,cur.lat],zoom:15,pitch:62,bearing:smoothBearing});
-  const prog=pts.slice(0,cur.i+1).concat([{lat:cur.lat,lng:cur.lng}]);
-  drawRoute(pts,prog);
-  updateHud(d,tSpan*p,cur.ele);drawProfile(pts,cum,d);
-  /* 照片圖釘：播放時間接近標註時間就跳出並短暫停留 */
-  for(const m of marks){if(!m.photo||shownPhotos.has(m))continue;
+  const relEle=eleMx>eleMn&&cur.ele!=null?clamp((cur.ele-eleMn)/(eleMx-eleMn),0,1):0.5;
+  const cam=flightCam(p,relEle,fitZoom);
+  /* 照片點：靠近時跳出照片、鏡頭微靠近，不停下時間軸 */
+  for(const m of marks){if(pts===DEMO||!m.photo||shownPhotos.has(m))continue;
    if(Math.abs(m.t-cur.t)<tSpan*0.02+15000){shownPhotos.add(m);
-    showPhotoCard(m.photo,`📷 ${fmtTime(m.t)}`,2600);
-    pauseUntil=now+2600;start+=2600;break;}}
+    activePhoto=m;photoUntil=now+3000;
+    if(!record)showPhotoCard(m.photo,`📷 ${fmtTime(m.t)}`,3000);break;}}
+  const photoOn=activePhoto&&now<photoUntil;
+  if(!photoOn)activePhoto=null;
+  const ahead=interpAt(pts,cum,Math.min(d+80,total));
+  const tLat=ahead.lat+(centroid.lat-ahead.lat)*cam.centroidMix;
+  const tLng=ahead.lng+(centroid.lng-ahead.lng)*cam.centroidMix;
+  const tZoom=cam.zoom+(photoOn?0.5:0),tPitch=cam.pitch+(photoOn?4:0);
+  const tBearing=(baseBearing-20+cam.orbit)%360;
+  if(!sm)sm={lat:tLat,lng:tLng,zoom:tZoom,pitch:tPitch,bearing:tBearing};
+  else{
+   sm.lat+=(tLat-sm.lat)*0.055;sm.lng+=(tLng-sm.lng)*0.055;
+   sm.zoom+=(tZoom-sm.zoom)*0.035;sm.pitch+=(tPitch-sm.pitch)*0.035;
+   const diff=((tBearing-sm.bearing+540)%360)-180;
+   sm.bearing=(sm.bearing+diff*0.05+360)%360;}
+  map.jumpTo({center:[sm.lng,sm.lat],zoom:sm.zoom,pitch:sm.pitch,bearing:sm.bearing});
+  setPerson(cur.lat,cur.lng);
+  drawRoute(pts,pts.slice(0,cur.i+1).concat([{lat:cur.lat,lng:cur.lng}]));
+  updateHud(d,tSpan*p,cur.ele);drawProfile(pts,cum,d);
+  flightState={pts,cum,total,tag,dist:d,elapsed:tSpan*p,ele:cur.ele,
+   progress:p,cur,photo:activePhoto};
+  if(record&&cv){drawComposite(cv);
+   const pct=Math.round(p*100);
+   if(pct!==lastPct){lastPct=pct;$('recPct').textContent=pct+'%';}}
   if(p<1)playRAF=requestAnimationFrame(frame);
   else{const last=pts[pts.length-1];setPerson(last.lat,last.lng);
    drawRoute(pts,pts);updateHud(total,tSpan,last.ele);drawProfile(pts,cum,total);
-   stopPlay(`🏁 播放完成 ${(total/1000).toFixed(2)} km`);}};
+   if(record&&cv)drawComposite(cv);
+   stopPlay(record?null:`🏁 飛行完成 ${(total/1000).toFixed(2)} km，點 🎬 輸出影片`);}};
  playRAF=requestAnimationFrame(frame);}
+function startPlay(){
+ if(track.length>=2)startFlight(track,'🦅 我的飛行軌跡',false);
+ else if(marks.length>=2)startFlight(marks,'🦅 標註路線飛行',false);
+ else startFlight(DEMO,'🦅 示範飛行（大坑示意，非你的紀錄）',false);}
 let playLongPressed=false,playTimer=null;
 playBtn.addEventListener('pointerdown',()=>{playLongPressed=false;
  playTimer=setTimeout(()=>{playLongPressed=true;
   playSpeed=playSpeed===1?2:playSpeed===2?4:1;
-  showToast(`播放速度 ${playSpeed}×`,3000);},700);});
+  showToast(`預覽速度 ${playSpeed}×（輸出影片固定原速）`,3000);},700);});
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>playBtn.addEventListener(ev,()=>clearTimeout(playTimer)));
 playBtn.onclick=()=>{if(playLongPressed){playLongPressed=false;return;}
- playing?stopPlay('⏹️ 已停止播放'):startPlay();};
+ if(exporting){cancelExport();return;}
+ playing?stopPlay('⏹️ 已停止飛行'):startPlay();};
 
 /* ---------- 手機朝向連動 ---------- */
 let compassOn=false,smoothedHeading=null,compassTimer=null,compassEvent=null;
@@ -376,10 +592,10 @@ map.on('load',()=>{map.setTerrain({source:'dem',exaggeration:1.5});
   paint:{'line-color':'#ffd23f','line-width':3.5,'line-opacity':.65}});
  map.addLayer({id:'route-prog',type:'line',source:'routeProg',layout:{'line-cap':'round','line-join':'round'},
   paint:{'line-color':'#ffd23f','line-width':5}});
- drawMarks();
+ drawMarks();flowIdle();
  if(track.length>=2){drawRoute(track);
-  showToast('▶️ 已有記錄軌跡，點播放看飛越；⏺️ 重新記錄',4500);}
- else showToast('▶️ 點播放看大坑示範飛越；⏺️ 開始記錄你的軌跡',4500);
+  showToast('🎬 已有記錄軌跡，點下方輸出飛行影片；或重新開始記錄',4500);}
+ else showToast('▶ 開始記錄自動錄軌跡；或點 🎬 看大坑示範飛行',4500);
  const q=new URLSearchParams(location.search);
  const qlat=parseFloat(q.get('lat')),qlng=parseFloat(q.get('lng'));
  if(isFinite(qlat)&&isFinite(qlng)&&qlat>=21.5&&qlat<=26.5&&qlng>=118&&qlng<=122.5){
