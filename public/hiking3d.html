@@ -27,7 +27,7 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 #photoCard .cap{font-size:12px;font-weight:700;color:#333;padding:3px 0 2px}
 .maplibregl-ctrl-attrib{font-size:9px!important;opacity:.55;background:rgba(255,255,255,.55)!important}
 .maplibregl-ctrl-attrib a{color:#333}
-.person{font-size:36px;line-height:1;filter:drop-shadow(0 3px 3px rgba(0,0,0,.45));pointer-events:none}
+.person{pointer-events:none}
 #flow{position:absolute;left:50%;bottom:30px;transform:translateX(-50%);z-index:5;display:flex;flex-direction:column;align-items:center;gap:8px}
 #flowRow{display:flex;gap:10px;align-items:center}
 #mainBtn{border:none;border-radius:999px;padding:15px 30px;font-size:19px;font-weight:800;color:#fff;background:rgba(27,107,58,.95);box-shadow:0 4px 16px rgba(0,0,0,.4);cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
@@ -44,6 +44,7 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
  <div class="sub">⏱ <span id="hudTime">00:00</span>　⛰️ <span id="hudEle">—</span> m</div></div>
 <canvas id="profile" width="440" height="112" style="width:220px;height:56px"></canvas>
 <div id="btns">
+ <button class="btn on" id="music" title="飛行音樂開關" aria-label="飛行音樂開關"><span class="ic" id="musicIc">🎵</span><span class="lb">音樂</span></button>
  <button class="btn" id="compass" title="朝向連動" aria-label="朝向連動"><span class="ic">🧭</span><span class="lb">朝向</span></button>
  <button class="btn" id="base" title="衛星圖/地圖切換" aria-label="底圖切換"><span class="ic" id="baseIc">🗺️</span><span class="lb">底圖</span></button>
  <button class="btn" id="rec" title="記錄軌跡" aria-label="記錄軌跡"><span class="ic" id="recIc">⏺️</span><span class="lb" id="recLb">記錄</span></button>
@@ -110,16 +111,116 @@ $('base').onclick=()=>{satOn=!satOn;
  $('baseIc').textContent=satOn?'🗺️':'🛰️';
  showToast(satOn?'🛰️ 衛星圖':'🗺️ 一般地圖',2000);};
 
-/* ---------- 小人圖釘與 GPS ---------- */
-let person=null,lastPos=null,watchId=null,follow=false;
-function setPerson(lat,lng){
- if(!person){const el=document.createElement('div');el.className='person';el.textContent='🚶';
-  person=new maplibregl.Marker({element:el,anchor:'bottom'}).setLngLat([lng,lat]).addTo(map);}
+/* ---------- 登山小人（canvas 繪製，地圖與影片共用） ---------- */
+let person=null,personCanvas=null,lastPos=null,watchId=null,follow=false;
+/* travelBearing: 行進方向(度,北0)；speed m/s；slope 坡度(升/距)；phase 步伐相位 */
+const hiker={travelBearing:null,speed:0,slope:0,phase:0,lastMoveT:0,lat:null,lng:null};
+function angLerp(a,b,f){if(a==null)return b;
+ const d=((b-a+540)%360)-180;return (a+d*f+360)%360;}
+function relAngle(){ /* 行進方向相對鏡頭：0=背對鏡頭往前走，180=朝鏡頭走，90=往右，-90=往左 */
+ if(hiker.travelBearing==null)return 180;
+ return ((hiker.travelBearing-map.getBearing()+540)%360)-180;}
+function hikerSize(){return Math.min(64,Math.max(24,36*Math.pow(2,(map.getZoom()-14.5)*0.35)));}
+/* 在 (x,y) 地面點畫小人，size=身高px。rel 相對角度、phase 步伐、lean 前傾度、moving 是否走動 */
+function drawHiker(ctx,x,y,size,rel,phase,lean,moving){
+ const u=size/100; /* 單位 */
+ const flip=Math.sin(rel*Math.PI/180)>=0?1:-1;
+ const depth=Math.cos(rel*Math.PI/180); /* >0 背對，<0 面對 */
+ const side=Math.abs(Math.sin(rel*Math.PI/180)); /* 1=純側面 */
+ const swing=moving?Math.sin(phase):0;
+ const bob=moving?Math.abs(Math.cos(phase))*7*u:Math.sin(phase*0.35)*1.2*u;
+ ctx.save();ctx.translate(x,y);
+ /* 腳下橢圓影子，隨彈跳縮放 */
+ const shScale=1-(bob/(9*u))*0.35;
+ ctx.beginPath();ctx.ellipse(0,2*u,20*u*shScale,6*u*shScale,0,0,7);
+ ctx.fillStyle='rgba(0,0,0,.35)';ctx.fill();
+ ctx.translate(0,-bob);
+ ctx.scale(flip,1);
+ ctx.rotate(lean*Math.PI/180*side); /* 爬坡前傾只在側面感明顯時 */
+ const limb=(x1,y1,x2,y2,w,color)=>{ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);
+  ctx.lineWidth=w;ctx.lineCap='round';ctx.strokeStyle=color;ctx.stroke();};
+ const hipY=-42*u,shY=-72*u;
+ /* 腿：前後擺動，側面幅度大、正背面收窄 */
+ const legSwing=swing*17*u*(0.35+0.65*side);
+ const legSpread=(1-side)*7*u+2*u;
+ limb(-legSpread,hipY,-legSpread-legSwing*0.8,-2*u-Math.max(0,-swing)*7*u,9*u,'#3b4a6b');
+ limb(legSpread,hipY,legSpread+legSwing*0.8,-2*u-Math.max(0,swing)*7*u,9*u,'#2e3a55');
+ /* 鞋 */
+ ctx.fillStyle='#e66e00';
+ ctx.beginPath();ctx.ellipse(-legSpread-legSwing*0.8+3*u,-3*u-Math.max(0,-swing)*7*u,7*u,3.5*u,0,0,7);ctx.fill();
+ ctx.beginPath();ctx.ellipse(legSpread+legSwing*0.8+3*u,-3*u-Math.max(0,swing)*7*u,7*u,3.5*u,0,0,7);ctx.fill();
+ /* 背包：背對時在正面大包，側面在身後，面對時只露邊 */
+ const packX=depth>0.25?0:-13*u*(0.4+0.6*side);
+ const packW=(depth>0.25?30:17)*u,packH=36*u;
+ ctx.fillStyle='#c0392b';
+ ctx.beginPath();ctx.roundRect(packX-packW/2,shY+2*u,packW,packH,7*u);ctx.fill();
+ ctx.fillStyle='#922b21';
+ ctx.beginPath();ctx.roundRect(packX-packW/2,shY+2*u,packW,11*u,7*u);ctx.fill();
+ ctx.fillStyle='#ffd23f';ctx.fillRect(packX-2*u,shY+18*u,4*u,10*u);
+ /* 身體 */
+ ctx.fillStyle='#1b6b3a';
+ ctx.beginPath();ctx.roundRect(-11*u,shY,22*u,34*u,8*u);ctx.fill();
+ /* 手臂：與腿反向擺動，持登山杖 */
+ const armSwing=-swing*14*u*(0.35+0.65*side);
+ limb(4*u,shY+6*u,8*u+armSwing,hipY+4*u,8*u,'#f2c79b');
+ limb(-4*u,shY+6*u,-8*u-armSwing,hipY+4*u,8*u,'#e0aa7e');
+ if(side>0.35){limb(8*u+armSwing,hipY+4*u,14*u+armSwing*1.15,-2*u,3*u,'#666');}
+ /* 頭 */
+ const headY=shY-13*u;
+ ctx.beginPath();ctx.arc(0,headY,12*u,0,7);ctx.fillStyle='#f2c79b';ctx.fill();
+ if(depth<-0.25){ /* 面對鏡頭：眼睛與笑容 */
+  ctx.fillStyle='#333';
+  ctx.beginPath();ctx.arc(-4.5*u,headY-1*u,1.7*u,0,7);ctx.fill();
+  ctx.beginPath();ctx.arc(4.5*u,headY-1*u,1.7*u,0,7);ctx.fill();
+  ctx.beginPath();ctx.arc(0,headY+3*u,4.5*u,0.15*Math.PI,0.85*Math.PI);
+  ctx.lineWidth=2*u;ctx.strokeStyle='#333';ctx.stroke();}
+ else if(side>0.6){ctx.fillStyle='#333';
+  ctx.beginPath();ctx.arc(6*u,headY-1*u,1.7*u,0,7);ctx.fill();}
+ /* 帽子：帽簷+帽頂 */
+ ctx.fillStyle='#e66e00';
+ ctx.beginPath();ctx.ellipse(0,headY-8*u,17*u,4.5*u,0,0,7);ctx.fill();
+ ctx.beginPath();ctx.arc(0,headY-8*u,11*u,Math.PI,0);ctx.fill();
+ ctx.fillStyle='#ffd23f';ctx.fillRect(-11*u,headY-11*u,22*u,3.5*u);
+ ctx.restore();}
+let hikerRAF=null,hikerLastT=0;
+function hikerLoop(now){
+ hikerRAF=requestAnimationFrame(hikerLoop);
+ const dt=Math.min((now-hikerLastT)/1000,0.1);hikerLastT=now;
+ const moving=Date.now()-hiker.lastMoveT<2500&&hiker.speed>0.15;
+ const cadence=moving?Math.min(11,Math.max(4.5,4+hiker.speed*1.6)):1.6;
+ hiker.phase+=dt*cadence;
+ if(!personCanvas)return;
+ const ctx=personCanvas.getContext('2d');
+ ctx.clearRect(0,0,personCanvas.width,personCanvas.height);
+ const lean=Math.max(-18,Math.min(18,Math.atan(hiker.slope||0)*180/Math.PI));
+ drawHiker(ctx,personCanvas.width/2,personCanvas.height-8,hikerSize()*2,
+  relAngle(),hiker.phase,lean,moving);}
+function setPerson(lat,lng,opts){
+ opts=opts||{};
+ if(opts.bearing!=null&&isFinite(opts.bearing))
+  hiker.travelBearing=angLerp(hiker.travelBearing,opts.bearing,0.35);
+ if(opts.speed!=null&&isFinite(opts.speed))hiker.speed=opts.speed;
+ if(opts.slope!=null&&isFinite(opts.slope))hiker.slope=opts.slope;
+ if(opts.moving){hiker.lastMoveT=Date.now();}
+ hiker.lat=lat;hiker.lng=lng;
+ if(!person){const el=document.createElement('div');el.className='person';
+  personCanvas=document.createElement('canvas');
+  personCanvas.width=160;personCanvas.height=180;
+  personCanvas.style.width='80px';personCanvas.style.height='90px';
+  el.appendChild(personCanvas);
+  person=new maplibregl.Marker({element:el,anchor:'bottom',offset:[0,4]}).setLngLat([lng,lat]).addTo(map);
+  if(!hikerRAF)hikerRAF=requestAnimationFrame(hikerLoop);}
  else person.setLngLat([lng,lat]);}
 function onPos(pos,announce){
  const {latitude:lat,longitude:lng,accuracy,altitude}=pos.coords;
+ const prev=lastPos;
  lastPos={lat,lng,accuracy,altitude,t:Date.now()};
- if(!playing)setPerson(lat,lng);
+ if(!playing){
+  let o={};
+  if(prev){const d=haversine(prev,{lat,lng}),dt=(Date.now()-prev.t)/1000;
+   if(d>3&&dt>0){o={bearing:bearingOf(prev,{lat,lng}),speed:d/dt,moving:true,
+    slope:(altitude!=null&&prev.altitude!=null)?(altitude-prev.altitude)/d:0};}}
+  setPerson(lat,lng,o);}
  if(recording)recPoint(lat,lng,altitude);
  if(follow&&!playing)map.easeTo({center:[lng,lat],zoom:Math.max(map.getZoom(),14.5),pitch:62});
  if(announce){let eleTxt='';
@@ -317,6 +418,103 @@ const DEMO=(()=>{const raw=[
  const t0=Date.now()-3600e3;
  return raw.map((r,i)=>({lat:r[0],lng:r[1],ele:r[2],t:t0+i*300e3}));})();
 
+
+/* ---------- 輕快配樂（WebAudio 程序生成，無外部音樂檔、無版權問題） ----------
+   明亮 C 大調：木琴感旋律 + 和弦琶音 + 輕低音 + 沙鈴，112 BPM 四小節循環
+   (C–G–Am–F)，配合 30–50 秒飛行，開場漸入、結尾漸出。
+   圖：voices → musicBus → fadeGain(漸入漸出) → muteGain(靜音開關)
+       → 喇叭；輸出影片時 muteGain 另接 MediaStreamDestination 混進影片。 */
+let audioCtx=null,musicBus=null,fadeGain=null,muteGain=null,noiseBuf=null;
+let musicOn=true,musicTimer=null,musicStep=0,musicNextT=0,musicEndT=0,mediaDest=null;
+const MUSIC_BPM=112,STEP_SEC=60/MUSIC_BPM/2; /* 八分音符 */
+const CHORDS=[ /* root=低音根音, tones=琶音和弦音, mel=旋律(0=休止) */
+ {root:48,tones:[60,64,67],mel:[76,0,79,81,79,0,76,74]},
+ {root:43,tones:[59,62,67],mel:[74,0,79,81,79,76,0,74]},
+ {root:45,tones:[57,60,64],mel:[76,0,81,84,81,79,76,0]},
+ {root:41,tones:[57,60,65],mel:[81,79,77,76,74,0,76,0]}];
+const mf=m=>440*Math.pow(2,(m-69)/12);
+function ensureAudio(){
+ if(!audioCtx){
+  const AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC)return null;
+  audioCtx=new AC();
+  musicBus=audioCtx.createGain();musicBus.gain.value=0.9;
+  fadeGain=audioCtx.createGain();fadeGain.gain.value=0;
+  muteGain=audioCtx.createGain();muteGain.gain.value=musicOn?1:0;
+  musicBus.connect(fadeGain);fadeGain.connect(muteGain);muteGain.connect(audioCtx.destination);
+  noiseBuf=audioCtx.createBuffer(1,audioCtx.sampleRate*0.5,audioCtx.sampleRate);
+  const d=noiseBuf.getChannelData(0);
+  for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;}
+ if(audioCtx.state==='suspended')audioCtx.resume().catch(()=>{});
+ return audioCtx;}
+function voice(freq,t,peak,decay,type){
+ const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+ o.type=type||'sine';o.frequency.value=freq;
+ g.gain.setValueAtTime(0.0001,t);
+ g.gain.exponentialRampToValueAtTime(peak,t+0.008);
+ g.gain.exponentialRampToValueAtTime(0.0001,t+decay);
+ o.connect(g);g.connect(musicBus);o.start(t);o.stop(t+decay+0.05);}
+function marimba(midi,t,peak){ /* 木琴/鋼琴感：基音+高八度泛音快速衰減 */
+ voice(mf(midi),t,peak,0.42,'sine');
+ voice(mf(midi)*4,t,peak*0.18,0.12,'sine');
+ voice(mf(midi)*2,t,peak*0.25,0.2,'triangle');}
+function bassNote(midi,t){voice(mf(midi),t,0.20,0.55,'triangle');
+ voice(mf(midi)*2,t,0.05,0.3,'sine');}
+function shaker(t,peak){
+ const src=audioCtx.createBufferSource();src.buffer=noiseBuf;
+ const f=audioCtx.createBiquadFilter();f.type='highpass';f.frequency.value=6500;
+ const g=audioCtx.createGain();
+ g.gain.setValueAtTime(peak,t);g.gain.exponentialRampToValueAtTime(0.0001,t+0.07);
+ src.connect(f);f.connect(g);g.connect(musicBus);src.start(t);src.stop(t+0.09);}
+function scheduleStep(step,t){
+ const bar=CHORDS[Math.floor(step/8)%4],s8=step%8;
+ if(bar.mel[s8])marimba(bar.mel[s8],t,0.30);
+ marimba(bar.tones[s8%3]+12,t,0.07); /* 和弦琶音墊底 */
+ if(s8===0)bassNote(bar.root,t);
+ if(s8===4)bassNote(bar.root+7,t);
+ if(s8===6)bassNote(bar.root+12,t);
+ if(s8%2===1)shaker(t,0.05);else if(s8%4===2)shaker(t,0.025);}
+function startMusic(durSec){
+ if(!ensureAudio())return false;
+ stopMusicTimer();
+ const t0=audioCtx.currentTime+0.06;
+ musicStep=0;musicNextT=t0;musicEndT=t0+Math.max(durSec,4);
+ const g=fadeGain.gain,target=0.55;
+ g.cancelScheduledValues(t0);
+ g.setValueAtTime(0.0001,t0);
+ g.exponentialRampToValueAtTime(target,t0+1.5);
+ g.setValueAtTime(target,Math.max(t0+1.5,musicEndT-2.5));
+ g.exponentialRampToValueAtTime(0.0001,musicEndT);
+ const tick=()=>{
+  while(musicNextT<audioCtx.currentTime+0.35&&musicNextT<musicEndT-0.1){
+   scheduleStep(musicStep,musicNextT);musicStep++;musicNextT+=STEP_SEC;}};
+ tick();musicTimer=setInterval(tick,110);
+ if(audioCtx.state!=='running')
+  audioCtx.resume().then(()=>{if(audioCtx.state!=='running'&&musicOn)
+   showToast('🎵 點右邊 🎵 按鈕開啟飛行音樂',4000);}).catch(()=>{});
+ return true;}
+function stopMusicTimer(){if(musicTimer){clearInterval(musicTimer);musicTimer=null;}}
+function stopMusic(fadeSec){
+ stopMusicTimer();
+ if(!audioCtx||!fadeGain)return;
+ const t=audioCtx.currentTime,g=fadeGain.gain;
+ g.cancelScheduledValues(t);
+ g.setTargetAtTime(0.0001,t,Math.max(fadeSec||0.25,0.05)/3);}
+function playChime(){ /* 照片點小鈴聲 */
+ if(!audioCtx||audioCtx.state!=='running'||!musicTimer)return;
+ const t=audioCtx.currentTime+0.02;
+ [88,93,100].forEach((m,i)=>{voice(mf(m),t+i*0.09,0.14,0.9,'sine');
+  voice(mf(m)*3,t+i*0.09,0.03,0.4,'sine');});}
+$('music').onclick=()=>{
+ musicOn=!musicOn;
+ $('music').classList.toggle('on',musicOn);
+ $('musicIc').textContent=musicOn?'🎵':'🔇';
+ if(ensureAudio()){ /* 手勢觸發 resume（iOS 要求） */
+  const t=audioCtx.currentTime;
+  muteGain.gain.cancelScheduledValues(t);
+  muteGain.gain.setTargetAtTime(musicOn?1:0.0001,t,0.08);}
+ showToast(musicOn?'🎵 飛行音樂開':'🔇 飛行音樂關',2500);};
+
 /* ---------- 老鷹盤旋飛行 + 影片輸出 ---------- */
 let playing=false,playRAF=null,playSpeed=1;
 const playBtn=$('play'),playIc=$('playIc');
@@ -374,8 +572,8 @@ function drawComposite(cv){
   ctx.beginPath();ctx.arc(q.x,q.y,11,0,7);ctx.fillStyle='#e66e00';ctx.fill();
   ctx.lineWidth=3;ctx.strokeStyle='#fff';ctx.stroke();});
  if(st.cur){const q=proj(st.cur.lat,st.cur.lng);
-  ctx.font='44px sans-serif';ctx.textAlign='center';
-  ctx.fillText('🚶',q.x,q.y-6);}
+  const leanV=Math.max(-18,Math.min(18,Math.atan(hiker.slope||0)*180/Math.PI));
+  drawHiker(ctx,q.x,q.y+6,hikerSize()*2.1,relAngle(),hiker.phase,leanV,true);}
  /* HUD */
  ctx.textAlign='left';
  rr(ctx,24,24,330,150,20);ctx.fillStyle='rgba(0,0,0,.48)';ctx.fill();
@@ -418,22 +616,28 @@ function drawComposite(cv){
  ctx.fillStyle='#ffd23f';ctx.fillRect(0,0,W*st.progress,8);
  ctx.fillStyle='rgba(255,255,255,.75)';ctx.font='18px sans-serif';
  ctx.fillText('Esri World Imagery｜AWS Terrain Tiles｜僅供地形參考，非登山導航',24,H-22);}
-function pickMime(){
+function pickMime(hasAudio){
  if(!window.MediaRecorder)return null;
- const list=['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4',
-  'video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'];
+ const list=hasAudio?
+  ['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4',
+   'video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm']:
+  ['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4',
+   'video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'];
  for(const m of list)try{if(MediaRecorder.isTypeSupported(m))return m;}catch(_){}
  return null;}
-function startRecorder(cv){
- const mime=pickMime();
+function startRecorder(cv,audioStream){
+ const mime=pickMime(!!audioStream);
  if(!mime||!cv.captureStream)return false;
  try{
-  recorder=new MediaRecorder(cv.captureStream(30),
-   {mimeType:mime,videoBitsPerSecond:10000000});
+  const tracks=[...cv.captureStream(30).getVideoTracks()];
+  if(audioStream)tracks.push(...audioStream.getAudioTracks());
+  recorder=new MediaRecorder(new MediaStream(tracks),
+   {mimeType:mime,videoBitsPerSecond:10000000,audioBitsPerSecond:128000});
  }catch(_){return false;}
  recChunks=[];exportDiscard=false;
  recorder.ondataavailable=e=>{if(e.data&&e.data.size)recChunks.push(e.data);};
  recorder.onstop=()=>{
+  if(mediaDest){try{muteGain.disconnect(mediaDest);}catch(_){}mediaDest=null;}
   const discard=exportDiscard;recorder=null;exporting=false;
   if(discard||!recChunks.length){showToast('⏹️ 已取消錄製',4000);return;}
   const ext=mime.includes('mp4')?'mp4':'webm';
@@ -450,6 +654,7 @@ function cancelExport(){
  if(recorder&&recorder.state!=='inactive')recorder.stop();
  stopPlay('⏹️ 已取消錄製');}
 function stopPlay(msg){
+ stopMusic(0.6);
  if(playRAF)cancelAnimationFrame(playRAF);playRAF=null;playing=false;
  playBtn.classList.remove('on');playIc.textContent='▶️';
  $('photoCard').style.display='none';
@@ -471,10 +676,19 @@ function startFlight(pts,tag,record){
   cv=document.createElement('canvas');cv.width=720;cv.height=1280;
   flightState={pts,cum,total,tag,dist:0,elapsed:0,ele:pts[0].ele,progress:0,cur:pts[0],photo:null};
   drawComposite(cv);
-  if(!startRecorder(cv)){
+  let audioStream=null;
+  if(musicOn){
+   if(ensureAudio()&&audioCtx.createMediaStreamDestination){
+    try{mediaDest=audioCtx.createMediaStreamDestination();
+     muteGain.connect(mediaDest);audioStream=mediaDest.stream;}
+    catch(_){mediaDest=null;}}
+   if(!audioStream)showToast('⚠️ 此瀏覽器不支援影片混音，輸出無聲版',6000);}
+  if(!startRecorder(cv,audioStream)){
+   if(mediaDest){try{muteGain.disconnect(mediaDest);}catch(_){}mediaDest=null;}
    showToast('⚠️ 此瀏覽器不支援錄製影片，請用 Safari 或 Chrome 開啟（LINE 內建瀏覽器常不支援）',7000);
    record=false;cv=null;}}
  playing=true;follow=false;playBtn.classList.add('on');playIc.textContent='⏹️';
+ if(musicOn)startMusic(durMs/1000); /* 預覽與輸出同步播，輸出另混進影片 */
  showHud(tag);drawRoute(pts,[]);
  if(record)setFlow('exporting','⏹ 取消錄製',null);
  else setFlow('preview',`🎬 輸出影片（約 ${Math.round(durSec)} 秒）`,'⏹ 停止預覽');
@@ -495,7 +709,7 @@ function startFlight(pts,tag,record){
   /* 照片點：靠近時跳出照片、鏡頭微靠近，不停下時間軸 */
   for(const m of marks){if(pts===DEMO||!m.photo||shownPhotos.has(m))continue;
    if(Math.abs(m.t-cur.t)<tSpan*0.02+15000){shownPhotos.add(m);
-    activePhoto=m;photoUntil=now+3000;
+    activePhoto=m;photoUntil=now+3000;playChime();
     if(!record)showPhotoCard(m.photo,`📷 ${fmtTime(m.t)}`,3000);break;}}
   const photoOn=activePhoto&&now<photoUntil;
   if(!photoOn)activePhoto=null;
@@ -511,7 +725,11 @@ function startFlight(pts,tag,record){
    const diff=((tBearing-sm.bearing+540)%360)-180;
    sm.bearing=(sm.bearing+diff*0.05+360)%360;}
   map.jumpTo({center:[sm.lng,sm.lat],zoom:sm.zoom,pitch:sm.pitch,bearing:sm.bearing});
-  setPerson(cur.lat,cur.lng);
+  const ahead2=interpAt(pts,cum,Math.min(d+30,total));
+  const segD=Math.max(haversine(cur,ahead2),1);
+  setPerson(cur.lat,cur.lng,{bearing:bearingOf(cur,ahead2),
+   speed:total/durSec*(record?1:playSpeed),moving:true,
+   slope:(cur.ele!=null&&ahead2.ele!=null)?(ahead2.ele-cur.ele)/segD:0});
   drawRoute(pts,pts.slice(0,cur.i+1).concat([{lat:cur.lat,lng:cur.lng}]));
   updateHud(d,tSpan*p,cur.ele);drawProfile(pts,cum,d);
   flightState={pts,cum,total,tag,dist:d,elapsed:tSpan*p,ele:cur.ele,
@@ -555,7 +773,8 @@ function onOrientation(e){
  if(smoothedHeading==null)smoothedHeading=h;
  else{let diff=((h-smoothedHeading+540)%360)-180;
   smoothedHeading=((smoothedHeading+diff*0.15)%360+360)%360;}
- if(compassOn&&!playing)map.setBearing(smoothedHeading);}
+ if(compassOn&&!playing){map.setBearing(smoothedHeading);
+  if(Date.now()-hiker.lastMoveT>2500)hiker.travelBearing=smoothedHeading;}}
 function setCompass(msg){
  compassOn=false;smoothedHeading=null;clearTimeout(compassTimer);
  compassBtn.classList.remove('on');
