@@ -156,6 +156,28 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
   box-shadow:0 14px 30px rgba(0,0,0,.25);font-size:15px}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 
+/* clickable cards & real examples */
+a.card{display:block;text-decoration:none;color:inherit;position:relative;transition:transform .15s,box-shadow .15s,border-color .15s}
+a.card::after{content:"→";position:absolute;top:18px;right:18px;width:32px;height:32px;border-radius:50%;
+  background:#eef7f1;color:var(--line-dark);font-weight:900;display:grid;place-items:center;font-size:17px}
+a.card:hover,.zone-card:hover,.tutorial-link:hover{transform:translateY(-3px);box-shadow:0 20px 40px rgba(12,59,36,.16);border-color:#9fd8b4}
+a.card:active,.zone-card:active,.tutorial-link:active{transform:scale(.985)}
+a.card:focus-visible,.zone-card:focus-visible,.tutorial-link:focus-visible,a.feature-wide:focus-visible{outline:3px solid var(--line-green);outline-offset:3px}
+.zone-card,.tutorial-link{transition:transform .15s,box-shadow .15s,border-color .15s}
+a.feature-wide{text-decoration:none;transition:transform .15s,box-shadow .15s}
+a.feature-wide:hover{transform:translateY(-3px);box-shadow:0 26px 52px rgba(12,59,36,.38)}
+a.feature-wide:active{transform:scale(.99)}
+.example{margin-top:14px;background:#f2faf4;border:1.5px solid #cfe8d8;border-radius:16px;padding:14px 16px}
+.example .ex-tag{display:inline-block;background:var(--line-green);color:#fff;font-weight:900;font-size:12px;
+  letter-spacing:.06em;border-radius:999px;padding:3px 11px;margin-bottom:8px}
+.example .ex-big{display:block;font-size:clamp(19px,5vw,23px);font-weight:900;color:var(--deep);line-height:1.35}
+.example .ex-sub{display:block;margin-top:4px;font-size:13.5px;font-weight:700;color:var(--muted)}
+.feature-wide .example{background:rgba(255,255,255,.10);border-color:rgba(134,239,172,.4)}
+.feature-wide .example .ex-big{color:#fff}
+.feature-wide .example .ex-sub{color:#a7d8ba}
+.go-hint{display:inline-block;margin-top:14px;font-weight:900;color:var(--line-dark);font-size:14.5px}
+.feature-wide .go-hint{color:#86efac}
+
 @media(min-width:760px){
   .hero-inner{grid-template-columns:1.05fr .95fr;align-items:center;padding:54px 0 44px}
   .zones{grid-template-columns:repeat(3,1fr)}
@@ -255,7 +277,7 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
     <p class="caption">以上為阿布吉實際生成的貼圖成品（照片主角）</p>
 
     <div class="cards" style="margin-top:22px">
-      <article class="card">
+      <a class="card" href="stickers.html" aria-label="做貼圖教學">
         <div class="ico bg-pink" aria-hidden="true">🎨</div>
         <h3>做貼圖</h3>
         <p>引導式按鈕操作，少打字。用自己的照片當主角，保留本人臉型與五官；也可以選卡通角色主角。</p>
@@ -266,10 +288,11 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
           <li>最近用過的照片會留著，下次直接挑</li>
         </ul>
         <span class="how">怎麼用：點圖文選單「🎨 做貼圖」跟著選</span>
-      </article>
+      <span class="go-hint">點我看教學 →</span>
+      </a>
 
 
-      <article class="card">
+      <a class="card" href="stickers.html" aria-label="我的貼圖教學">
         <div class="ico bg-violet" aria-hidden="true">🖼️</div>
         <h3>我的貼圖</h3>
         <p>剛生成的一組 12 張都在這裡。點圖片看大圖，喜歡的按「入選」，不喜歡的直接剔除。</p>
@@ -279,9 +302,10 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
           <li>刪除就是真的刪，不留回收區</li>
         </ul>
         <span class="how">怎麼用：點「🖼️ 我的貼圖」挑圖</span>
-      </article>
+      <span class="go-hint">點我看教學 →</span>
+      </a>
 
-      <article class="card">
+      <a class="card" href="stickers.html" aria-label="打包上架教學">
         <div class="ico bg-amber" aria-hidden="true">📦</div>
         <h3>打包上架</h3>
         <p>入選滿 40 張後，阿布吉引導你選主圖與標籤，自動打包成符合 LINE 規格的 zip 檔。</p>
@@ -292,9 +316,10 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
         </ul>
         <div class="note">上架審核由 LINE 決定，阿布吉負責把檔案規格準備好；不會下載或上傳，可以傳訊息給 LINE ID：johnyarcher 協助。</div>
         <span class="how">怎麼用：點「📦 打包區」湊滿 40 張</span>
-      </article>
+      <span class="go-hint">點我看教學 →</span>
+      </a>
 
-      <article class="card">
+      <a class="card" href="stickers.html" aria-label="扭蛋機教學">
         <div class="ico bg-rose" aria-hidden="true">🎰</div>
         <h3>扭蛋機</h3>
         <p>把自己做的貼圖捐出來當獎品，也能抽別人捐的貼圖，抽到的進收藏，可入選打包。</p>
@@ -305,10 +330,11 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
         </ul>
         <div class="note">扭蛋是限定期間活動，不定期開放；沒開放時按鈕不會出現，屬正常現象。</div>
         <span class="how">怎麼用：活動開放時點「🎰 扭蛋機」</span>
-      </article>
+      <span class="go-hint">點我看教學 →</span>
+      </a>
     </div>
 
-    <a class="tutorial-link" href="stickers.html" target="_blank" rel="noopener">
+    <a class="tutorial-link" href="stickers.html">
       <div><b>做貼圖完整教學</b><span>手機、電腦到打包下載，一步一步圖文說明</span></div>
       <span class="go">看教學 →</span>
     </a>
@@ -319,14 +345,15 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
     <div class="sec-head">
       <span class="sec-tag tag-green">生活助手</span>
       <h2>傳個位置，生活大小事有答案</h2>
-      <p>七大功能都在圖文選單與快速按鈕裡。需要位置的功能，傳送你的位置後，阿布吉回你附近的清單卡片，價格、距離都大字標示，點一下就能導航。除標示「實際畫面」外，以下卡片為功能說明示意。</p>
+      <p>七大功能都在圖文選單與快速按鈕裡。需要位置的功能，傳送你的位置後，阿布吉回你附近的清單卡片，價格、距離都大字標示，點一下就能導航。下面每張卡都放真實實例，點卡片或圖示就直接跳到生活教學的對應章節。</p>
     </div>
 
     <div class="cards">
-      <article class="card">
+      <a class="card" href="life.html#stock" aria-label="找股票教學">
         <div class="ico bg-green" aria-hidden="true">📈</div>
         <h3>找股票</h3>
         <p>每天優選 10 檔台灣電子股，用營收、獲利、法人、技術、估值五個面向評分，前 2 名金色優選卡。</p>
+        <div class="example"><span class="ex-tag">實例 · 2026-12-24</span><span class="ex-big">台積電 2330 收盤 2,120 元</span><span class="ex-sub">優選卡會顯示收盤價與評分徽章，非投資建議</span></div>
         <ul>
           <li>評分大字徽章，關鍵四項一眼看懂</li>
           <li>詳細分析 10 張卡＋相關新聞判讀</li>
@@ -334,12 +361,14 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
         </ul>
         <div class="note">評分是資料整理參考，不是投資建議；買賣前請自行判斷，盈虧自負。</div>
         <span class="how">怎麼用：點「找股票」看今日優選</span>
-      </article>
+      <span class="go-hint">點我看教學 →</span>
+      </a>
 
-      <article class="card">
+      <a class="card" href="life.html#parking" aria-label="找停車位教學">
         <div class="ico bg-sky" aria-hidden="true">🅿️</div>
         <h3>找停車位</h3>
         <p>傳位置回最近 10 個停車場，剩餘車位、距離、導航一次到位，價格大字加粗不怕看錯。</p>
+        <div class="example"><span class="ex-tag">實例 · 北屯文心路停車場</span><span class="ex-big">平日 30 元／半小時</span><span class="ex-sub">12 小時最高 120 元，價格大字標示</span></div>
         <ul>
           <li>有位／未知／滿位如實標示，未知不假裝有位</li>
           <li>當日最高收費提醒，避開累計高價場</li>
@@ -347,12 +376,14 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
         </ul>
         <div class="note">剩餘車位與價格以現場公告為準；超商未標廁所／ATM 不代表一定沒有。</div>
         <span class="how">怎麼用：點「找停車位」→ 傳送位置</span>
-      </article>
+      <span class="go-hint">點我看教學 →</span>
+      </a>
 
-      <article class="card">
+      <a class="card" href="life.html#spots" aria-label="找景點教學">
         <div class="ico bg-teal" aria-hidden="true">🏞️</div>
         <h3>找景點</h3>
         <p>傳位置回附近美食 10 個＋景點 10 個，照片、距離大字、導航，優選附推薦理由。</p>
+        <div class="example"><span class="ex-tag">實例 · 台中</span><span class="ex-big">臺中國家歌劇院、逢甲夜市</span><span class="ex-sub">傳位置後，附近景點與美食就這樣列給你</span></div>
         <ul>
           <li>品質過濾：排除小公園、里民中心、連鎖速食飲料</li>
           <li>夜市、老街也會一起找</li>
@@ -360,12 +391,14 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
         </ul>
         <div class="note">距離為直線距離，實際路程會更長；營業時間請出發前再確認。</div>
         <span class="how">怎麼用：點「找景點」→ 傳送位置</span>
-      </article>
+      <span class="go-hint">點我看教學 →</span>
+      </a>
 
-      <article class="card">
+      <a class="card" href="life.html#garbage" aria-label="垃圾車教學">
         <div class="ico bg-amber" aria-hidden="true">🚛</div>
         <h3>垃圾車</h3>
         <p>輸入住址，查你家附近的垃圾車班表與停靠點，不用再站在路邊等音樂聲。</p>
+        <div class="example"><span class="ex-tag">實例 · 北屯后庄路</span><span class="ex-big">垃圾車 14:07–14:13</span><span class="ex-sub">班表時段直接查，不用站在路邊等</span></div>
         <ul>
           <li>全台班表查詢，住址存好下次直接看</li>
           <li>台中、新北支援即時 GPS 位置</li>
@@ -373,12 +406,14 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
         </ul>
         <div class="note">班表與即時位置來自公開資料，颱風、假日等異動以地方政府公告為準。</div>
         <span class="how">怎麼用：點「垃圾車」→ 輸入住址</span>
-      </article>
+      <span class="go-hint">點我看教學 →</span>
+      </a>
 
-      <article class="card">
+      <a class="card" href="life.html#foreclosure" aria-label="法拍屋教學">
         <div class="ico bg-orange" aria-hidden="true">🏠</div>
         <h3>法拍屋</h3>
         <p>傳位置依縣市回預計開拍的法拍物件，底價、坪數、坪單價大字標示，附法院案件公告連結。</p>
+        <div class="example"><span class="ex-tag">實例 · 太平區</span><span class="ex-big">45.3 坪 · 底價 871.1 萬</span><span class="ex-sub">以法院公告為準，投標前自行查證</span></div>
         <ul>
           <li>篩選 2–4 拍、點交、全部產權物件</li>
           <li>沒有底價或坪數的物件不呈現，不亂猜</li>
@@ -386,15 +421,17 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
         </ul>
         <div class="note">一切以法院公告為準；成交參考為實價登錄資料，不是法拍成交證明，投標前務必自行查證。</div>
         <span class="how">怎麼用：點「法拍屋」→ 傳送位置</span>
-      </article>
+      <span class="go-hint">點我看教學 →</span>
+      </a>
 
     </div>
 
-    <div class="feature-wide" style="margin-top:16px">
+    <a class="feature-wide" style="margin-top:16px" href="life.html#hiking" aria-label="3D 登山地圖教學">
       <div>
         <span class="sec-tag" style="background:rgba(74,222,128,.2);color:#86efac">生活助手 ・ 主打</span>
         <h3>⛰️ 3D 登山地圖</h3>
         <p>把你的健行變成一支飛行影片。按「開始記錄」就自動記路線，結束後自動生成 30–50 秒的 3D 飛行，10 種運鏡隨機洗牌不重複，還有配樂、結尾數據卡與評價徽章，一鍵分享。</p>
+        <div class="example"><span class="ex-tag">實例 · 2026-12-25 大坑健行</span><span class="ex-big">8.56 km · 爬升 542 m</span><span class="ex-sub">🔥 燃脂達人，旁邊就是那次的實際截圖</span></div>
         <ul style="margin:14px 0 0;padding:0;list-style:none;display:grid;gap:7px">
           <li>只按開始／結束，記錄、飛行、輸出全自動</li>
           <li>跳出 LINE 做別的事，回來自動恢復記錄</li>
@@ -402,7 +439,7 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
           <li>可輸出影片，也可產生分享連結</li>
         </ul>
         <div class="note">離開 LINE 期間網頁無法蒐集 GPS，那段路線會以直線連接並如實提示；地圖僅供地形參考，非登山導航，登山請攜帶離線地圖與裝備。</div>
-        <span class="how" style="background:rgba(255,255,255,.14);color:#fff">怎麼用：點「⛰️ 3D登山地圖」→ 開始記錄</span>
+        <span class="how" style="background:rgba(255,255,255,.14);color:#fff">怎麼用：點「⛰️ 3D登山地圖」→ 開始記錄</span><br><span class="go-hint">點我看教學 →</span>
       </div>
       <div class="shots">
         <figure>
@@ -414,13 +451,14 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
           <figcaption>實際畫面：結尾數據卡</figcaption>
         </figure>
       </div>
-    </div>
+    </a>
 
     <div class="cards" style="margin-top:16px">
-      <article class="card">
+      <a class="card" href="life.html#movie" aria-label="電影情報站教學">
         <div class="ico bg-violet" aria-hidden="true">🎬</div>
         <h3>電影情報站</h3>
         <p>票房排行榜＋附近電影院。傳位置找最近 10 間影院，附官方售票連結與導航。</p>
+        <div class="example"><span class="ex-tag">實例 · 截至 2026-12-20</span><span class="ex-big">《陽光女子合唱團》累計票房約 7 億 7,530 萬</span><span class="ex-sub">累計票房，非當週票房</span></div>
         <ul>
           <li>票房 TOP10 大字呈現</li>
           <li>每張影院卡附全國近期熱播 3 部</li>
@@ -428,10 +466,11 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
         </ul>
         <div class="note">票房為 2016 年以來累計排行、約每週更新，不是當週票房；熱播片單為全國資訊，不代表該影院有場次，場次座位請點官方連結確認。</div>
         <span class="how">怎麼用：點「🎬 電影情報站」</span>
-      </article>
+      <span class="go-hint">點我看教學 →</span>
+      </a>
     </div>
 
-    <a class="tutorial-link" href="life.html" rel="noopener">
+    <a class="tutorial-link" href="life.html">
       <div><b>生活助手完整教學</b><span>七大功能怎麼進去、怎麼用、看到什麼，一次看懂</span></div>
       <span class="go">看教學 →</span>
     </a>
@@ -446,28 +485,28 @@ footer p{font-size:14.5px;margin-top:10px;max-width:38em}
     </div>
 
     <div class="cards cols3">
-      <article class="card"><div class="ico bg-rose" aria-hidden="true">🔥</div><h3>熱門影片</h3><p>頻道最受歡迎的影片先看這裡，不知道從哪支開始就點它。</p></article>
-      <article class="card"><div class="ico bg-sky" aria-hidden="true">✈️</div><h3>愛旅行</h3><p>國內外旅行紀錄，跟著阿布吉的鏡頭先走一遍，再規劃自己的行程。</p></article>
-      <article class="card"><div class="ico bg-green" aria-hidden="true">🏕️</div><h3>露營趣</h3><p>營地、裝備與戶外生活，露營新手老手都找得到靈感。</p></article>
-      <article class="card"><div class="ico bg-amber" aria-hidden="true">🔨</div><h3>居家改造</h3><p>自己動手改家裡，小空間也能住得舒服又有質感。</p></article>
-      <article class="card"><div class="ico bg-orange" aria-hidden="true">🍳</div><h3>學料理</h3><p>家常菜一步一步跟著做，廚房新手也不怕失敗。</p></article>
-      <article class="card"><div class="ico bg-violet" aria-hidden="true">🎓</div><h3>小教室</h3><p>生活小知識與實用技巧，短短一支學一招。</p></article>
+      <a class="card" href="https://line.me/R/ti/p/@601utkfi" target="_blank" rel="noopener" aria-label="到 LINE 看熱門影片"><div class="ico bg-rose" aria-hidden="true">🔥</div><h3>熱門影片</h3><p>頻道最受歡迎的影片先看這裡，不知道從哪支開始就點它。</p></a>
+      <a class="card" href="https://line.me/R/ti/p/@601utkfi" target="_blank" rel="noopener" aria-label="到 LINE 看愛旅行"><div class="ico bg-sky" aria-hidden="true">✈️</div><h3>愛旅行</h3><p>國內外旅行紀錄，跟著阿布吉的鏡頭先走一遍，再規劃自己的行程。</p></a>
+      <a class="card" href="https://line.me/R/ti/p/@601utkfi" target="_blank" rel="noopener" aria-label="到 LINE 看露營趣"><div class="ico bg-green" aria-hidden="true">🏕️</div><h3>露營趣</h3><p>營地、裝備與戶外生活，露營新手老手都找得到靈感。</p></a>
+      <a class="card" href="https://line.me/R/ti/p/@601utkfi" target="_blank" rel="noopener" aria-label="到 LINE 看居家改造"><div class="ico bg-amber" aria-hidden="true">🔨</div><h3>居家改造</h3><p>自己動手改家裡，小空間也能住得舒服又有質感。</p></a>
+      <a class="card" href="https://line.me/R/ti/p/@601utkfi" target="_blank" rel="noopener" aria-label="到 LINE 看學料理"><div class="ico bg-orange" aria-hidden="true">🍳</div><h3>學料理</h3><p>家常菜一步一步跟著做，廚房新手也不怕失敗。</p></a>
+      <a class="card" href="https://line.me/R/ti/p/@601utkfi" target="_blank" rel="noopener" aria-label="到 LINE 看小教室"><div class="ico bg-violet" aria-hidden="true">🎓</div><h3>小教室</h3><p>生活小知識與實用技巧，短短一支學一招。</p></a>
     </div>
 
     <div class="cards" style="margin-top:14px">
-      <article class="card">
+      <a class="card" href="https://line.me/R/ti/p/@601utkfi" target="_blank" rel="noopener" aria-label="到 LINE 看Coupon 優惠券">
         <div class="ico bg-pink" aria-hidden="true">🎟️</div>
         <h3>Coupon 優惠券</h3>
         <p>阿布吉的優惠券錢包：點開看 QR Code，出示就能使用；用完的券可以標記刪除，錢包保持乾淨。</p>
         <span class="how">怎麼用：點「🎟️ Coupon」開啟錢包</span>
-      </article>
-      <article class="card">
+      </a>
+      <a class="card" href="https://line.me/R/ti/p/@601utkfi" target="_blank" rel="noopener" aria-label="到 LINE 看不知道按哪個？直接打字問">
         <div class="ico bg-teal" aria-hidden="true">💬</div>
         <h3>不知道按哪個？直接打字問</h3>
         <p>在聊天室打字，阿布吉的 AI 客服會用繁體中文簡短回答，並引導你到對應的功能按鈕，不用背指令。</p>
         <div class="note">AI 回答僅供參考，功能與價格以實際畫面為準；阿布吉不會向你索取密碼。</div>
         <span class="how">怎麼用：直接在聊天室輸入問題</span>
-      </article>
+      </a>
     </div>
   </section>
 
