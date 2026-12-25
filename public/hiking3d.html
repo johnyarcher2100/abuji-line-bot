@@ -34,6 +34,9 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 #mainBtn.rec{background:rgba(200,30,30,.95)}
 #mainBtn.export{background:rgba(230,110,0,.95)}
 #photoBtn{display:none;border:none;border-radius:999px;padding:15px 22px;font-size:17px;font-weight:800;color:#fff;background:rgba(230,110,0,.95);box-shadow:0 4px 16px rgba(0,0,0,.4);cursor:pointer}
+#shareRow{display:none;gap:10px}
+.shareBtn{border:none;border-radius:999px;padding:12px 22px;font-size:16px;font-weight:800;color:#fff;background:rgba(27,107,58,.95);box-shadow:0 4px 16px rgba(0,0,0,.4);cursor:pointer}
+.shareBtn.link{background:rgba(230,110,0,.95)}
 #subBtn{border:none;border-radius:999px;padding:8px 18px;font-size:14px;font-weight:700;color:#fff;background:rgba(0,0,0,.55);cursor:pointer;backdrop-filter:blur(3px)}
 #recDot{display:none;color:#fff;background:rgba(200,30,30,.9);font-size:13px;font-weight:800;padding:4px 12px;border-radius:999px}
 .markpt{width:18px;height:18px;border-radius:50%;background:#e66e00;border:2px solid #fff;color:#fff;font-size:10px;font-weight:700;line-height:15px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer}
@@ -45,6 +48,7 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 <canvas id="profile" width="440" height="112" style="width:220px;height:56px"></canvas>
 <div id="btns">
  <button class="btn on" id="music" title="飛行音樂開關" aria-label="飛行音樂開關"><span class="ic" id="musicIc">🎵</span><span class="lb">音樂</span></button>
+ <button class="btn" id="dice" title="換一種運鏡" aria-label="換運鏡"><span class="ic">🎲</span><span class="lb">運鏡</span></button>
  <button class="btn" id="compass" title="朝向連動" aria-label="朝向連動"><span class="ic">🧭</span><span class="lb">朝向</span></button>
  <button class="btn" id="base" title="衛星圖/地圖切換" aria-label="底圖切換"><span class="ic" id="baseIc">🗺️</span><span class="lb">底圖</span></button>
  <button class="btn" id="rec" title="記錄軌跡" aria-label="記錄軌跡"><span class="ic" id="recIc">⏺️</span><span class="lb" id="recLb">記錄</span></button>
@@ -57,6 +61,7 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 <div id="photoCard"><img id="photoImg" alt="標註照片"><div class="cap" id="photoCap"></div></div>
 <div id="flow"><div id="recDot">🔴 錄製影片中 <span id="recPct">0%</span>（即時錄製，請勿切換 App）</div>
 <div id="flowRow"><button id="photoBtn">📷 照片點</button><button id="mainBtn">▶ 開始記錄</button></div>
+<div id="shareRow"><button class="shareBtn" id="shareBtn">📤 分享影片</button><button class="shareBtn link" id="linkBtn">🔗 產生連結</button></div>
 <button id="subBtn">🎬 示範飛行影片</button></div>
 <div id="toast"></div>
 <script>
@@ -523,17 +528,43 @@ function smoothstep(a,b,x){const f=clamp((x-a)/(b-a),0,1);return f*f*(3-2*f);}
 function flightDurationSec(totalM){return clamp(30+totalM/250,30,50);}
 /* 純運鏡參數：p=進度0..1, relEle=相對海拔0..1(谷0峰1), fitZoom=全景zoom
    開場全景拉近→盤旋跟隨(谷低飛zoom in/pitch高、峰拉高環繞zoom out)→結尾拉高全景 */
-function flightCam(p,relEle,fitZoom){
- let zoom,pitch,centroidMix,orbit;
- if(p<0.15){const f=smoothstep(0,0.15,p);
-  centroidMix=1-f;zoom=fitZoom+(14.8-fitZoom)*f;pitch=45+15*f;orbit=40*f;}
- else if(p>0.85){const f=smoothstep(0.85,1,p);
-  const bz=15.3-relEle*1.1,bp=68-relEle*16;
-  centroidMix=f;zoom=bz+(fitZoom-bz)*f;pitch=bp+(48-bp)*f;orbit=340+35*f;}
- else{const f=(p-0.15)/0.7;
-  centroidMix=0;zoom=15.3-relEle*1.1+Math.sin(f*Math.PI*4)*0.15;
-  pitch=68-relEle*16+Math.sin(f*Math.PI*4+1)*3;orbit=40+300*f;}
- return {zoom,pitch,centroidMix,orbit};}
+const CAM_STYLES=[
+ {name:'🦅 老鷹盤旋',mode:'orbit',orbitFrom:40,orbitTo:340,zoom:15.3,zoomEle:-1.1,pitch:68,pitchEle:-16,centroid:0,ahead:80},
+ {name:'🏃 貼地追蹤',mode:'travel',bOff:0,zoom:16.2,zoomEle:-0.4,pitch:72,pitchEle:-6,centroid:0,ahead:60},
+ {name:'🎥 側面平行跟拍',mode:'travel',bOff:-90,zoom:15.8,zoomEle:-0.5,pitch:64,pitchEle:-8,centroid:0,ahead:20},
+ {name:'🛰️ 高空俯瞰',mode:'orbit',orbitFrom:0,orbitTo:90,zoom:14.2,zoomEle:-0.3,pitch:28,pitchEle:-6,centroid:0.25,ahead:40},
+ {name:'🏞️ 山谷穿行',mode:'travel',bOff:0,zoom:16.4,zoomEle:-0.6,pitch:76,pitchEle:-8,centroid:0,ahead:140},
+ {name:'⛰️ 山峰環繞',mode:'orbit',orbitFrom:0,orbitTo:540,zoom:14.6,zoomEle:-0.4,pitch:55,pitchEle:-10,centroid:0.35,ahead:40},
+ {name:'🌄 拉遠揭示',mode:'orbit',orbitFrom:-30,orbitTo:150,zoom:14.4,zoomEle:-0.5,pitch:52,pitchEle:-8,centroid:0.3,ahead:40,reveal:true},
+ {name:'🐍 S形蛇行',mode:'snake',bOff:0,zoom:15.6,zoomEle:-0.6,pitch:66,pitchEle:-10,centroid:0,ahead:80},
+ {name:'🌀 螺旋上升',mode:'orbit',orbitFrom:0,orbitTo:720,zoom:16.0,zoomEle:-0.3,pitch:70,pitchEle:-6,centroid:0.1,ahead:60,spiral:true},
+ {name:'🎬 電影感慢推',mode:'travel',bOff:-25,zoom:15.0,zoomEle:-0.4,pitch:58,pitchEle:-8,centroid:0.05,ahead:70,push:true}];
+let camStyle=null; /* 本次飛行運鏡，預覽與輸出共用 */
+function pickCamStyle(exclude){
+ let i;do{i=Math.floor(Math.random()*CAM_STYLES.length);}
+ while(CAM_STYLES.length>1&&exclude!=null&&i===exclude);
+ return i;}
+function flightCam(p,relEle,fitZoom,styleIdx){
+ const st=CAM_STYLES[styleIdx==null?0:styleIdx];
+ const f=clamp((p-0.15)/0.7,0,1);
+ let zoom=st.zoom+st.zoomEle*relEle+Math.sin(f*Math.PI*4)*0.12;
+ let pitch=st.pitch+st.pitchEle*relEle+Math.sin(f*Math.PI*4+1)*2.5;
+ if(st.reveal)zoom+=Math.sin(f*Math.PI)*-1.1;      /* 中段拉遠看全景再回來 */
+ if(st.spiral){zoom+=(0.5-f)*1.8;pitch+=(0.5-f)*24;} /* 低處盤旋漸升 */
+ if(st.push)zoom+=(f-0.5)*1.1;                      /* 緩慢推近 */
+ let orbit=st.mode==='orbit'?st.orbitFrom+(st.orbitTo-st.orbitFrom)*f:0;
+ let centroidMix=st.centroid;
+ /* 開場全景拉近、結尾拉高收尾，與中段平滑銜接 */
+ if(p<0.15){const g=smoothstep(0,0.15,p);
+  centroidMix=centroidMix*g+(1-g);
+  zoom=fitZoom+(zoom-fitZoom)*g;pitch=45+(pitch-45)*g;
+  orbit=orbit*g+(st.mode==='orbit'?st.orbitFrom*(1-g):0);}
+ else if(p>0.85){const g=smoothstep(0.85,1,p);
+  centroidMix=centroidMix+(1-centroidMix)*g;
+  zoom=zoom+(fitZoom-zoom)*g;pitch=pitch+(48-pitch)*g;
+  if(st.mode==='orbit')orbit=orbit+35*g;}
+ return {zoom,pitch:clamp(pitch,15,80),centroidMix,orbit,
+  mode:st.mode,bOff:st.bOff||0,ahead:st.ahead,snakeF:f};}
 function fitZoomOf(pts){
  let mnLa=90,mxLa=-90,mnLo=180,mxLo=-180;
  pts.forEach(q=>{mnLa=Math.min(mnLa,q.lat);mxLa=Math.max(mxLa,q.lat);
@@ -545,7 +576,7 @@ function centroidOf(pts){
  return {lat:la/pts.length,lng:lo/pts.length};}
 
 /* 影片合成：HTML overlay 不會進 canvas，HUD/照片/小人全畫進合成 canvas 再錄 */
-let recorder=null,recChunks=[],exporting=false,exportDiscard=false;
+let recorder=null,recChunks=[],exporting=false,exportDiscard=false,lastVideo=null;
 let flightState=null; /* {pts,cum,total,tag,dist,elapsed,ele,progress,cur,photo} */
 const photoImgCache=new Map();
 function photoImage(mark){
@@ -632,7 +663,7 @@ function startRecorder(cv,audioStream){
   const tracks=[...cv.captureStream(30).getVideoTracks()];
   if(audioStream)tracks.push(...audioStream.getAudioTracks());
   recorder=new MediaRecorder(new MediaStream(tracks),
-   {mimeType:mime,videoBitsPerSecond:10000000,audioBitsPerSecond:128000});
+   {mimeType:mime,videoBitsPerSecond:6000000,audioBitsPerSecond:128000});
  }catch(_){return false;}
  recChunks=[];exportDiscard=false;
  recorder.ondataavailable=e=>{if(e.data&&e.data.size)recChunks.push(e.data);};
@@ -644,10 +675,9 @@ function startRecorder(cv,audioStream){
   const blob=new Blob(recChunks,{type:mime.split(';')[0]});
   const d=new Date(),p=n=>String(n).padStart(2,'0');
   const name=`hiking-flight-${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.${ext}`;
-  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;
-  document.body.appendChild(a);a.click();a.remove();
-  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
-  showToast(`🎬 影片已輸出 ${name}（${(blob.size/1048576).toFixed(1)} MB）`,7000);};
+  lastVideo={blob,name};
+  $('shareRow').style.display='flex';
+  showToast(`🎬 影片完成（${(blob.size/1048576).toFixed(1)} MB）：📤 分享或 🔗 產生連結`,8000);};
  recorder.start(1000);exporting=true;return true;}
 function cancelExport(){
  exportDiscard=true;
@@ -664,7 +694,9 @@ function stopPlay(msg){
  if(flowState==='preview'||flowState==='exporting')
   setFlow('done','▶ 開始記錄','🎬 再次輸出飛行影片');
  if(msg)showToast(msg,4500);}
-function startFlight(pts,tag,record){
+function startFlight(pts,tag,record,styleIdx){
+ if(styleIdx!=null)camStyle=styleIdx;
+ else if(!record||camStyle==null)camStyle=pickCamStyle(camStyle);
  const cum=cumDist(pts),total=cum[cum.length-1];
  if(total<10){showToast('路線太短，無法飛行',4000);return;}
  if(playing)stopPlay();
@@ -689,7 +721,8 @@ function startFlight(pts,tag,record){
    record=false;cv=null;}}
  playing=true;follow=false;playBtn.classList.add('on');playIc.textContent='⏹️';
  if(musicOn)startMusic(durMs/1000); /* 預覽與輸出同步播，輸出另混進影片 */
- showHud(tag);drawRoute(pts,[]);
+ showHud(tag+'｜'+CAM_STYLES[camStyle].name);drawRoute(pts,[]);
+ if(!record)showToast('🎲 本次運鏡：'+CAM_STYLES[camStyle].name+'（🎲 可換）',3500);
  if(record)setFlow('exporting','⏹ 取消錄製',null);
  else setFlow('preview',`🎬 輸出影片（約 ${Math.round(durSec)} 秒）`,'⏹ 停止預覽');
  const t0=pts[0].t,tSpan=Math.max(pts[pts.length-1].t-t0,1);
@@ -705,7 +738,7 @@ function startFlight(pts,tag,record){
   const p=clamp((now-start)/durMs,0,1),d=total*p;
   const cur=interpAt(pts,cum,d);
   const relEle=eleMx>eleMn&&cur.ele!=null?clamp((cur.ele-eleMn)/(eleMx-eleMn),0,1):0.5;
-  const cam=flightCam(p,relEle,fitZoom);
+  const cam=flightCam(p,relEle,fitZoom,camStyle);
   /* 照片點：靠近時跳出照片、鏡頭微靠近，不停下時間軸 */
   for(const m of marks){if(pts===DEMO||!m.photo||shownPhotos.has(m))continue;
    if(Math.abs(m.t-cur.t)<tSpan*0.02+15000){shownPhotos.add(m);
@@ -713,11 +746,14 @@ function startFlight(pts,tag,record){
     if(!record)showPhotoCard(m.photo,`📷 ${fmtTime(m.t)}`,3000);break;}}
   const photoOn=activePhoto&&now<photoUntil;
   if(!photoOn)activePhoto=null;
-  const ahead=interpAt(pts,cum,Math.min(d+80,total));
+  const ahead=interpAt(pts,cum,Math.min(d+cam.ahead,total));
   const tLat=ahead.lat+(centroid.lat-ahead.lat)*cam.centroidMix;
   const tLng=ahead.lng+(centroid.lng-ahead.lng)*cam.centroidMix;
   const tZoom=cam.zoom+(photoOn?0.5:0),tPitch=cam.pitch+(photoOn?4:0);
-  const tBearing=(baseBearing-20+cam.orbit)%360;
+  const travelB=bearingOf(cur,interpAt(pts,cum,Math.min(d+60,total)));
+  const tBearing=cam.mode==='orbit'?(baseBearing-20+cam.orbit)%360
+   :cam.mode==='snake'?(travelB+Math.sin(cam.snakeF*Math.PI*6)*50+360)%360
+   :(travelB+cam.bOff+360)%360;
   if(!sm)sm={lat:tLat,lng:tLng,zoom:tZoom,pitch:tPitch,bearing:tBearing};
   else{
    sm.lat+=(tLat-sm.lat)*0.055;sm.lng+=(tLng-sm.lng)*0.055;
@@ -756,6 +792,61 @@ playBtn.addEventListener('pointerdown',()=>{playLongPressed=false;
 playBtn.onclick=()=>{if(playLongPressed){playLongPressed=false;return;}
  if(exporting){cancelExport();return;}
  playing?stopPlay('⏹️ 已停止飛行'):startPlay();};
+
+
+/* ---------- 分享與產生連結 ---------- */
+function downloadVideo(){
+ if(!lastVideo)return;
+ const a=document.createElement('a');a.href=URL.createObjectURL(lastVideo.blob);
+ a.download=lastVideo.name;document.body.appendChild(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(a.href),30000);}
+$('shareBtn').onclick=async()=>{
+ if(!lastVideo){showToast('先輸出飛行影片',3500);return;}
+ const file=new File([lastVideo.blob],lastVideo.name,{type:lastVideo.blob.type});
+ if(navigator.canShare&&navigator.canShare({files:[file]})){
+  try{await navigator.share({files:[file],title:'🦅 我的飛行軌跡'});return;}
+  catch(e){if(e&&e.name==='AbortError')return;}}
+ downloadVideo();showToast('此瀏覽器不支援直接分享，已改為下載影片',5000);};
+$('linkBtn').onclick=async()=>{
+ if(!lastVideo){showToast('先輸出飛行影片',3500);return;}
+ const btn=$('linkBtn');btn.disabled=true;
+ try{
+  showToast('🔗 準備上傳…');
+  const ext=lastVideo.name.split('.').pop();
+  const r1=await fetch('/.netlify/functions/flight-upload',{method:'POST',
+   headers:{'content-type':'application/json'},
+   body:JSON.stringify({action:'prepare',ext,size:lastVideo.blob.size})});
+  const j1=await r1.json().catch(()=>({}));
+  if(!r1.ok)throw new Error(j1.error||('上傳準備失敗 '+r1.status));
+  await new Promise((resolve,reject)=>{
+   const xhr=new XMLHttpRequest();
+   xhr.open('PUT',j1.uploadUrl);
+   xhr.setRequestHeader('content-type',lastVideo.blob.type);
+   xhr.upload.onprogress=e=>{if(e.lengthComputable)
+    showToast(`⬆️ 上傳中 ${Math.round(e.loaded/e.total*100)}%`);};
+   xhr.onload=()=>(xhr.status>=200&&xhr.status<300)?resolve()
+    :reject(new Error('上傳失敗 '+xhr.status));
+   xhr.onerror=()=>reject(new Error('上傳連線失敗'));
+   xhr.send(lastVideo.blob);});
+  const r2=await fetch('/.netlify/functions/flight-upload',{method:'POST',
+   headers:{'content-type':'application/json'},
+   body:JSON.stringify({action:'sign',path:j1.path})});
+  const j2=await r2.json().catch(()=>({}));
+  if(!r2.ok||!j2.url)throw new Error(j2.error||'產生連結失敗');
+  let copied=false;
+  try{await navigator.clipboard.writeText(j2.url);copied=true;}catch(_){}
+  if(navigator.share){try{await navigator.share({title:'🦅 我的飛行軌跡',url:j2.url});}catch(_){}}
+  showToast(copied?'🔗 連結已複製，可貼給朋友（30 天有效）':'🔗 連結：'+j2.url,9000);
+ }catch(e){
+  showToast('⚠️ '+(e.message||'產生連結失敗')+'（需在正式頁操作）',7000);}
+ btn.disabled=false;};
+$('dice').onclick=()=>{
+ if(exporting){showToast('錄製中不能換運鏡',3000);return;}
+ if(playing&&lastFlight){
+  const next=pickCamStyle(camStyle);
+  startFlight(lastFlight.pts,lastFlight.tag,false,next);return;}
+ camStyle=pickCamStyle(camStyle);
+ showToast('🎲 下次飛行運鏡：'+CAM_STYLES[camStyle].name,3500);};
 
 /* ---------- 手機朝向連動 ---------- */
 let compassOn=false,smoothedHeading=null,compassTimer=null,compassEvent=null;
