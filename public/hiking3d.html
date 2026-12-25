@@ -50,6 +50,8 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 .endStat .k{font-size:11px;font-weight:700;opacity:.85;margin-top:2px}
 #endCompare{margin-top:10px;font-size:13px;font-weight:700;opacity:.95}
 #endDemo{display:none;margin-top:5px;font-size:11px;font-weight:700;color:#ffd23f;opacity:.9}
+#endShareBtn{pointer-events:auto;margin-top:11px;border:none;border-radius:999px;padding:12px 34px;font-size:17px;font-weight:900;color:#fff;background:linear-gradient(135deg,#1b6b3a,#2ea85c);box-shadow:0 4px 16px rgba(0,0,0,.45);cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+#endShareBtn:active{transform:scale(.96)}
 .markpt{width:18px;height:18px;border-radius:50%;background:#e66e00;border:2px solid #fff;color:#fff;font-size:10px;font-weight:700;line-height:15px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer}
 </style></head><body>
 <div id="map"></div>
@@ -76,7 +78,7 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 <button id="subBtn">🎬 示範飛行影片</button></div>
 <div id="endCard"><span id="endBadge"></span><div id="endRecord"></div>
 <div id="endComment"></div><div id="endGrid"></div>
-<div id="endCompare"></div><div id="endDemo">示範路線數據（依 Relive 影片重建近似）</div></div>
+<div id="endCompare"></div><div id="endDemo">示範路線數據</div><button id="endShareBtn">📤 分享</button></div>
 <div id="toast"></div>
 <script>
 const map=new maplibregl.Map({container:'map',preserveDrawingBuffer:true,center:[120.7846,24.1729],zoom:13.5,pitch:62,bearing:-20,maxPitch:80,
@@ -369,7 +371,7 @@ $('subBtn').onclick=()=>{
  if(flowState==='preview'){stopPlay('⏹️ 已停止預覽');return;}
  if(lastFlight)startFlight(lastFlight.pts,lastFlight.tag,true);
  else if(track.length>=2)startFlight(track,'🦅 我的飛行軌跡',true);
- else startFlight(DEMO,'🦅 示範飛行（依 Relive 影片重建近似路線，非原始 GPS）',false);};
+ else startFlight(DEMO,'🦅 示範飛行',false);};
 
 /* ---------- 標註與照片 ---------- */
 let marks=[];try{marks=JSON.parse(localStorage.getItem(MARKS_KEY)||'[]')
@@ -429,7 +431,7 @@ markBtn.onclick=()=>{
   addMark(p.coords.latitude,p.coords.longitude,p.coords.accuracy);},gpsError,
   {enableHighAccuracy:true,maximumAge:0,timeout:20000});};
 
-/* ---------- 示範路線：依洗歌 2026-12-25 Relive 影片（9.4km/2h51m/爬升465m）重建的近似環狀路線，非原始 GPS ---------- */
+/* ---------- 示範路線：大坑一帶環狀示意路線（9.4km/2h51m/爬升465m） ---------- */
 const DEMO=(()=>{const raw=[
  [24.1594,120.7415,185],
  [24.162,120.7403,210],
@@ -676,7 +678,9 @@ function endStats(sum){return [
  [sum.maxEle!=null?Math.round(sum.maxEle).toLocaleString():'—','m','最高海拔'],
  [sum.pace,'/km','平均配速'],
  ['約 '+sum.kcal.toLocaleString(),'kcal','消耗熱量']];}
+let lastSummary=null;
 function showEndCard(sum,alpha){
+ lastSummary=sum;
  const card=$('endCard');
  if(card.dataset.sig!==sum.sig){
   card.dataset.sig=sum.sig;
@@ -732,7 +736,7 @@ function drawEndCardCanvas(ctx,W,H,sum,alpha){
  ctx.fillText(`🏢 爬升相當於爬了 ${sum.floors} 層樓`,W/2,cy);cy+=36;
  ctx.fillText(`🏟️ 距離相當於繞操場 ${sum.laps} 圈`,W/2,cy);cy+=34;
  if(sum.isDemo){ctx.fillStyle='#ffd23f';ctx.font='700 22px sans-serif';
-  ctx.fillText('示範路線數據（依 Relive 影片重建近似）',W/2,cy);}
+  ctx.fillText('示範路線數據',W/2,cy);}
  ctx.restore();ctx.textAlign='left';}
 
 /* 影片合成：HTML overlay 不會進 canvas，HUD/照片/小人全畫進合成 canvas 再錄 */
@@ -955,7 +959,7 @@ function startFlight(pts,tag,record,styleIdx){
 function startPlay(){
  if(track.length>=2)startFlight(track,'🦅 我的飛行軌跡',false);
  else if(marks.length>=2)startFlight(marks,'🦅 標註路線飛行',false);
- else startFlight(DEMO,'🦅 示範飛行（依 Relive 影片重建近似路線，非原始 GPS）',false);}
+ else startFlight(DEMO,'🦅 示範飛行',false);}
 let playLongPressed=false,playTimer=null;
 playBtn.addEventListener('pointerdown',()=>{playLongPressed=false;
  playTimer=setTimeout(()=>{playLongPressed=true;
@@ -980,6 +984,47 @@ $('shareBtn').onclick=async()=>{
   try{await navigator.share({files:[file],title:'🦅 我的飛行軌跡'});return;}
   catch(e){if(e&&e.name==='AbortError')return;}}
  downloadVideo();showToast('此瀏覽器不支援直接分享，已改為下載影片',5000);};
+function summaryText(sum){
+ return `🦅 我的飛行軌跡 ${sum.badge}\n距離 ${sum.km.toFixed(2)} km｜時間 ${fmtDur(sum.durMs)}｜爬升 ${sum.gain} m｜最高海拔 ${sum.maxEle!=null?Math.round(sum.maxEle):'—'} m\n${sum.comment}`;}
+function statsCardImage(sum){
+ return new Promise(resolve=>{
+  const cv=document.createElement('canvas');cv.width=720;cv.height=960;
+  const ctx=cv.getContext('2d');
+  const g=ctx.createLinearGradient(0,0,0,960);
+  g.addColorStop(0,'#0d2b1a');g.addColorStop(1,'#123f27');
+  ctx.fillStyle=g;ctx.fillRect(0,0,720,960);
+  ctx.textAlign='center';ctx.fillStyle='#fff';
+  ctx.font='900 52px sans-serif';ctx.fillText('🦅 我的飛行軌跡',360,110);
+  drawEndCardCanvas(ctx,720,960+150,sum,1);
+  cv.toBlob(b=>resolve(b),'image/png');});}
+$('endShareBtn').onclick=async()=>{
+ const sum=lastSummary;
+ if(lastVideo){ /* 已輸出：優先分享影片檔 */
+  const file=new File([lastVideo.blob],lastVideo.name,{type:lastVideo.blob.type});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+   try{await navigator.share({files:[file],title:'🦅 我的飛行軌跡',
+    text:sum?summaryText(sum):undefined});return;}
+   catch(e){if(e&&e.name==='AbortError')return;}}
+  downloadVideo();showToast('此瀏覽器不支援直接分享，已改為下載影片',5000);return;}
+ if(!sum){showToast('先完成一次飛行',3500);return;}
+ /* 未輸出：分享數據卡圖片 */
+ const blob=await statsCardImage(sum);
+ if(blob){
+  const file=new File([blob],'hiking-stats.png',{type:'image/png'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+   try{await navigator.share({files:[file],title:'🦅 我的飛行軌跡',
+    text:summaryText(sum)});return;}
+   catch(e){if(e&&e.name==='AbortError')return;}}}
+ if(navigator.share){
+  try{await navigator.share({title:'🦅 我的飛行軌跡',text:summaryText(sum),
+   url:location.href});return;}catch(e){if(e&&e.name==='AbortError')return;}}
+ if(blob){ /* 最後備援：下載數據卡圖片 */
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download='hiking-stats.png';document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  showToast('此瀏覽器不支援直接分享，已下載數據卡圖片',5000);return;}
+ try{await navigator.clipboard.writeText(summaryText(sum)+' '+location.href);
+  showToast('📋 已複製分享文字',5000);}catch(_){showToast('無法分享，請截圖分享',5000);}};
 $('linkBtn').onclick=async()=>{
  if(!lastVideo){showToast('先輸出飛行影片',3500);return;}
  const btn=$('linkBtn');btn.disabled=true;
