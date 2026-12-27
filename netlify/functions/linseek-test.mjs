@@ -1,8 +1,9 @@
 // LinSeek MiniMax H3 圖生影片測試端點（2026-12-27）
-// 防公開濫用：必須帶 header x-internal-key 等於 env INTERNAL_KEY 才執行。
+// 防公開濫用：action=submit 必須帶 header x-internal-key 等於 env INTERNAL_KEY。
+// action=status 為唯讀查狀態，request_id 本身即憑證，不需 x-internal-key。
 // 用法：
-//   ?action=submit            上傳本站 /test-huifuwo.png 素材，fl2v 首尾同圖提交，回 request_id
-//   ?action=status&id=<id>    輪詢狀態與 video_url（相對路徑，下載需帶 Bearer 金鑰）
+//   ?action=submit            上傳本站 /test-huifuwo.png 素材，fl2v 首尾同圖提交，回 request_id（需 x-internal-key）
+//   ?action=status&id=<id>    輪詢狀態與 video_url（相對路徑，下載需帶 Bearer 金鑰；免 x-internal-key）
 // 金鑰只讀 env LINSEEK_API_KEY / INTERNAL_KEY，不寫入程式碼、不回傳、不 log 值。
 
 import { timingSafeEqual } from "node:crypto";
@@ -47,18 +48,21 @@ function pick(obj, paths) {
 }
 
 export default async (req) => {
-  const internalKey = process.env.INTERNAL_KEY;
-  if (!internalKey) return json({ ok: false, error: "INTERNAL_KEY not set" }, 500);
-  if (!keyMatches(req.headers.get("x-internal-key"), internalKey)) {
-    return json({ ok: false, error: "unauthorized" }, 401);
+  const url = new URL(req.url);
+  const action = url.searchParams.get("action");
+
+  // status 唯讀免金鑰（request_id 即憑證）；submit 會消耗生成名額，仍需 internal key。
+  if (action !== "status") {
+    const internalKey = process.env.INTERNAL_KEY;
+    if (!internalKey) return json({ ok: false, error: "INTERNAL_KEY not set" }, 500);
+    if (!keyMatches(req.headers.get("x-internal-key"), internalKey)) {
+      return json({ ok: false, error: "unauthorized" }, 401);
+    }
   }
 
   const apiKey = process.env.LINSEEK_API_KEY;
   if (!apiKey) return json({ ok: false, error: "LINSEEK_API_KEY not set" }, 500);
   const auth = { authorization: `Bearer ${apiKey}` };
-
-  const url = new URL(req.url);
-  const action = url.searchParams.get("action");
 
   try {
     if (action === "submit") {
