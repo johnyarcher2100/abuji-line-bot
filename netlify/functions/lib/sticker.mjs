@@ -177,32 +177,92 @@ const EXPRESSIONS = [
 export const MEME_TEXTS = [
 "太好了！","哈哈哈","笑死","真的假的","是在哈囉","最好是","懂了","收到！","OK的啦！","謝謝你","抱歉啦","等我一下","早安","晚安","加油！","愛你","想你了","抱抱","拜託嘛","委屈","傻眼","崩潰了","心累","躺平了","我只想躺平","吃土吧","躲好躲滿","在線等，急！！","超有料！！","別逼我出手","愛心攻擊","掰掰","太好笑了","我融化了","靈魂出竅","被打趴了","救命啊","不行了","放過我","別鬧了","有事嗎","沒事了","穩了","衝啊","先睡了","餓了","想吃東西","沒錢了","月底了","發薪日","星期一","下班了","放假了","出去玩","在家耍廢","追劇中","打電動","健身去","減肥明天","再吃一口","咖啡續命","珍奶萬歲","夜市走起","下雨了","熱爆了","冷死了","塞車中","遲到了","快到了","迷路了","手機沒電","網路斷了","訊息已讀","不回訊息","已讀亂回","貼圖支援","表情包來了","截圖存證","八卦時間","吃瓜中","看戲中","鼓掌","撒花","恭喜發財","生日快樂","新年快樂","聖誕快樂","情人節快樂","母親節快樂","父親節快樂","中秋快樂","端午快樂","萬聖節快樂","考試加油","面試順利","升職加薪","業績達標","老闆英明","同事救我","會議中","加班中","趕工中","交報告","被罵了","裝沒事","強顏歡笑","表面淡定","內心崩潰","無奈","翻白眼","不想說話","讓我靜靜","別吵我","走開啦","黏著你","不理你了","生氣了","哄我","親一個","晚安好夢","早安呀","午安","吃飯了嗎","睡了嗎","在幹嘛","想我沒","好久不見","約起來","說走就走","下次一定","改天再說","再考慮","我再想想","隨便啦","都可以","你決定","聽你的","我沒意見","真的嗎","騙人的吧","不可能","絕對是","沒錯","就是這樣","原來如此","長知識了","學到了","筆記一下","收藏了","分享給你","傳給朋友","群組熱鬧","大家晚安","大家早安","辛苦了","謝謝大家","感恩","珍惜","幸福","快樂","開心","滿足","療癒","放鬆","深呼吸","慢慢來","沒關係","會好的","一切順利","好運來","福氣滿滿","財源滾滾","平安健康","心想事成","夢想成真","勇敢一點","相信自己","你可以的","我陪你","別怕","有我在","靠我","交給我","包在我身上","小事一樁","輕鬆啦","沒問題","搞定了","完成了","成功了","勝利","冠軍","第一名","太強了","佩服","大神","高手","學霸","天才","可愛爆了","萌翻了","帥翻了","美翻了","酷斃了","潮爆了","閃亮登場","主角光環","氣場全開","霸氣外露","溫柔體貼","貼心","細心","用心","真心","誠意滿滿","驚喜","禮物來了","紅包拿來","請客","我請客","下次你請","AA制","記帳中","省錢中","剁手了","買買買","購物車滿了","快遞到了","拆包裹","新衣服","新髮型","變漂亮了","變帥了","減肥成功","運動打卡","跑步去","爬山去","露營去","海邊走起","旅行中","拍照打卡","美食獵人","吃貨日常","甜點時間","下午茶","宵夜時間","火鍋萬歲","燒烤走起","壽司控","拉麵控","雞排加珍奶","滷肉飯","牛肉麵","小籠包","蔥油餅","蚵仔煎","芒果冰","鳳梨酥","太陽餅","伴手禮","台灣味","高鐵衝刺","環島中","墾丁度假","花蓮好美","台南美食","台北101","九份老街","阿里山日出","日月潭","太魯閣","澎湖花火","馬祖藍眼淚","笑瘋了","我先笑","太扯了","認真嗎","不會吧","天啊","喔買尬","好誇張","冷靜點","深呼吸一下","先別急","慢慢說","我聽著","繼續說","然後呢","所以咧","重點是","說重點","長話短說","一言難盡","無話可說","我也是","同感","懂你","抱緊處理","摸摸頭","不哭不哭","眼淚擦擦","振作起來","明天會更好","先吃飯","先睡覺","先洗澡","出門了","到家了","在路上","等紅燈","找車位","停好了","買好了","寄出了","收到了嗎","看到了","回覆我","打給我","傳訊息","開會勿擾","忙碌中","請稍候","馬上好","快好了","差不多了","完美","剛剛好","就是它","選這個","不要這個","換一個","再來一次","重來","先這樣","就這樣吧","算了啦","隨緣吧","佛系","躺著贏","站著睡","坐著發呆","腦袋空空","靈魂放假","身體在上班","心在放假","週五了","週末愉快","連假來了","收假了","開工大吉","下班衝刺","打卡下班","準時下班","拒絕加班","薪水小偷","摸魚中","假裝忙碌","會議好長","報告好難","簡報救我","客戶來了","老闆來了","快跑","裝忙","低頭族","滑手機","電量告急","充電中","訊號不好","WiFi救我","當機了","重開機","截圖了","直播中","上線了","下線了","勿擾模式","靜音中","鬧鐘響了","賴床中","起不來","再睡五分鐘","夢醒了","做夢中","夢到你","好夢","惡夢退散","睡飽了","精神百倍","電力滿格","需要咖啡","需要珍奶","需要宵夜","需要抱抱","需要放假","需要加薪","需要好運","好運連連","抽中了","中獎了","撿到寶","賺到了","省到了","划算","超值","必買","已下單","出貨了","到貨了","取貨去","推薦給你","私藏名單","口袋名單","必吃清單","踩雷了","避雷","推推","大推","真心推","回購中","牽牽","下班牽牽","累累牽牽","不要生氣牽牽","心動了","暈了暈了","戀愛腦","上頭了","懂的就懂","觸爛","嗯嗯","好喔","了解","知道了","收到收到","好的好的","可以可以","行行行","蛤","虫合","尊嘟假嘟","真的喔","假的啦","離譜","太離譜了","好扯喔","笑到不行","哈哈哈哈","笑爛","快笑死","破防了","哭了","哭爆","感動哭","無語了","傻爆眼","精神登出","累了毀滅吧","擺爛了","開擺","卷不動了","社恐發作","I人模式","腦霧了","暈碳了","不想上班","上班好累","想離職","好吧星期一","超頂","超派","絕了","太絕了","硬控我了","好厲害","超厲害","膜拜大佬","求帶飛","餓爆了","想喝珍奶","來杯咖啡","吃什麼好","真冰涼","馬上到","快點啦","別急別急","在門口了","出發了","我都行","你選就好","沒事沒事","冷靜冷靜","接住你","情緒價值","留友看","已購買小孩愛吃","這人一直刷我卡","放假啦","下班啦","下頭了",
 ];
-// 梗話抽選鐵則：Fisher-Yates 洗牌（不用 sort 隨機，分布偏）、同組不重複、
-// 跨組避開近期用過（recent 由呼叫端從 sticker_state.data.recentMemeTexts 傳入並存回）。
+// 梗話抽選鐵則（2026-12-27 洗歌定版）：500 組像一副牌輪替抽，出過的本輪
+// 暫時不出，未出的優先，整副抽完才洗牌開新一輪，讓 500 組全數更容易出現。
+// 狀態存 sticker_state.data.memeCycle={round,queue,history}（每位用戶各自一副牌；
+// queue=本輪還沒出的抽牌順序，history=出過的先後順序）。
+// 洗新牌時依上次出現先後排：越久沒出越前面、剛出過壓最後。
+// 舊用戶沒有 memeCycle 時，用 recentMemeTexts（最近 120）當已出種子：
+// 先抽其餘 380 個，種子那 120 個等洗牌壓底後才回來，不會一上線就重出。
+// 同組不重複、情緒類別每組最多 2（湊不滿才放寬，但仍只從牌堆抽）。
 // prompt 不准寫固定範例字讓模型照抄（舊版 12 個範例字每組都出現=重複主因）。
-export function pickMemeTexts(count = 12, recent = [], random = Math.random) {
-  const recentSet = new Set(recent || []);
-  const fresh = MEME_TEXTS.filter((t) => !recentSet.has(t));
-  const pool = [...(fresh.length >= count ? fresh : MEME_TEXTS)];
+const MEME_SET = new Set(MEME_TEXTS);
+function shuffleInPlace(pool, random) {
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
-  // 獨特性：同一情緒類別每組最多 2 張，避免整組都是睡覺/吃喝看起來同一模態；
-  // 分類器定義在檔案後段，呼叫時模組已載入完成，可安全引用。
-  const picked = [], catCount = {};
-  for (const t of pool) {
-    if (picked.length >= count) break;
-    const cat = classifyMemeText(t);
-    if ((catCount[cat] || 0) >= 2) continue;
-    catCount[cat] = (catCount[cat] || 0) + 1;
-    picked.push(t);
+  return pool;
+}
+// 洗牌時先排好整副牌的抽牌順序：每 12 張一組、情緒類別每組最多 2，
+// 之後照順序抽，不再跳著抽打亂輪替（跳抽會讓剛出過的提早重複）。
+function arrangeDeck(cards, random, shuffleFirst = true) {
+  const remaining = shuffleFirst ? shuffleInPlace([...cards], random) : [...cards], deck = [];
+  while (remaining.length) {
+    const block = [], catCount = {};
+    for (const t of remaining) {
+      if (block.length >= 12) break;
+      const cat = classifyMemeText(t);
+      if ((catCount[cat] || 0) >= 2) continue;
+      catCount[cat] = (catCount[cat] || 0) + 1;
+      block.push(t);
+    }
+    for (const t of remaining) {
+      if (block.length >= 12) break;
+      if (!block.includes(t)) block.push(t);
+    }
+    deck.push(...block);
+    const taken = new Set(block);
+    for (let i = remaining.length - 1; i >= 0; i--) if (taken.has(remaining[i])) remaining.splice(i, 1);
   }
-  for (const t of pool) { // 保底：類別上限湊不滿才放寬，仍不重複
-    if (picked.length >= count) break;
-    if (!picked.includes(t)) picked.push(t);
+  return deck;
+}
+export function normalizeMemeCycle(cycle, recent = [], random = Math.random) {
+  const round = Number.isInteger(cycle?.round) && cycle.round > 0 ? cycle.round : 1;
+  if (cycle && Array.isArray(cycle.queue)) {
+    const queue = [...new Set(cycle.queue.filter((t) => MEME_SET.has(t)))];
+    const rec = [...new Set((cycle.history || cycle.recent || []).filter((t) => MEME_SET.has(t)))].slice(-500);
+    return { round, queue, history: rec };
   }
-  return picked;
+  const seed = [...new Set((cycle?.used || recent || []).filter((t) => MEME_SET.has(t)))];
+  const seedSet = new Set(seed);
+  return { round, queue: arrangeDeck(MEME_TEXTS.filter((t) => !seedSet.has(t)), random),
+    history: seed.slice(-500) };
+}
+// 併發合併：同輪牌堆取交集（任一組抽走的都算出過，不重出）、recent 取聯集；
+// 不同輪取較新輪，舊牌堆不可復活，否則洗牌後又被舊快照補回、永遠輪不完。
+export function mergeMemeCycle(a, b) {
+  if (!a) return b ? normalizeMemeCycle(b) : undefined;
+  if (!b) return normalizeMemeCycle(a);
+  const ca = normalizeMemeCycle(a), cb = normalizeMemeCycle(b);
+  if (ca.round !== cb.round) return ca.round > cb.round ? ca : cb;
+  const inB = new Set(cb.queue);
+  return { round: ca.round, queue: ca.queue.filter((t) => inB.has(t)),
+    history: [...new Set([...ca.history, ...cb.history])].slice(-500) };
+}
+export function pickMemeTextsCycle(count = 12, cycle = null, recent = [], random = Math.random) {
+  const cur = normalizeMemeCycle(cycle, recent, random);
+  let queue = [...cur.queue], round = cur.round, reset = false;
+  const picked = queue.splice(0, count); // 照排好的順序抽，未出的優先
+  if (picked.length < count) { // 整副抽完才洗牌：最近 120 個壓牌底，同組不重複
+    reset = true; round += 1;
+    // 依上次出現先後排新牌：越久沒出的越前面、剛出過的壓最後，
+    // 每 50 個一帶洗牌保留隨機，避免洗牌後剛出過的馬上又重複。
+    const history = [...cur.history, ...picked].filter((t) => !picked.includes(t));
+    const aged = [...new Set(history)].filter((t) => MEME_SET.has(t));
+    const unseen = MEME_TEXTS.filter((t) => !aged.includes(t) && !picked.includes(t));
+    const banded = [...shuffleInPlace(unseen, random)];
+    for (let i = 0; i < aged.length; i += 50)
+      banded.push(...shuffleInPlace(aged.slice(i, i + 50), random));
+    queue = arrangeDeck(banded, random, false);
+    picked.push(...queue.splice(0, count - picked.length));
+  }
+  const next = { round, queue, history: [...cur.history, ...picked].slice(-500) };
+  return { texts: picked, cycle: next, reset, remaining: queue.length };
+}
+export function pickMemeTexts(count = 12, recent = [], random = Math.random) {
+  // 相容舊呼叫：recent 陣列當已出種子；要存回輪替狀態請用 pickMemeTextsCycle。
+  return pickMemeTextsCycle(count, null, recent, random).texts;
 }
 // 單張模式每次從情境池抽不同組合，不要永遠只出池裡前兩張。
 export function pickStickerExpressions(count = STICKERS_PER_SET, random = Math.random) {
@@ -265,7 +325,7 @@ export async function getState(db, userId) {
 // 否則刪掉的貼圖會整批復活（2026-12-20 實測 bug：setState 只保留 pack/photos/garbage）。
 // data 沒帶的保留欄位一律從 prev 補回；data 帶了舊 trash（併發/舊卡 spread）則與最新 trash 取聯集，
 // 只有清舊回收區/入選清原圖才帶 __trashReplace:true。
-const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack", "recentMemeTexts", "recentPoseIds", "recentCellFingerprints", "stockWatch", "seenEventIds", "seenGlobalIds", "lastGen", "authGuard", "gachaDonatedSources", "pendingPhotoPath"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
+const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack", "recentMemeTexts", "memeCycle", "recentPoseIds", "recentCellFingerprints", "stockWatch", "seenEventIds", "seenGlobalIds", "lastGen", "authGuard", "gachaDonatedSources", "pendingPhotoPath"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
 // 2026-12-26 洗歌截圖：選完風格倒退問主角、裝扮步判過期。真因是舊快照整列覆蓋，
 // setState 無版本檢查。修法：同 flowId 單調性閘門（拒絕 step 倒退/subject 遺失，
 // 明確 __restart/__allowSubjectClear 除外）＋ updated_at CAS，衝突重讀合併重試。
@@ -407,6 +467,8 @@ export async function setState(db, userId, step, data = {}, prevOpt = undefined)
         merged[k] = union.slice(k.startsWith("seen") ? -cap : 0, k.startsWith("seen") ? undefined : cap);
       }
     }
+    if (prevData.memeCycle || merged.memeCycle)
+      merged.memeCycle = mergeMemeCycle(prevData.memeCycle, merged.memeCycle);
     if (Array.isArray(merged.trash) && !trashReplace && Array.isArray(prevData.trash)) {
       const have = new Set(merged.trash.map((t) => t.path));
       const extra = prevData.trash.filter((t) => !have.has(t.path));
@@ -2151,7 +2213,7 @@ export function defixSubjectAction(subject) {
 
 // ── 一組 12 張：生成一張 4×3 素材圖再裁切 ──
 export const SET_EXPRESSIONS = ["開心笑","大笑","比讚OK","謝謝鞠躬","驚訝","想睡","加油歡呼","愛心眼","哭哭","生氣","害羞","揮手掰掰"];
-export async function generateStickerSheet({ style, subject, photoUrl = null, sceneMode = null, recentTexts = [], onTexts = null, recentPoses = [], onPoses = null, recentFingerprints = [], onFingerprints = null, fetchImpl = fetch }) {
+export async function generateStickerSheet({ style, subject, photoUrl = null, sceneMode = null, recentTexts = [], onTexts = null, memeCycle = null, onMemeCycle = null, recentPoses = [], onPoses = null, recentFingerprints = [], onFingerprints = null, fetchImpl = fetch }) {
   const mode = assertSceneMode(sceneMode);
   assertSubjectPresent(subject);
   let companion = null;
@@ -2162,7 +2224,7 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, sc
   const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
   const styleKey = assertStyleForMode(style, photoUrl);
   const s = STYLES[styleKey];
-  const sheetTexts = pickMemeTexts(12, recentTexts); onTexts?.(sheetTexts);
+  const memePick = pickMemeTextsCycle(12, memeCycle, recentTexts); const sheetTexts = memePick.texts; onTexts?.(sheetTexts); onMemeCycle?.(memePick.cycle); console.log("[sticker] meme cycle round", memePick.cycle.round, "remaining", memePick.remaining, "/", MEME_TEXTS.length, memePick.reset ? "(reshuffled)" : "");
   const sheetActions = pickTextActions(sheetTexts, recentPoses); onPoses?.(sheetActions.map((x) => x.id));
   const sheetPoses = pickCellDesigns(sheetActions, recentFingerprints);
   onFingerprints?.(sheetPoses.map((x) => x.fingerprint));

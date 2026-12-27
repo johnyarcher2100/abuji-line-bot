@@ -6,7 +6,7 @@
 // 絕不 throw——Netlify 對失敗的 background function 會自動重試，throw 會造成重複生圖、重複扣費。
 import crypto from "node:crypto";
 import { getClient } from "./lib/coupon.mjs";
-import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage, photoSafeSubject, getState, setState, assertStyleForMode, assertSubjectPresent, assertSceneMode } from "./lib/sticker.mjs";
+import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage, photoSafeSubject, getState, setState, assertStyleForMode, assertSubjectPresent, assertSceneMode, mergeMemeCycle } from "./lib/sticker.mjs";
 
 function keyOk(given) {
   // 三密碼分開：背景生成只認 INTERNAL_KEY，不再兼用 ADMIN_PASSWORD；
@@ -88,9 +88,9 @@ export default async (req) => {
       const recentTexts = prevState?.data?.recentMemeTexts || [];
       const recentPoses = prevState?.data?.recentPoseIds || [];
       const recentFingerprints = prevState?.data?.recentCellFingerprints || [];
-      let usedTexts = [], usedPoses = [], usedFingerprints = [];
+      let usedTexts = [], usedPoses = [], usedFingerprints = [], nextMemeCycle = null;
       const sheet = await generateStickerSheet({ style: finalStyle, subject, photoUrl: body.photoUrl || null, sceneMode,
-        recentTexts, onTexts: (t) => { usedTexts = t; }, recentPoses, onPoses: (x) => { usedPoses = x; },
+        recentTexts, onTexts: (t) => { usedTexts = t; }, memeCycle: prevState?.data?.memeCycle || null, onMemeCycle: (c) => { nextMemeCycle = c; }, recentPoses, onPoses: (x) => { usedPoses = x; },
         recentFingerprints, onFingerprints: (x) => { usedFingerprints = x; } });
       // 跨組避重：梗話最近 120 個（約 10 組）、動作最近 48 個（約 4 組）、
       // 整格組合指紋最近 240 格（約 20 組），setState 會保留其他欄位
@@ -104,6 +104,7 @@ export default async (req) => {
         await setState(db, userId, curState?.step ?? "idle",
           { ...cur,
             recentMemeTexts: [...usedTexts, ...(cur.recentMemeTexts || recentTexts)].slice(0, 120),
+            memeCycle: mergeMemeCycle(cur.memeCycle, nextMemeCycle),
             recentPoseIds: [...usedPoses, ...(cur.recentPoseIds || recentPoses)].slice(0, 48),
             recentCellFingerprints: [...usedFingerprints, ...(cur.recentCellFingerprints || recentFingerprints)].slice(0, 240) },
           curState).catch((e) => console.error("[sticker-bg] recent merge skipped", e.message));
