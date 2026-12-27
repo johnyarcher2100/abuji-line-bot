@@ -287,6 +287,40 @@ function nextUpdatedAt(prev) {
   const prevMs = prev?.updated_at ? new Date(prev.updated_at).getTime() : NaN;
   return new Date(Number.isFinite(prevMs) && now <= prevMs ? prevMs + 1 : now).toISOString();
 }
+// 打包區併發聯集（2026-12-27 打包區變空修復）：連點入選時兩個請求各拿舊快照
+// 整包覆寫 pack.selected，後寫的把先寫的入選洗掉（lost update）。
+// 修法：pack 不再整包覆寫——相對 baseline 明確新增/移除才算意圖，
+// 最新狀態（prev）已入選的一律聯集保留；明確移除寫入 pack.removed tombstone，
+// 救援掃描與聯集都尊重 tombstone，真刪不復活；重新入選同一張則清掉其 tombstone。
+// 上限 40：已提交（prev）優先，併發超額的新增被截掉，由呼叫端回讀驗證告知用戶。
+export function mergePackState(prevPack, basePack, dataPack) {
+  const norm = (p) => ({
+    selected: [...new Set((Array.isArray(p?.selected) ? p.selected : []).filter((x) => typeof x === "string"))],
+    removed: [...new Set((Array.isArray(p?.removed) ? p.removed : []).filter((x) => typeof x === "string"))],
+    main: typeof p?.main === "string" ? p.main : null,
+    tab: typeof p?.tab === "string" ? p.tab : null,
+  });
+  const prev = norm(prevPack), base = norm(basePack), data = norm(dataPack);
+  const baseSet = new Set(base.selected), dataSet = new Set(data.selected);
+  const added = data.selected.filter((x) => !baseSet.has(x));
+  const removedByCaller = new Set(base.selected.filter((x) => !dataSet.has(x)));
+  const tomb = new Set([...prev.removed, ...data.removed, ...removedByCaller]);
+  for (const x of added) tomb.delete(x); // 明確重新入選勝過舊 tombstone
+  const pureReorder = !added.length && !removedByCaller.size
+    && data.selected.length === base.selected.length;
+  const order = pureReorder
+    ? [...data.selected, ...prev.selected.filter((x) => !dataSet.has(x))]
+    : [...prev.selected, ...added.filter((x) => !prev.selected.includes(x))];
+  const selected = [...new Set(order)]
+    .filter((x) => !removedByCaller.has(x) && !tomb.has(x)).slice(0, 40);
+  const selSet = new Set(selected);
+  const pick = (key) => {
+    const v = data[key] !== base[key] ? data[key] : (prev[key] ?? data[key]);
+    return v && selSet.has(v) ? v : null;
+  };
+  return { selected, main: pick("main"), tab: pick("tab"),
+    removed: [...tomb].filter((x) => !selSet.has(x)).slice(-200) };
+}
 export async function setState(db, userId, step, data = {}, prevOpt = undefined) {
   const trashReplace = data?.__trashReplace === true;
   const restart = data?.__restart === true;
@@ -348,6 +382,19 @@ export async function setState(db, userId, step, data = {}, prevOpt = undefined)
       // 未帶的流程欄位若最新已換 flow 不可殘留舊值
       if (data.flowId && prevData.flowId && data.flowId !== prevData.flowId && !restart)
         throw new Error("stale sticker flow write rejected");
+    }
+    // pack 聯集合併：不論 stale/restart，只要呼叫端帶 pack 或最新狀態有 pack，
+    // 都以 mergePackState 聯集，舊快照整包覆寫洗不掉併發入選、tombstone 不遺失。
+    // 呼叫端沒帶 pack 且 baseline 也沒有＝不碰打包區，保留最新 pack 原樣。
+    {
+      const prevPack = prevData.pack || (prev?.step === "pack" ? prevData : null);
+      if (data.pack !== undefined && data.pack !== null) {
+        merged.pack = mergePackState(prevPack, baseline?.pack, data.pack);
+      } else if (prevPack && !merged.pack) {
+        merged.pack = mergePackState(prevPack, prevPack, prevPack);
+      } else if (merged.pack) {
+        merged.pack = mergePackState(prevPack, baseline?.pack, merged.pack);
+      }
     }
     for (const [k, cap] of Object.entries(UNION_KEYS)) {
       if (Array.isArray(prevData[k]) || Array.isArray(merged[k])) {
