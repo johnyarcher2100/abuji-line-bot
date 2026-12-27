@@ -1,9 +1,10 @@
 // LinSeek MiniMax H3 圖生影片測試端點（2026-12-27）
 // 防公開濫用：action=submit 必須帶 header x-internal-key 等於 env INTERNAL_KEY。
-// action=status 為唯讀查狀態，request_id 本身即憑證，不需 x-internal-key。
+// action=status/video 為唯讀，request_id 本身即憑證，不需 x-internal-key。
 // 用法：
 //   ?action=submit            上傳本站 /test-huifuwo.png 素材，fl2v 首尾同圖提交，回 request_id（需 x-internal-key）
-//   ?action=status&id=<id>    輪詢狀態與 video_url（相對路徑，下載需帶 Bearer 金鑰；免 x-internal-key）
+//   ?action=status&id=<id>    輪詢狀態與 video_url（免 x-internal-key）
+//   ?action=video&id=<id>     代理下載 mp4（server 帶 Bearer 金鑰抓上游；免 x-internal-key）
 // 金鑰只讀 env LINSEEK_API_KEY / INTERNAL_KEY，不寫入程式碼、不回傳、不 log 值。
 
 import { timingSafeEqual } from "node:crypto";
@@ -51,8 +52,8 @@ export default async (req) => {
   const url = new URL(req.url);
   const action = url.searchParams.get("action");
 
-  // status 唯讀免金鑰（request_id 即憑證）；submit 會消耗生成名額，仍需 internal key。
-  if (action !== "status") {
+  // status/video 唯讀免金鑰（request_id 即憑證）；submit 會消耗生成名額，仍需 internal key。
+  if (action !== "status" && action !== "video") {
     const internalKey = process.env.INTERNAL_KEY;
     if (!internalKey) return json({ ok: false, error: "INTERNAL_KEY not set" }, 500);
     if (!keyMatches(req.headers.get("x-internal-key"), internalKey)) {
@@ -151,7 +152,33 @@ export default async (req) => {
       );
     }
 
-    return json({ ok: false, error: "action must be submit or status" }, 400);
+    if (action === "video") {
+      const id = url.searchParams.get("id");
+      if (!id || !/^[A-Za-z0-9_-]+$/.test(id)) {
+        return json({ ok: false, error: "missing or invalid id" }, 400);
+      }
+      const res = await fetch(`${LINSEEK_BASE}/requests/${encodeURIComponent(id)}/video`, {
+        headers: auth,
+      });
+      console.log(`[linseek-test] video proxy http=${res.status} id=${id}`);
+      if (!res.ok || !res.body) {
+        const body = await readJsonSafe(res);
+        return json(
+          { ok: false, stage: "video", status: res.status, detail: body.data ?? body.text.slice(0, 500) },
+          502,
+        );
+      }
+      const headers = {
+        "content-type": res.headers.get("content-type") || "video/mp4",
+        "content-disposition": `attachment; filename="${id}.mp4"`,
+        "cache-control": "private, max-age=3600",
+      };
+      const len = res.headers.get("content-length");
+      if (len) headers["content-length"] = len;
+      return new Response(res.body, { status: 200, headers });
+    }
+
+    return json({ ok: false, error: "action must be submit, status or video" }, 400);
   } catch (err) {
     console.log(`[linseek-test] error ${err?.message ?? err}`);
     return json({ ok: false, error: String(err?.message ?? err) }, 500);
