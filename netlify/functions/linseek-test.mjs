@@ -3,6 +3,7 @@
 // action=status/video 為唯讀，request_id 本身即憑證，不需 x-internal-key。
 // 用法：
 //   ?action=submit            上傳本站 /test-huifuwo.png 素材，fl2v 首尾同圖提交，回 request_id（需 x-internal-key）
+//   ?action=submit2&image_url=<本站圖片網址>&prompt=<提示詞>  通用佇列提交（免 x-internal-key；image_url 只允許 abuji-line-bot.netlify.app 網域防濫用；亦可 POST JSON {image_url,prompt}）
 //   ?action=status&id=<id>    輪詢狀態與 video_url（免 x-internal-key）
 //   ?action=video&id=<id>     代理下載 mp4（server 帶 Bearer 金鑰抓上游；免 x-internal-key）
 // 金鑰只讀 env LINSEEK_API_KEY / INTERNAL_KEY，不寫入程式碼、不回傳、不 log 值。
@@ -52,8 +53,8 @@ export default async (req) => {
   const url = new URL(req.url);
   const action = url.searchParams.get("action");
 
-  // status/video 唯讀免金鑰（request_id 即憑證）；submit 會消耗生成名額，仍需 internal key。
-  if (action !== "status" && action !== "video") {
+  // status/video 唯讀免金鑰（request_id 即憑證）；submit2 免金鑰但 image_url 限本站網域；submit 仍需 internal key。
+  if (action !== "status" && action !== "video" && action !== "submit2") {
     const internalKey = process.env.INTERNAL_KEY;
     if (!internalKey) return json({ ok: false, error: "INTERNAL_KEY not set" }, 500);
     if (!keyMatches(req.headers.get("x-internal-key"), internalKey)) {
@@ -66,19 +67,43 @@ export default async (req) => {
   const auth = { authorization: `Bearer ${apiKey}` };
 
   try {
-    if (action === "submit") {
-      // 1) 抓本站基準圖
-      const imgUrl = new URL("/test-huifuwo.png", url.origin);
+    if (action === "submit" || action === "submit2") {
+      // submit：本站 /test-huifuwo.png + 抽卡 A；submit2：參數 image_url（限本站網域）+ prompt
+      let imgUrl = new URL("/test-huifuwo.png", url.origin);
+      let prompt = PROMPT_A;
+      let fileName = "test-huifuwo.png";
+      if (action === "submit2") {
+        let imageUrlParam = url.searchParams.get("image_url");
+        let promptParam = url.searchParams.get("prompt");
+        if (req.method === "POST") {
+          const body = await req.json().catch(() => null);
+          imageUrlParam = body?.image_url ?? imageUrlParam;
+          promptParam = body?.prompt ?? promptParam;
+        }
+        if (!imageUrlParam) return json({ ok: false, error: "missing image_url" }, 400);
+        let parsed;
+        try { parsed = new URL(imageUrlParam); } catch { return json({ ok: false, error: "invalid image_url" }, 400); }
+        if (parsed.protocol !== "https:" || parsed.hostname !== "abuji-line-bot.netlify.app" || parsed.username || parsed.password) {
+          return json({ ok: false, error: "image_url must be on abuji-line-bot.netlify.app" }, 403);
+        }
+        if (!/\.(png|jpe?g|webp)$/i.test(parsed.pathname)) {
+          return json({ ok: false, error: "image_url must end with .png/.jpg/.webp" }, 400);
+        }
+        imgUrl = parsed;
+        fileName = parsed.pathname.split("/").pop() || "queue.png";
+        if (promptParam) prompt = String(promptParam).slice(0, 2000);
+      }
+      // 1) 抓圖
       const imgRes = await fetch(imgUrl);
       if (!imgRes.ok) {
         return json({ ok: false, stage: "fetch-image", status: imgRes.status }, 502);
       }
       const imgBuf = await imgRes.arrayBuffer();
-      console.log(`[linseek-test] image fetched bytes=${imgBuf.byteLength}`);
+      console.log(`[linseek-test] image fetched bytes=${imgBuf.byteLength} file=${fileName}`);
 
       // 2) 上傳素材
       const form = new FormData();
-      form.append("file", new Blob([imgBuf], { type: "image/png" }), "test-huifuwo.png");
+      form.append("file", new Blob([imgBuf], { type: "image/png" }), fileName);
       const assetRes = await fetch(`${LINSEEK_BASE}/assets?kind=image&profile=h3`, {
         method: "POST",
         headers: auth,
@@ -107,7 +132,7 @@ export default async (req) => {
           monthly_plan_id: "entry",
           input: {
             mode: "fl2v",
-            prompt: PROMPT_A,
+            prompt,
             first_frame: assetId,
             last_frame: assetId,
             resolution: "480p",
@@ -178,7 +203,7 @@ export default async (req) => {
       return new Response(res.body, { status: 200, headers });
     }
 
-    return json({ ok: false, error: "action must be submit, status or video" }, 400);
+    return json({ ok: false, error: "action must be submit, submit2, status or video" }, 400);
   } catch (err) {
     console.log(`[linseek-test] error ${err?.message ?? err}`);
     return json({ ok: false, error: String(err?.message ?? err) }, 500);
