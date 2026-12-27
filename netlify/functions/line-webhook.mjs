@@ -36,7 +36,7 @@ import {
   STYLES, ensureStickerUser, getState, setState, clearState,
   checkQuota, consumeQuota, generateStickers, storeStickerImage, signStickerImage, signStickerImages, scanStickerStorage, styleQuickReply, resolveStyleKey, styleLabel, styleFamilyOf,
   GUIDED_STEPS, guidedQuickReply, buildSubject, buildPackZip,
-  normalizeSceneMode, sceneModeLabel,
+  normalizeSceneMode, sceneModeLabel, GEN_MODES, normalizeGenMode, genModeQuickReply,
 } from "./lib/sticker.mjs";
 import { findParking, parkingFlex } from "./lib/parking.mjs";
 import { findFood, foodFlex } from "./lib/food.mjs";
@@ -409,6 +409,11 @@ function flowHeal(data, flowId, stepOk, tag) {
 async function resumeFlow(replyToken, st, prefix = "先接著目前這一步選喔：", depth = 0) {
   const data = st?.data || {};
   if (!st || depth > 1 || flowExpired(data)) return false;
+  if (st.step === "guided" && data.step === -1) {
+    await replyMessages(replyToken, [{ type: "text",
+      text: `${prefix}\n\n先選做貼圖方式：\n🎨 一次12張：${GEN_MODES.set12.desc}\n📦 一次打包輸出：${GEN_MODES.pack40.desc}`,
+      quickReply: genModeQuickReply(data.flowId) }], false); return true;
+  }
   if (st.step === "guided" || st.step === "awaiting_custom") {
     const rawStep = Number.isInteger(data.step) ? data.step : 0;
     const cur = Math.min(Math.max(rawStep, 0), GUIDED_STEPS.length - 1);
@@ -763,11 +768,11 @@ async function handleStickerEntry(replyToken, userId, webhookEventId = null) {
     if (eventSeen(prev?.data, webhookEventId)) { await resumeFlow(replyToken, prev); return; }
     const flowId = newFlowId();
     await setState(db, userId, "guided",
-      withSeen({ step: 0, mode: "set", flowId, flowExpiresAt: Date.now() + FLOW_TTL_MS, __restart: true }, webhookEventId), prev);
+      withSeen({ step: -1, mode: "set", genMode: null, flowId, flowExpiresAt: Date.now() + FLOW_TTL_MS, __restart: true }, webhookEventId), prev);
     await replyMessages(replyToken, [{
       type: "text",
-      text: `🎨 歡迎來到貼圖大亨！免費生成專屬貼圖，一次一組 12 張。\n\n${GUIDED_STEPS[0].question}`,
-      quickReply: guidedQuickReply(0, flowId),
+      text: `🎨 歡迎來到貼圖大亨！免費生成專屬貼圖，先選方式：\n\n🎨 一次12張：${GEN_MODES.set12.desc}。\n📦 一次打包輸出：${GEN_MODES.pack40.desc}。`,
+      quickReply: genModeQuickReply(flowId),
     }], false);
   } catch (err) {
     console.error("sticker entry failed", err.message);
@@ -775,6 +780,28 @@ async function handleStickerEntry(replyToken, userId, webhookEventId = null) {
   }
 }
 
+async function handleGenMode(replyToken, userId, genMode, flowId = undefined, webhookEventId = null) {
+  try {
+    const db = getClient();
+    const read = await readState(db, userId);
+    if (read.error) { await replyDbBusy(replyToken); return; }
+    const st = read.st, data = st?.data || {};
+    const gm = normalizeGenMode(genMode);
+    const stepOk = st?.step === "guided" && data.step === -1;
+    if (!gm || !stepOk || !flowHeal(data, flowId, stepOk, "genmode") || flowExpired(data)) {
+      if (!(await resumeFlow(replyToken, st)))
+        await reply(replyToken, "🎨 這顆按鈕已經過期了，請點「🎨 做貼圖」重新開始。", "sticker");
+      return;
+    }
+    if (eventSeen(data, webhookEventId)) { await resumeFlow(replyToken, st); return; }
+    await setState(db, userId, "guided",
+      withSeen({ ...data, genMode: gm, step: 0, mode: gm === "pack40" ? "pack40" : "set",
+        flowExpiresAt: Date.now() + FLOW_TTL_MS }, webhookEventId), st);
+    await replyMessages(replyToken, [{ type: "text",
+      text: `${GEN_MODES[gm].label} 好選擇！\n\n${GUIDED_STEPS[0].question}`,
+      quickReply: guidedQuickReply(0, data.flowId) }], false);
+  } catch (err) { console.error("genmode failed", err.message); await replyGateError(replyToken, userId, err); }
+}
 async function handleStickerStyle(replyToken, userId, style, flowId = undefined, webhookEventId = null) {
   try {
     const db = getClient();
@@ -1050,8 +1077,10 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context, we
     const displayName = [photoIntent ? "📸 照片主角" : nextData.subject,
       styleLabel(finalStyle, photoIntent), nextData.outfit, nextData.scene,
       sceneModeLabel(sceneMode)].join("・");
+    const genMode = normalizeGenMode(nextData.genMode) || "set12";
     await handleStickerSubject(replyToken, userId, buildSubject({ ...nextData, sceneMode }),
-      finalStyle, context, "set", photoUrl, webhookEventId, displayName, sceneMode);
+      finalStyle, context, genMode === "pack40" ? "pack40" : "set", photoUrl, webhookEventId,
+      genMode === "pack40" ? `${displayName}・📦一次打包40張` : displayName, sceneMode);
   } catch (err) {
     console.error("sticker pick failed", err.message);
     await replyGateError(replyToken, userId, err);
@@ -1384,7 +1413,10 @@ async function handleMyStickers(replyToken, userId, batch = false) {
     }
     if ((sets[0].status === "pending" || sets[0].status === "generating") && !sets.some((x) => x.status === "done")) {
       const ageMs = Date.now() - new Date(sets[0].created_at).getTime();
-      if (ageMs > 10 * 60 * 1000) {
+      const apMine = stMine?.data?.autoPackProgress;
+      if (String(sets[0].prompt || "").startsWith("【一次打包40】") && apMine?.stage === "generating" && ageMs <= 15 * 60 * 1000) {
+        await reply(replyToken, `📦 一次打包輸出進行中：第 ${apMine.batch || 1}/4 批，已完成 ${apMine.done || 0}/40 張。完成後點「打包下載」取得 zip。`, "sticker");
+      } else if (ageMs > 15 * 60 * 1000) {
         await reply(replyToken, "🎨 上次貼圖生成逾時了，請點「🎨 做貼圖」再試一次。", "sticker");
       } else {
         await reply(replyToken, "🎨 貼圖還在生成中，約 1 分鐘後再點「🖼️ 我的貼圖」取得。", "sticker");
@@ -1752,8 +1784,10 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
         `line_user_id=eq.${encodeURIComponent(userId)}&select=status,created_at&order=created_at.desc&limit=1`),
     ]);
     // 同用戶 2 分鐘內已有生成中/剛完成的組就擋下（重送與連點都算），避免一次生很多組
-    if (recent?.[0] && Date.now() - new Date(recent[0].created_at).getTime() < 2 * 60 * 1000
-        && recent[0].status !== "failed") {
+    const recentAge = recent?.[0] ? Date.now() - new Date(recent[0].created_at).getTime() : Infinity;
+    if (recent?.[0] && recent[0].status !== "failed"
+        && (((recent[0].status === "generating" || recent[0].status === "pending") && recentAge < 15 * 60 * 1000)
+          || recentAge < 2 * 60 * 1000)) {
       console.log("[sticker] duplicate trigger skipped (recent)", subject);
       await replyMessages(replyToken, [{ type: "text",
         text: "🎨 已經在生成中了，約 1–2 分鐘後點「🖼️ 我的貼圖」取得。" }], "sticker").catch(() => {});
@@ -1767,7 +1801,7 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
       rows = await db.insert("sticker_sets",
         { ...(fixedId ? { id: fixedId } : {}), line_user_id: userId, style,
           // 照片組在 prompt 存明確標記，捐贈檢查靠它擋真人（不靠 subject 寫法猜）
-          prompt: photoUrl ? `【真人照片主角】${subject}` : subject,
+          prompt: `${mode === "pack40" ? "【一次打包40】" : ""}${photoUrl ? `【真人照片主角】${subject}` : subject}`,
           image_count: 0, status: "generating" });
     } catch (e) {
       if (fixedId && /409|duplicate|unique/i.test(e.message)) {
@@ -1784,7 +1818,7 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
     const mine = (windowSets || []).find((x) => x.id === setId);
     const myAt = mine ? new Date(mine.created_at).getTime() : Date.now();
     const rival = (windowSets || []).find((x) => x.id !== setId && x.status !== "failed"
-      && Math.abs(new Date(x.created_at).getTime() - myAt) < 2 * 60 * 1000
+      && Math.abs(new Date(x.created_at).getTime() - myAt) < ((x.status === "generating" || x.status === "pending") ? 15 * 60 * 1000 : 2 * 60 * 1000)
       && (new Date(x.created_at).getTime() < myAt
         || (new Date(x.created_at).getTime() === myAt && String(x.id) < String(setId))));
     if (rival) {
@@ -1812,7 +1846,9 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
   await replyMessages(replyToken, [{
     type: "text",
     // 確認訊息只顯示用戶選的名稱，絕不把 prompt/場景規則等內部文字顯示給用戶
-    text: `🎨 收到！正在幫你生成「${displayName || "自訂主角"}」貼圖（${mode === "set" ? "一組 12 張" : "2 張"}），約 1–2 分鐘後點「🖼️ 我的貼圖」就能取得。\n提醒：「我的貼圖」只留最新 12 張，這組完成會換掉還沒入選的舊圖；已入選打包區的會保留。`,
+    text: mode === "pack40"
+      ? `📦 收到！正在幫你一次打包輸出「${displayName || "自訂主角"}」40 張：自動分 4 批生成（12+12+12+4），完成後自動入打包區、選好主圖標籤並產出 zip。約 4–8 分鐘，期間點「📦 打包區」可看進度，完成後點「打包下載」取得 zip。注意：完成時會用這 40 張取代打包區現有清單。`
+      : `🎨 收到！正在幫你生成「${displayName || "自訂主角"}」貼圖（${mode === "set" ? "一組 12 張" : "2 張"}），約 1–2 分鐘後點「🖼️ 我的貼圖」就能取得。\n提醒：「我的貼圖」只留最新 12 張，這組完成會換掉還沒入選的舊圖；已入選打包區的會保留。`,
   }], "sticker").catch(() => {});
   if (!setId) return;
   try {
@@ -2518,7 +2554,12 @@ export default async (req, context) => {
                 event.message.text.trim(), context, event.webhookEventId || null);
               return;
             }
-            if (stG.step === "guided" && GUIDED_STEPS[stG.data?.step]?.options.includes(rawText)) {
+            if (stG.step === "guided" && stG.data?.step === -1) {
+              const gmText = /打包/.test(rawText) ? "pack40" : /12/.test(rawText) ? "set12" : null;
+              if (gmText) { await handleGenMode(event.replyToken, userId, gmText, undefined, event.webhookEventId || null); return; }
+              await resumeFlow(event.replyToken, stG, "先選做貼圖方式喔："); return;
+            }
+            if (stG.step === "guided" && GUIDED_STEPS[stG.data?.step]?.options?.includes(rawText)) {
               await handleStickerPick(event.replyToken, userId, stG.data.step, rawText, context, event.webhookEventId || null);
               return;
             }
@@ -2720,6 +2761,15 @@ export default async (req, context) => {
         if (["打包", "打包區", "打包下載", "打包狀態"].includes(rawText) && userId) {
           const db = getClient();
           const st = await getState(db, userId);
+          const ap = st?.data?.autoPackProgress;
+          if (ap?.stage === "generating" && Date.now() - (ap.updatedAt || 0) < 15 * 60 * 1000) {
+            await reply(event.replyToken, `📦 一次打包輸出進行中：第 ${ap.batch || 1}/4 批，已完成 ${ap.done || 0}/40 張。完成後自動入打包區並產出 zip，再點「打包下載」取得。`, "sticker");
+            return;
+          }
+          if (ap?.stage === "failed" && rawText !== "打包下載") {
+            await reply(event.replyToken, "📦 上次一次打包輸出失敗，打包區原清單未被取代。打「重生貼圖」可用原選擇再試一次，或點「🎨 做貼圖」重新選。", "sticker");
+            return;
+          }
           const { pack } = await reconcilePack(db, userId,
             st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null }), st, { rescue: false });
           if (rawText === "打包下載") {
@@ -2729,7 +2779,11 @@ export default async (req, context) => {
               await handlePackPreview(event.replyToken, userId, !pack.main ? "main" : "tab", pack);
             } else {
               try {
-                const url = await buildPackZip(userId, pack.selected, pack.main, pack.tab);
+                const cached = st?.data?.autoPack;
+                const url = (cached?.url && Date.now() < (cached.expiresAt || 0)
+                  && JSON.stringify(cached.selected) === JSON.stringify(pack.selected)
+                  && cached.main === pack.main && cached.tab === pack.tab)
+                  ? cached.url : await buildPackZip(userId, pack.selected, pack.main, pack.tab);
                 await reply(event.replyToken,
                   `📦 打包完成！40 張貼圖（370×320）＋ main.png 主圖（240×240）＋ tab.png 標籤圖（96×74），全部 PNG 去背 1MB 以下，可直接上傳 LINE Creators Market。\n下載 zip（7 天有效）：${url}\n\n不會自行下載/上架嗎？把這個網址傳給 LINE ID: johnyarcher，由 johnyarcher 協助上架，之後就能在 LINE Store 購買自己做的貼圖～`, "sticker");
               } catch (err) {
@@ -2771,7 +2825,7 @@ export default async (req, context) => {
         if (userId && !isMenuCommand && !passwordWaiting) {
           try {
             const stG = cachedState;
-            if (stG?.step === "guided" && GUIDED_STEPS[stG.data?.step]?.options.includes(rawText)) {
+            if (stG?.step === "guided" && GUIDED_STEPS[stG.data?.step]?.options?.includes(rawText)) {
               await handleStickerPick(event.replyToken, userId, stG.data.step, rawText, context, event.webhookEventId || null);
               return;
             }
@@ -2859,7 +2913,7 @@ export default async (req, context) => {
             const tV = normalize(transcript);
             if (stV?.step === "awaiting_custom" && stateFresh(stV, STICKER_WAIT_TTL_MS)) {
               await handleStickerPick(event.replyToken, uidV, stV.data?.step || 0, transcript.trim(), context, event.webhookEventId || null);
-            } else if (stV?.step === "guided" && GUIDED_STEPS[stV.data?.step]?.options.includes(tV)) {
+            } else if (stV?.step === "guided" && GUIDED_STEPS[stV.data?.step]?.options?.includes(tV)) {
               await handleStickerPick(event.replyToken, uidV, stV.data.step, tV, context, event.webhookEventId || null);
             } else if (stV?.step === "awaiting_photo_style" || stV?.step === "awaiting_style") {
               const skV = Object.entries(STYLES).find(([, v]) =>
@@ -3035,6 +3089,12 @@ export default async (req, context) => {
             console.error("usephoto failed", err.message);
             await reply(event.replyToken, "📸 照片讀取失敗，請重新上傳。", "sticker");
           }
+          return;
+        }
+        if (data.startsWith("sticker:genmode:")) {
+          const parts = data.split(":");
+          const flowG = parts[3] && /^[0-9a-f]{12}$/.test(parts[3]) ? parts[3] : null;
+          await handleGenMode(event.replyToken, event.source?.userId || "", parts[2], flowG, event.webhookEventId || null);
           return;
         }
         if (data.startsWith("sticker:pick:")) {

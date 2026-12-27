@@ -6,7 +6,7 @@
 // 絕不 throw——Netlify 對失敗的 background function 會自動重試，throw 會造成重複生圖、重複扣費。
 import crypto from "node:crypto";
 import { getClient } from "./lib/coupon.mjs";
-import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage, photoSafeSubject, getState, setState, assertStyleForMode, assertSubjectPresent, assertSceneMode, mergeMemeCycle } from "./lib/sticker.mjs";
+import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage, photoSafeSubject, getState, setState, assertStyleForMode, assertSubjectPresent, assertSceneMode, mergeMemeCycle, buildPackZip, pack40Batches } from "./lib/sticker.mjs";
 
 function keyOk(given) {
   // 三密碼分開：背景生成只認 INTERNAL_KEY，不再兼用 ADMIN_PASSWORD；
@@ -22,6 +22,7 @@ function keyOk(given) {
 export default async (req) => {
   let setId = null;
   let claimToken = null;
+  let pack40UserId = null;
   try {
     if (!keyOk(req.headers.get("x-internal-key"))) {
       console.error("sticker background: unauthorized");
@@ -30,6 +31,7 @@ export default async (req) => {
     const body = await req.json().catch(() => ({}));
     setId = body.setId;
     const { userId, style, mode } = body;
+    if (mode === "pack40") pack40UserId = userId;
     if (!setId || !userId) return new Response("bad request", { status: 400 });
 
     const db = getClient();
@@ -69,7 +71,7 @@ export default async (req) => {
     // 生成閘門第二層（2026-12-24 audit）在 claim 之後才 assert：
     // 未搶到 claim 的重複觸發不重複驗證/不把別人進行中的組標 failed；
     // 搶到後 assert 失敗由 catch 以 claim 條件標 failed，明示不降級生成。
-    if (!["set", "single", "animate"].includes(mode || "single"))
+    if (!["set", "pack40", "single", "animate"].includes(mode || "single"))
       throw new Error(`未知生成模式（${mode}），已停止生成`);
     // 舊觸發無 sceneMode 預設純白；未知值停止標 failed，不降級
     const sceneMode = assertSceneMode(body.sceneMode);
@@ -83,40 +85,66 @@ export default async (req) => {
     if (mode === "animate") {
       // 洗歌規則：做貼圖不用 MiniMax；動態暫停，舊卡觸發也明示失敗，不默默生成。
       throw new Error("動態貼圖暫停中（做貼圖不使用 MiniMax），請改做靜態貼圖");
-    } else if (mode === "set") {
-      const prevState = await getState(db, userId); // 讀取失敗 throw 標 failed，不當無狀態繼續
-      const recentTexts = prevState?.data?.recentMemeTexts || [];
-      const recentPoses = prevState?.data?.recentPoseIds || [];
-      const recentFingerprints = prevState?.data?.recentCellFingerprints || [];
-      let usedTexts = [], usedPoses = [], usedFingerprints = [], nextMemeCycle = null;
-      const sheet = await generateStickerSheet({ style: finalStyle, subject, photoUrl: body.photoUrl || null, sceneMode,
-        recentTexts, onTexts: (t) => { usedTexts = t; }, memeCycle: prevState?.data?.memeCycle || null, onMemeCycle: (c) => { nextMemeCycle = c; }, recentPoses, onPoses: (x) => { usedPoses = x; },
-        recentFingerprints, onFingerprints: (x) => { usedFingerprints = x; } });
-      // 跨組避重：梗話最近 120 個（約 10 組）、動作最近 48 個（約 4 組）、
-      // 整格組合指紋最近 240 格（約 20 組），setState 會保留其他欄位
-      // 背景生成耗時 1-2 分鐘，期間用戶可能已開始新一組引導（選照片/風格/裝扮）。
-      // 寫 recent 時必須重讀「現在」的狀態合併，絕不能用生成開始時的舊快照整列覆蓋，
-      // 否則新流程的主角/照片/風格/裝扮會被洗掉、只剩場景（2026-12-24 綠恐龍事件）。
-      // 重讀失敗就跳過 recent 更新，絕不用生成開始的舊快照整列覆蓋新流程
+    } else if (mode === "set" || mode === "pack40") {
+      const prevState = await getState(db, userId);
+      let recentTexts = prevState?.data?.recentMemeTexts || [];
+      let recentPoses = prevState?.data?.recentPoseIds || [];
+      let recentFingerprints = prevState?.data?.recentCellFingerprints || [];
+      let memeCycle = prevState?.data?.memeCycle || null;
+      let allUsedTexts = [], allUsedPoses = [], allUsedFingerprints = [], nextMemeCycle = null;
+      const batches = mode === "pack40" ? pack40Batches() : [12];
+      const allCells = [];
+      const setProgress = async (batch, done, stage = "generating") => {
+        if (mode !== "pack40") return;
+        try {
+          const curS = await getState(db, userId);
+          await setState(db, userId, curS?.step || "idle",
+            { ...(curS?.data || {}), autoPackProgress: { setId, batch, batches: batches.length, done, total: 40, stage, updatedAt: Date.now() } }, curS);
+        } catch (e) { console.error("[sticker-bg] pack40 progress skipped", e.message); }
+      };
+      await setProgress(1, 0);
+      for (let b = 0; b < batches.length; b++) {
+        let cells = null, lastErr = null;
+        for (let attempt = 0; attempt < 2 && !cells; attempt++) {
+          try {
+            let usedTexts = [], usedPoses = [], usedFingerprints = [], cyc = null;
+            const sheet = await generateStickerSheet({ style: finalStyle, subject, photoUrl: body.photoUrl || null, sceneMode,
+              recentTexts, onTexts: (t) => { usedTexts = t; }, memeCycle, onMemeCycle: (c) => { cyc = c; },
+              recentPoses, onPoses: (x) => { usedPoses = x; },
+              recentFingerprints, onFingerprints: (x) => { usedFingerprints = x; } });
+            const sliced = await sliceStickerSheet(sheet, fetch, sceneMode);
+            if (sliced.length !== 12) throw new Error(`sheet slice ${sliced.length}/12`);
+            cells = sliced.slice(0, batches[b]);
+            // 批次間串接避重/梗字輪替：下一批不出本批出過的
+            allUsedTexts.push(...usedTexts); allUsedPoses.push(...usedPoses); allUsedFingerprints.push(...usedFingerprints);
+            recentTexts = [...usedTexts, ...recentTexts].slice(0, 120);
+            recentPoses = [...usedPoses, ...recentPoses].slice(0, 48);
+            recentFingerprints = [...usedFingerprints, ...recentFingerprints].slice(0, 240);
+            if (cyc) { memeCycle = cyc; nextMemeCycle = cyc; }
+          } catch (e) { lastErr = e; console.error(`[sticker-bg] batch ${b + 1} attempt ${attempt + 1} failed`, e.message); }
+        }
+        if (!cells) throw new Error(`一次打包第 ${b + 1}/${batches.length} 批生成失敗（已重試）：${lastErr?.message || "unknown"}`);
+        allCells.push(...cells);
+        console.log(`[sticker-bg] batch ${b + 1}/${batches.length} done cells=${allCells.length}`);
+        await setProgress(Math.min(b + 2, batches.length), allCells.length);
+      }
       const curState = await getState(db, userId).catch(() => undefined);
       if (curState !== undefined) {
         const cur = curState?.data || {};
         await setState(db, userId, curState?.step ?? "idle",
           { ...cur,
-            recentMemeTexts: [...usedTexts, ...(cur.recentMemeTexts || recentTexts)].slice(0, 120),
+            recentMemeTexts: [...allUsedTexts, ...(cur.recentMemeTexts || [])].slice(0, 120),
             memeCycle: mergeMemeCycle(cur.memeCycle, nextMemeCycle),
-            recentPoseIds: [...usedPoses, ...(cur.recentPoseIds || recentPoses)].slice(0, 48),
-            recentCellFingerprints: [...usedFingerprints, ...(cur.recentCellFingerprints || recentFingerprints)].slice(0, 240) },
+            recentPoseIds: [...allUsedPoses, ...(cur.recentPoseIds || [])].slice(0, 48),
+            recentCellFingerprints: [...allUsedFingerprints, ...(cur.recentCellFingerprints || [])].slice(0, 240) },
           curState).catch((e) => console.error("[sticker-bg] recent merge skipped", e.message));
       } else console.error("[sticker-bg] recent merge skipped: state read failed");
-      console.log("[sticker-bg] sheet generated, slicing 12");
-      const cells = await sliceStickerSheet(sheet, fetch, sceneMode);
-      urls = cells.map((c) => `data:image/png;base64,${c.toString("base64")}`);
+      urls = allCells.map((c) => `data:image/png;base64,${c.toString("base64")}`);
     } else {
       urls = await generateStickers({ style: finalStyle, subject, photoUrl: body.photoUrl || null, sceneMode });
     }
     console.log("[sticker-bg] generated", urls.length);
-    const expected = mode === "set" ? 12 : urls.length;
+    const expected = mode === "pack40" ? 40 : mode === "set" ? 12 : urls.length;
     if (urls.length !== expected)
       throw new Error(`生成張數不齊 ${urls.length}/${expected}，不標 done`);
     // 逐張存進 Supabase；只有真的存成功的才寫進 sticker_images，
@@ -124,7 +152,7 @@ export default async (req) => {
     const storedPaths = [];
     await Promise.all(urls.map(async (u, i) => {
       // 確定性路徑（setId+序號）+ x-upsert：claim 接手重跑覆蓋同一檔，不產生重複圖
-      const path = `${userId}/${setId}-${i}.png`;
+      const path = mode === "pack40" ? `${userId}/pack/auto40-${setId}-${String(i).padStart(2, "0")}.png` : `${userId}/${setId}-${i}.png`;
       try {
         await storeStickerImage(u, path, mode === "animate", fetch, sceneMode);
         storedPaths.push({ idx: i, storage_path: path });
@@ -154,12 +182,34 @@ export default async (req) => {
         await setState(db, userId, stDone.step || "idle", restDone, stDone);
       }
     } catch (e) { console.error("[sticker-bg] lastGen clear skipped", e.message); }
+    if (mode === "pack40") {
+      // 40 張全存好才取代打包區（失敗時原清單不動）；主圖第1張、標籤第2張自動選好
+      const selected = storedPaths.sort((a, b) => a.idx - b.idx).map((x) => x.storage_path);
+      const main = selected[0], tab = selected[1];
+      let zipUrl = null;
+      try { zipUrl = await buildPackZip(userId, selected, main, tab); }
+      catch (e) { console.error("[sticker-bg] pack40 zip failed, pack kept for manual download", e.message); }
+      const curS = await getState(db, userId);
+      await setState(db, userId, curS?.step || "idle",
+        { ...(curS?.data || {}),
+          pack: { selected, main, tab, rescueDone: true, removed: curS?.data?.pack?.removed || [] },
+          autoPack: { setId, selected, main, tab, url: zipUrl, at: Date.now(), expiresAt: Date.now() + 7 * 24 * 3600 * 1000 },
+          autoPackProgress: { setId, batch: 4, batches: 4, done: 40, total: 40, stage: "done", updatedAt: Date.now() } },
+        curS);
+      const back = await getState(db, userId);
+      const backSel = back?.data?.pack?.selected || [];
+      if (backSel.length !== 40 || !selected.every((x) => backSel.includes(x)))
+        console.error("[sticker-bg] pack40 pack readback mismatch", backSel.length);
+      else console.log("[sticker-bg] pack40 done pack=40 zip=", !!zipUrl);
+    }
     // 「我的貼圖」上限 12 張（洗歌 2026-12-22 定案，取代舊 48）：
     // 新一組完成就直接換掉舊的未入選，不用用戶自己刪除作業。
     // 只留最新 12 張；已入選打包區的是 pack/ 複製份（不在 sticker_images），
     // 天然不受影響。舊版打包區若還留原圖路徑、或已捐扭蛋還在獎品池的，
     // 一律保護不刪，免得打包區/獎品池指向不存在的檔案。
     try {
+      if (mode === "pack40") { /* 40張在 pack/ 受保護，不做 cap12 清理 */ }
+      else {
       const allSets = await db.select("sticker_sets",
         `line_user_id=eq.${encodeURIComponent(userId)}&status=eq.done&order=created_at.desc&limit=100`);
       // 保護清單讀取失敗就整段跳過清理（由外層 catch log），絕不當「無保護」刪圖
@@ -195,9 +245,17 @@ export default async (req) => {
         }
       }
       console.log(`[sticker-bg] my-stickers cap12 kept=${Math.min(count, 12)} replaced=${replaced}`);
+      }
     } catch (e) { console.error("[sticker-bg] cleanup failed", e.message); }
   } catch (err) {
     console.error("[sticker-bg] FAILED", err.message, err.stack);
+    if (pack40UserId && setId) {
+      try {
+        const dbF = getClient(); const curF = await getState(dbF, pack40UserId);
+        await setState(dbF, pack40UserId, curF?.step || "idle",
+          { ...(curF?.data || {}), autoPackProgress: { setId, batch: curF?.data?.autoPackProgress?.batch || 1, batches: 4, done: curF?.data?.autoPackProgress?.done || 0, total: 40, stage: "failed", updatedAt: Date.now() } }, curF);
+      } catch {}
+    }
     if (setId) {
       try {
         await getClient().update("sticker_sets",

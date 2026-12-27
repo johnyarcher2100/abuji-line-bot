@@ -54,6 +54,19 @@ export function normalizeSceneMode(sceneMode) {
   if (sceneMode === undefined || sceneMode === null || sceneMode === "") return "white";
   return SCENE_MODES[sceneMode] ? sceneMode : null;
 }
+// 兩模式（2026-12-27 洗歌定版）：set12 一次12張原流程入選打包；
+// pack40 一次打包輸出，自動分批 12+12+12+4 組成40張、自動入打包選主圖標籤產zip。
+export const GEN_MODES = {
+  set12: { label: "🎨 一次12張", desc: "一次一組 12 張，喜歡的按入選，再到打包區打包" },
+  pack40: { label: "📦 一次打包輸出", desc: "自動分批生成 40 張，直接入打包區並完成整組 zip（會取代打包區現有清單）" },
+};
+export function normalizeGenMode(m) { return m === "pack40" ? "pack40" : m === "set12" || m == null || m === "" ? "set12" : null; }
+export function pack40Batches() { return [12, 12, 12, 4]; }
+export function genModeQuickReply(flowId = null) {
+  const suffix = flowId ? `:${flowId}` : "";
+  return { items: Object.entries(GEN_MODES).map(([k, v]) => ({ type: "action", action: {
+    type: "postback", label: v.label, data: `sticker:genmode:${k}${suffix}`, displayText: v.label } })) };
+}
 export function assertSceneMode(sceneMode) {
   const m = normalizeSceneMode(sceneMode);
   if (!m) throw new Error(`場景模式未知（${sceneMode}），已停止生成，請重新選場景模式`);
@@ -325,7 +338,7 @@ export async function getState(db, userId) {
 // 否則刪掉的貼圖會整批復活（2026-12-20 實測 bug：setState 只保留 pack/photos/garbage）。
 // data 沒帶的保留欄位一律從 prev 補回；data 帶了舊 trash（併發/舊卡 spread）則與最新 trash 取聯集，
 // 只有清舊回收區/入選清原圖才帶 __trashReplace:true。
-const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack", "recentMemeTexts", "memeCycle", "recentPoseIds", "recentCellFingerprints", "stockWatch", "seenEventIds", "seenGlobalIds", "lastGen", "authGuard", "gachaDonatedSources", "pendingPhotoPath"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
+const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack", "recentMemeTexts", "memeCycle", "recentPoseIds", "recentCellFingerprints", "stockWatch", "seenEventIds", "seenGlobalIds", "lastGen", "authGuard", "gachaDonatedSources", "pendingPhotoPath", "autoPack", "autoPackProgress"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
 // 2026-12-26 洗歌截圖：選完風格倒退問主角、裝扮步判過期。真因是舊快照整列覆蓋，
 // setState 無版本檢查。修法：同 flowId 單調性閘門（拒絕 step 倒退/subject 遺失，
 // 明確 __restart/__allowSubjectClear 除外）＋ updated_at CAS，衝突重讀合併重試。
