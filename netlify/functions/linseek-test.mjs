@@ -80,7 +80,7 @@ export default async (req) => {
         body: form,
       });
       const asset = await readJsonSafe(assetRes);
-      const assetId = pick(asset.data, ["asset_id", "id", "data.asset_id", "data.id"]);
+      const assetId = pick(asset.data, ["asset.id", "asset.asset_id", "asset_id", "id", "data.asset_id", "data.id", "data.asset.id"]);
       console.log(`[linseek-test] asset upload status=${assetRes.status} asset_id=${assetId ? "ok" : "missing"}`);
       if (!assetRes.ok || !assetId) {
         return json(
@@ -112,7 +112,7 @@ export default async (req) => {
         }),
       });
       const submit = await readJsonSafe(submitRes);
-      const requestId = pick(submit.data, ["request_id", "id", "data.request_id", "data.id"]);
+      const requestId = pick(submit.data, ["request.id", "request.request_id", "request_id", "id", "data.request_id", "data.id", "data.request.id"]);
       console.log(`[linseek-test] submit status=${submitRes.status} request_id=${requestId ?? "missing"}`);
       if (!submitRes.ok || !requestId) {
         return json(
@@ -130,13 +130,15 @@ export default async (req) => {
         headers: auth,
       });
       const body = await readJsonSafe(res);
-      const status = pick(body.data, ["status", "data.status", "state", "data.state"]);
+      const status = pick(body.data, ["request.status", "status", "data.status", "state", "data.state", "data.request.status"]);
       const videoUrl = pick(body.data, [
+        "request.output.video_url",
         "output.video_url",
         "data.output.video_url",
         "video_url",
         "data.video_url",
         "output.url",
+        "data.request.output.video_url",
       ]);
       console.log(`[linseek-test] status poll http=${res.status} status=${status ?? "?"} video=${videoUrl ? "yes" : "no"}`);
       return json(
