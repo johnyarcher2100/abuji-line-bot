@@ -1104,15 +1104,18 @@ function ownPackPath(uid,path){
 // 2026-12-27 打包區變空修復＋救援：
 // ① fail-closed：Storage list 成功回空不再直接清空存回；清單內路徑不在 list
 //    結果時逐檔 HEAD/sign 驗證，確認不存在（404）才清，驗證不明一律保留。
-// ② 救援：掃 uid/pack/*.png，把不在 selected、也不在 removed tombstone 的
-//    打包複製份依建立時間找回（上限 40），lost update 遺失的入選自動回來；
-//    用戶真移除會寫 tombstone＋刪檔，救援不會復活。
+// ② 救援（2026-12-27 晚修正）：只在 selected 全空、且從未救援過時做一次。
+//    舊版每次開打包區/移除前都掃 pack/ 補滿 40，舊版移除（無 tombstone）
+//    殘留的複製份被反覆找回，用戶移除一堆還是很多。現在：清單非空＝
+//    用戶已在管理，直接標記 rescueDone 不救援；救援過一次也標記；
+//    移除動作本身不觸發救援（呼叫端傳 rescue:false）並標記 rescueDone。
+//    用戶真移除寫 tombstone＋真刪複製份；tombstone 殘檔在校正時掃除真刪。
 function normalizePack(raw) {
   const selected = [...new Set((Array.isArray(raw?.selected) ? raw.selected : [])
     .filter((x) => typeof x === "string" && x.includes("/")))];
   const removed = [...new Set((Array.isArray(raw?.removed) ? raw.removed : [])
-    .filter((x) => typeof x === "string" && x.includes("/") && !selected.includes(x)))].slice(-200);
-  return { selected, removed,
+    .filter((x) => typeof x === "string" && x.includes("/") && !selected.includes(x)))].slice(-1000);
+  return { selected, removed, rescueDone: raw?.rescueDone === true,
     main: selected.includes(raw?.main) ? raw.main : null,
     tab: selected.includes(raw?.tab) ? raw.tab : null };
 }
@@ -1205,22 +1208,46 @@ async function reconcilePack(db, userId, rawPack, st = null, opts = {}) {
   if (verifiedMissing.length) {
     removed = verifiedMissing.length;
     const gone = new Set(verifiedMissing);
-    pack = normalizePack({ selected: pack.selected.filter((x) => !gone.has(x)),
+    pack = normalizePack({ ...pack, selected: pack.selected.filter((x) => !gone.has(x)),
       main: pack.main, tab: pack.tab,
       removed: [...pack.removed, ...verifiedMissing] });
   }
-  // 救援：pack/ 裡有檔、selected 沒有、tombstone 也沒有＝遺失的入選，找回來
+  // tombstone 殘檔掃除：已移除但刪檔失敗殘留的 pack/ 複製份真刪，
+  // 不留著等救援掃回來。available 扭蛋獎品來源圖保護不刪；查不到捐贈就跳過掃除。
+  {
+    const tombSet = new Set(pack.removed);
+    const stale = packObjects.map((o) => o.path)
+      .filter((p) => tombSet.has(p) && ownPackPath(userId, p));
+    if (stale.length && typeof hardDeleteStickers === "function") {
+      let donated = null;
+      try {
+        donated = new Set((await listMyDonations(db, userId))
+          .filter((r) => r.status === "available").map((r) => r.source_path));
+      } catch { donated = null; }
+      if (donated) {
+        const targets = stale.filter((p) => !donated.has(p));
+        if (targets.length) {
+          const goneFiles = await hardDeleteStickers(db, targets).catch(() => []);
+          console.log(`[sticker] pack tombstone sweep prefix=${packPrefix} stale=${stale.length} deleted=${goneFiles.length}`);
+        }
+      }
+    }
+  }
+  // 救援只做一次：selected 全空＋從未救援才掃 pack/ 找回；清單非空直接標記完成。
   let rescued = 0;
-  if (opts.rescue !== false && pack.selected.length < 40) {
-    const tomb = new Set(pack.removed);
-    const have = new Set(pack.selected);
-    const candidates = packObjects.map((o) => o.path)
-      .filter((p) => !have.has(p) && !tomb.has(p) && ownPackPath(userId, p));
-    const add = candidates.slice(0, 40 - pack.selected.length);
-    if (add.length) {
-      rescued = add.length;
-      pack = normalizePack({ ...pack, selected: [...pack.selected, ...add] });
-      console.log(`[sticker] pack rescue prefix=${packPrefix} list=${packObjects.length} rescued=${rescued} selected=${pack.selected.length}`);
+  if (opts.rescue !== false && !pack.rescueDone) {
+    if (pack.selected.length && unverified === 0) {
+      pack = normalizePack({ ...pack, rescueDone: true });
+    } else {
+      const tomb = new Set(pack.removed);
+      const candidates = packObjects.map((o) => o.path)
+        .filter((p) => !tomb.has(p) && ownPackPath(userId, p));
+      const add = candidates.slice(0, 40);
+      if (add.length) {
+        rescued = add.length;
+        pack = normalizePack({ ...pack, selected: add, rescueDone: true });
+        console.log(`[sticker] pack rescue once prefix=${packPrefix} list=${packObjects.length} rescued=${rescued}`);
+      }
     }
   }
   if (JSON.stringify(pack) !== JSON.stringify(original)) {
@@ -1642,7 +1669,7 @@ async function handleGachaPostback(replyToken, userId, data, webhookEventId = nu
       if (!prize) { await reply(replyToken, "🏆 這張不在你的收藏裡喔。", "sticker"); return; }
       const st = await getState(db, userId);
       const { pack } = await reconcilePack(db, userId,
-        st?.data?.pack || { selected: [], main: null, tab: null }, st);
+        st?.data?.pack || { selected: [], main: null, tab: null }, st, { rescue: false });
       const packPath = `${userId}/pack/gacha-${prize.id}.png`;
       if (pack.selected.includes(packPath)) {
         await replyPackLight(replyToken, pack, "✅ 這張已在打包區。"); return;
@@ -2694,7 +2721,7 @@ export default async (req, context) => {
           const db = getClient();
           const st = await getState(db, userId);
           const { pack } = await reconcilePack(db, userId,
-            st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null }), st);
+            st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null }), st, { rescue: false });
           if (rawText === "打包下載") {
             if (pack.selected.length !== 40) {
               await reply(event.replyToken, `📦 打包區目前 ${pack.selected.length}/40 張${pack.selected.length < 40 ? `，還差 ${40 - pack.selected.length} 張。在「🖼️ 我的貼圖」按「✅ 入選」集中滿 40 張` : "，超過 40 張，請先移除多餘的"}。`, "sticker");
@@ -2927,7 +2954,7 @@ export default async (req, context) => {
             const uidN = event.source?.userId || "";
             const stN = await getState(db, uidN);
             const { pack: packN } = await reconcilePack(db, uidN,
-              stN?.data?.pack || (stN?.step === "pack" ? stN.data : { selected: [], main: null, tab: null }), stN);
+              stN?.data?.pack || (stN?.step === "pack" ? stN.data : { selected: [], main: null, tab: null }), stN, { rescue: false });
             if (packN.selected.length !== 40) await handlePackPreview(event.replyToken, uidN, null, packN);
             else if (!packN.main || !packN.selected.includes(packN.main)) await handlePackPreview(event.replyToken, uidN, "main", packN);
             else if (!packN.tab || !packN.selected.includes(packN.tab)) await handlePackPreview(event.replyToken, uidN, "tab", packN);
@@ -3064,7 +3091,7 @@ export default async (req, context) => {
             const d = { ...(st?.data || {}) };
             let packB = d.pack || (st?.step === "pack" ? d : { selected: [], main: null, tab: null });
             if (data.startsWith("sticker:packbatch")) {
-              const recB = await reconcilePack(db, uidB, packB, st);
+              const recB = await reconcilePack(db, uidB, packB, st, { rescue: false });
               packB = recB.pack; d.pack = packB;
               d.batchPack = (d.batchPack || []).filter((x) => packB.selected.includes(x));
             }
@@ -3148,9 +3175,12 @@ export default async (req, context) => {
               if (!sel.length) { await light("沒有可移除的勾選貼圖（扭蛋獎品來源圖受保護）。", batchPackQR(0)); return; }
               packB.selected = packB.selected.filter(x=>!sel.includes(x));
               packB.removed = [...new Set([...(packB.removed || []), ...sel])]; // tombstone：救援不復活
+              packB.rescueDone = true; // 用戶已在管理打包區，救援永不再掃回舊圖
               if (sel.includes(packB.main)) packB.main = null;
               if (sel.includes(packB.tab)) packB.tab = null;
-              await hardDeleteStickers(db, sel);
+              const delB = await hardDeleteStickers(db, sel); // 真刪 pack/ 複製份
+              const failB = sel.filter((x) => !delB.includes(x));
+              if (failB.length) await hardDeleteStickers(db, failB); // 失敗重刪一次，殘檔由 tombstone 掃除
               await save({ pack: packB, batchPack: [], lastPackRemoved: [] });
               await replyPackLight(event.replyToken, packB, `❌ 已移除 ${sel.length} 張。`); return;
             }
@@ -3201,7 +3231,7 @@ export default async (req, context) => {
           const st = await getState(db, event.source?.userId || "");
           const uidPick = event.source?.userId || "";
           let { pack } = await reconcilePack(db, uidPick,
-            st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null }), st);
+            st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null }), st, { rescue: false });
           const packPath = path.includes("/pack/") ? path
             : `${uidPick}/pack/${path.split("/").pop()}`;
           // path 嚴格驗 own path 防穿越/偽造：入選只准自己的原圖，
@@ -3225,8 +3255,12 @@ export default async (req, context) => {
               .filter((r) => r.status === "available").map((r) => r.source_path));
             pack.selected = pack.selected.filter((p) => p !== packPath && p !== path);
             pack.removed = [...new Set([...(pack.removed || []), packPath, path])];
-            await hardDeleteStickers(db, [packPath, path]
-              .filter((x) => ownPackPath(uidPick, x) && !donatedRm.has(x)));
+            pack.rescueDone = true; // 用戶已在管理打包區，救援永不再掃回舊圖
+            const delTargets = [...new Set([packPath, path])]
+              .filter((x) => ownPackPath(uidPick, x) && !donatedRm.has(x));
+            const delRm = await hardDeleteStickers(db, delTargets); // 真刪 pack/ 複製份
+            const failRm = delTargets.filter((x) => !delRm.includes(x));
+            if (failRm.length) await hardDeleteStickers(db, failRm); // 失敗重刪一次，殘檔由 tombstone 掃除
             if (pack.main === packPath || pack.main === path) pack.main = null;
             if (pack.tab === packPath || pack.tab === path) pack.tab = null;
           } else if (kind === "packpick") {
@@ -3343,6 +3377,7 @@ export default async (req, context) => {
             const pack2 = normalizePack(st2?.data?.pack);
             pack2.selected = pack2.selected.filter((x) => x !== packPath && x !== path);
             pack2.removed = [...new Set([...pack2.removed, packPath, path])];
+            pack2.rescueDone = true;
             if (pack2.main === packPath || pack2.main === path) pack2.main = null;
             if (pack2.tab === packPath || pack2.tab === path) pack2.tab = null;
             const m2 = await setState(db, uidPick, st2?.step || "idle",

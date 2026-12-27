@@ -299,6 +299,7 @@ export function mergePackState(prevPack, basePack, dataPack) {
     removed: [...new Set((Array.isArray(p?.removed) ? p.removed : []).filter((x) => typeof x === "string"))],
     main: typeof p?.main === "string" ? p.main : null,
     tab: typeof p?.tab === "string" ? p.tab : null,
+    rescueDone: p?.rescueDone === true,
   });
   const prev = norm(prevPack), base = norm(basePack), data = norm(dataPack);
   const baseSet = new Set(base.selected), dataSet = new Set(data.selected);
@@ -319,7 +320,10 @@ export function mergePackState(prevPack, basePack, dataPack) {
     return v && selSet.has(v) ? v : null;
   };
   return { selected, main: pick("main"), tab: pick("tab"),
-    removed: [...tomb].filter((x) => !selSet.has(x)).slice(-200) };
+    // 救援只做一次：一旦完成（或用戶已在管理打包區）旗標永久保留，
+    // 之後移除到空也不再掃 pack/ 把舊複製份找回來。
+    rescueDone: prev.rescueDone || data.rescueDone,
+    removed: [...tomb].filter((x) => !selSet.has(x)).slice(-1000) };
 }
 export async function setState(db, userId, step, data = {}, prevOpt = undefined) {
   const trashReplace = data?.__trashReplace === true;
