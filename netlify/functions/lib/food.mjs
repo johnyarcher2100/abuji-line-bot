@@ -10,10 +10,21 @@ export function osmTileUrl(lat, lng) {
   const y = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n);
   return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
 }
+export function validRealImageUrl(u) {
+  try {
+    const url = new URL(String(u || ""));
+    if (url.protocol !== "https:") return false;
+    if (!/(^|\.)wikimedia\.org$|(^|\.)wikipedia\.org$/.test(url.hostname)) return false;
+    return /\.(jpe?g|png|webp)$/i.test(url.pathname) || url.pathname.includes("Special:FilePath");
+  } catch { return false; }
+}
 function wikimediaUrl(v) {
   if (!v) return "";
   const s = String(v).trim();
-  if (/^https?:\/\//i.test(s)) return s.replace(/^http:\/\//i, "https://");
+  if (/^https?:\/\//i.test(s)) {
+    const https = s.replace(/^http:\/\//i, "https://");
+    return validRealImageUrl(https) ? https : ""; // 非 Wikimedia/非圖片 URL 不當實景圖
+  }
   const name = s.replace(/^File:/i, "").trim();
   return name ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(name.replace(/ /g, "_"))}?width=600` : "";
 }
@@ -43,7 +54,8 @@ export function nominatimSearch(query, viewbox, limit) {
     lastNominatimStart = Date.now();
     const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&limit=${limit}&extratags=1&viewbox=${viewbox}&bounded=1`;
     const r = await fetch(url, { headers: { "User-Agent": "abuji-line-bot" }, signal: AbortSignal.timeout(8000) });
-    const data = r.ok ? await r.json() : [];
+    if (!r.ok) { const e = new Error(`Nominatim HTTP ${r.status}`); e.code = "upstream"; throw e; }
+    const data = await r.json();
     if (data.length) { nominatimCache.set(cacheKey, { at: Date.now(), data }); if (nominatimCache.size > 200) nominatimCache.delete(nominatimCache.keys().next().value); }
     return data;
   };
@@ -150,9 +162,9 @@ export function placeBadgeRow(p, theme) {
 export const GOLD_THEME = { bg: "#FFF8E1", border: "#FFE082", label: "#B8860B", value: "#8D6E00" };
 
 // 前 2 優選（只在 featuredMax 內、不硬湊）＋其餘依距離；list 附 meta 給 webhook 文案
-export function selectPlaces(all, { featuredMax, initialRadius, radiusUsed, source, featuredScore, reasonOf }) {
+export function selectPlaces(all, { featuredMax, initialRadius, radiusUsed, source, featuredScore, reasonOf, featuredMinQuality = 0 }) {
   const featured = all
-    .filter((p) => p.d <= featuredMax && p.featuredOk !== false)
+    .filter((p) => p.d <= featuredMax && p.featuredOk !== false && (p.quality ?? 0) >= featuredMinQuality) // 品質下限：不足不硬湊金色
     .sort((a, b) => featuredScore(b) - featuredScore(a))
     .slice(0, 2)
     .map((p) => ({ ...p, featured: true, reason: reasonOf(p) }));
@@ -165,6 +177,7 @@ export function selectPlaces(all, { featuredMax, initialRadius, radiusUsed, sour
   list.meta = {
     source, radiusUsed, featuredMax, initialRadius,
     expanded: radiusUsed > initialRadius || list.some((p) => p.expanded),
+    radiusNote: radiusUsed > initialRadius ? `已擴大搜尋範圍至 ${(radiusUsed / 1000).toFixed(1)} 公里` : `搜尋範圍 ${(radiusUsed / 1000).toFixed(1)} 公里`,
     featuredCount: featured.length,
     featuredShort: featured.length < 2,
   };
@@ -221,7 +234,7 @@ function foodReason(p) {
   if (!bits.length) bits.push("在地店家、非連鎖");
   return bits.slice(0, 3).join("・");
 }
-const FOOD_OPTS = { featuredMax: 2000, initialRadius: 1500, featuredScore: foodFeaturedScore, reasonOf: foodReason };
+const FOOD_OPTS = { featuredMax: 2000, initialRadius: 1500, featuredScore: foodFeaturedScore, reasonOf: foodReason, featuredMinQuality: 4 };
 
 async function findFoodOverpass(lat, lng) {
   let all = [], radiusUsed = 1500;
@@ -238,7 +251,7 @@ async function findFoodOverpass(lat, lng) {
     }).filter((p) => p.d <= radius + 50));
     if (all.length >= 10) break; // 不足才擴大到下一階，超過 5km 不再硬湊
   }
-  if (!all.length) throw new Error("Overpass food no results");
+  if (!all.length) { const e = new Error("Overpass food no results"); e.code = "not_found"; throw e; }
   return selectPlaces(all, { ...FOOD_OPTS, radiusUsed, source: "overpass" });
 }
 
@@ -274,16 +287,27 @@ async function findFoodNominatim(lat, lng) {
     if (dedupeByName([...seen.values()]).length >= 10) break;
   }
   const all = dedupeByName([...seen.values()]);
-  if (!all.length) throw new Error("Nominatim food no results");
+  if (!all.length) { const e = new Error("Nominatim food no results"); e.code = "not_found"; throw e; }
   return selectPlaces(all, { ...FOOD_OPTS, radiusUsed, source: "nominatim-fallback" });
 }
 
 export async function findFood(lat, lng) {
+  const deadline = Date.now() + 22000;
+  let overpassList = null;
   try {
-    return await findFoodOverpass(lat, lng);
+    overpassList = await findFoodOverpass(lat, lng);
+    if (overpassList.length >= 10 || Date.now() > deadline - 4000) return overpassList;
+    // Overpass 回空/太少：Nominatim 補齊，補齊失敗保留先前結果不丟
+    try {
+      const extra = await findFoodNominatim(lat, lng);
+      const merged = dedupeByName([...overpassList, ...extra]);
+      const out = selectPlaces(merged, { ...FOOD_OPTS, radiusUsed: Math.max(overpassList.meta?.radiusUsed || 1500, extra.meta?.radiusUsed || 1500), source: "overpass+nominatim" });
+      out.meta.supplemented = true;
+      return out;
+    } catch { return overpassList; }
   } catch (e) {
     console.error("food overpass failed, fallback nominatim:", e.message);
-    return findFoodNominatim(lat, lng);
+    return findFoodNominatim(lat, lng); // 查無(not_found)/故障(upstream)由錯誤碼區分
   }
 }
 

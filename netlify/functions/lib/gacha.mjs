@@ -5,6 +5,7 @@
 // - 未被抽走可撤回；活動不定期開放，開關由管理者控制
 // - 每場活動每人限抽 3 次，捐過獎品的人多 1 次；不能抽自己捐的、不能重複抽到同一張
 // 資料表見 supabase/gacha.sql。表格未建立時所有入口回友善提示，不影響既有功能。
+import { getState, setState } from "./sticker.mjs";
 export const GACHA_MAX_DONATE = 3;
 export const GACHA_BASE_DRAWS = 3;
 export const GACHA_DONOR_BONUS = 1;
@@ -21,11 +22,12 @@ export function isPhotoPrompt(prompt) {
 }
 // 來源判定：photo=真人照片組、unknown=查不到組別或 prompt 為空（保守不可捐）、ok=可捐
 export async function prizeSourceStatus(db, donorId, path) {
+  // 讀取失敗 throw（fail-closed 由呼叫端明示），絕不 catch 成 unknown 後誤判/誤刪
   const imgs = await db.select("sticker_images",
-    `storage_path=eq.${encodeURIComponent(path)}&select=set_id`).catch(() => []);
+    `storage_path=eq.${encodeURIComponent(path)}&select=set_id`);
   if (!imgs?.length) return "unknown";
   const sets = await db.select("sticker_sets",
-    `id=eq.${encodeURIComponent(imgs[0].set_id)}&line_user_id=eq.${encodeURIComponent(donorId)}&select=prompt`).catch(() => []);
+    `id=eq.${encodeURIComponent(imgs[0].set_id)}&line_user_id=eq.${encodeURIComponent(donorId)}&select=prompt`);
   if (!sets?.length) return "unknown";
   const prompt = String(sets[0].prompt || "").trim();
   if (!prompt) return "unknown";
@@ -49,7 +51,7 @@ export async function getGachaSettings(db) {
   return rows?.[0] || { id: 1, is_open: false, event_id: null };
 }
 export async function setGachaOpen(db, open) {
-  const cur = await getGachaSettings(db).catch(() => ({ id: 1, is_open: false, event_id: null }));
+  const cur = await getGachaSettings(db); // 讀取失敗 throw，不以「未開放」假設切換活動
   // 已開放時再按「開啟」不重置 event_id，避免活動中誤觸把大家抽獎次數歸零重抽
   if (open && cur.is_open && cur.event_id) return cur;
   if (!open && !cur.is_open) return cur;
@@ -113,7 +115,8 @@ export async function notifyPabblyGacha({ event, nickname, prize, session } = {}
 
 // 驗證這張圖屬於用戶且不是照片主角；回傳 {ok} 或 {error}
 export async function checkDonatable(db, userId, path) {
-  if (!path || !path.startsWith(`${userId}/`) || path.includes("/pack/") ||
+  const ownRe = new RegExp(`^${String(userId).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/[A-Za-z0-9][A-Za-z0-9._-]*\\.png$`);
+  if (!path || !ownRe.test(path) || path.includes("..") ||
       path.split("/").pop().startsWith("photo-"))
     return { error: "🎁 這張貼圖不能捐贈喔，請從「🖼️ 我的貼圖」挑一張。" };
   const [source, mine] = await Promise.all([
@@ -150,23 +153,43 @@ export async function copyStickerObject(sourceKey, destinationKey, fetchImpl = f
   return res.ok || res.status === 409;
 }
 export async function deleteStickerObject(path, fetchImpl = fetch) {
-  await fetchImpl(`${supaBase()}/storage/v1/object/sticker-images/${path}`,
-    { signal: AbortSignal.timeout(8000), method: "DELETE", headers: storageHeaders() }).catch(() => {});
+  const res = await fetchImpl(`${supaBase()}/storage/v1/object/sticker-images/${path}`,
+    { signal: AbortSignal.timeout(8000), method: "DELETE", headers: storageHeaders() });
+  if (!res.ok && res.status !== 404) console.error("[gacha] delete object failed", res.status, path);
+  return res.ok || res.status === 404;
 }
 
 // 捐贈：複製一份進獎品池（原圖保留），同意條款由呼叫端確認後才進來
 export async function donatePrize(db, userId, path, donorLabel, fetchImpl = fetch) {
+  // 後端再驗一次來源：unknown/photo 一律不放行（不只靠呼叫端 checkDonatable）
+  const source = await prizeSourceStatus(db, userId, path);
+  if (source !== "ok") throw new Error(`gacha donate refused: source ${source}`);
   const dest = `gacha/${userId}/${Date.now()}-${path.split("/").pop()}`;
   if (!(await copyStickerObject(path, dest, fetchImpl)))
     throw new Error("gacha copy failed");
+  const row = {
+    donor_id: userId, donor_label: donorLabel || "阿布吉朋友",
+    source_path: path, storage_path: dest, status: "available", consent: true,
+  };
   try {
-    const rows = await db.insert("gacha_prizes", {
-      donor_id: userId, donor_label: donorLabel || "阿布吉朋友",
-      source_path: path, storage_path: dest, status: "available", consent: true,
-    });
-    return rows[0];
+    // 捐贈列存來源判定；欄位不存在（舊 SQL）才退回無欄位 insert，
+    // 並把判定記到用戶 state（gachaDonatedSources）供刪除保護/稽核
+    try {
+      const rows = await db.insert("gacha_prizes", { ...row, source_status: source });
+      return rows[0];
+    } catch (e) {
+      if (!/source_status|column .* does not exist|schema cache/i.test(String(e?.message || e))) throw e;
+      const rows = await db.insert("gacha_prizes", row);
+      try {
+        const st = await getState(db, userId);
+        const rec = { ...(st?.data?.gachaDonatedSources || {}), [path]: source };
+        await setState(db, userId, st?.step || "idle",
+          { ...(st?.data || {}), gachaDonatedSources: rec }, st);
+      } catch (e2) { console.error("[gacha] source record to state failed", e2.message); }
+      return rows[0];
+    }
   } catch (e) {
-    await deleteStickerObject(dest, fetchImpl);
+    await deleteStickerObject(dest, fetchImpl).catch(() => {});
     throw e;
   }
 }
@@ -180,7 +203,7 @@ export async function withdrawPrize(db, userId, prizeId) {
 async function findDrawByWebhookEvent(db, webhookEventId) {
   if (!webhookEventId) return null;
   const rows = await db.select("gacha_draws",
-    `webhook_event_id=eq.${enc(webhookEventId)}&limit=1`).catch(() => []);
+    `webhook_event_id=eq.${enc(webhookEventId)}&limit=1`); // 讀取失敗 throw，不假裝沒抽過
   if (!rows?.length) return null;
   const prizes = await db.select("gacha_prizes", `id=eq.${enc(rows[0].prize_id)}&limit=1`);
   return prizes?.[0] ? { prize: prizes[0], draw: rows[0] } : null;
@@ -191,9 +214,9 @@ async function findDrawByWebhookEvent(db, webhookEventId) {
 export async function drawPrize(db, userId, random = Math.random, webhookEventId = null) {
   const dup = await findDrawByWebhookEvent(db, webhookEventId);
   if (dup) {
-    const donated0 = await hasDonated(db, userId).catch(() => false);
+    const donated0 = await hasDonated(db, userId);
     const limit0 = drawLimit(donated0);
-    const used0 = await countDraws(db, dup.draw.event_id, userId).catch(() => dup.draw.slot || 1);
+    const used0 = await countDraws(db, dup.draw.event_id, userId);
     return { prize: dup.prize, limit: limit0, used: used0, event_id: dup.draw.event_id,
       remaining: Math.max(0, limit0 - used0), duplicate: true };
   }
@@ -211,10 +234,11 @@ export async function drawPrize(db, userId, random = Math.random, webhookEventId
     const prize = pickPrize(pool, userId, claimedSources, random);
     // 安全網：已捐進池的真人照片獎品（舊版漏擋）抽獎前逐筆驗來源，
     // 確認真人就下架 removed 換一張，絕不讓它被抽走。
-    if (prize && await prizeSourceStatus(db, prize.donor_id, prize.source_path).catch(() => "unknown") === "photo") {
+    // fail-closed：來源不是明確 ok（photo 或 unknown）一律下架不放行抽走
+    if (prize && await prizeSourceStatus(db, prize.donor_id, prize.source_path) !== "ok") {
       await db.update("gacha_prizes", `id=eq.${enc(prize.id)}&status=eq.available`,
-        { status: "removed", updated_at: new Date().toISOString() }).catch(() => {});
-      console.error("[gacha] removed photo prize from pool", prize.id);
+        { status: "removed", updated_at: new Date().toISOString() });
+      console.error("[gacha] removed unverified prize from pool", prize.id);
       continue;
     }
     if (!prize)
@@ -232,7 +256,8 @@ export async function drawPrize(db, userId, random = Math.random, webhookEventId
           slot: used + 1, webhook_event_id: webhookEventId || null });
     } catch (e) {
       await db.update("gacha_prizes", `id=eq.${enc(prize.id)}`,
-        { status: "available", claimed_by: null, claimed_event: null, claimed_at: null }).catch(() => {});
+        { status: "available", claimed_by: null, claimed_event: null, claimed_at: null })
+        .catch((e) => console.error("[gacha] prize rollback failed", prize.id, e.message));
       // 資料表還沒跑新版 gacha.sql（缺 slot/webhook_event_id 欄）就直接拋錯，不要假裝手速太快
       if (/could not find the '(slot|webhook_event_id)' column|column .* does not exist|schema cache/i.test(String(e?.message || e))) throw e;
       // 同一 LINE 事件重送併發進來：回傳第一次抽到的，不重複扣次數

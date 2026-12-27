@@ -53,7 +53,7 @@ function scenicReason(p) {
   if (!bits.length) bits.push("附近景點");
   return bits.slice(0, 3).join("・");
 }
-const SCENIC_OPTS = { featuredMax: 2500, initialRadius: 2500, featuredScore: scenicFeaturedScore, reasonOf: scenicReason };
+const SCENIC_OPTS = { featuredMax: 2500, initialRadius: 2500, featuredScore: scenicFeaturedScore, reasonOf: scenicReason, featuredMinQuality: 3 };
 
 // Overpass 景點品質門檻：attraction/viewpoint 雜訊多（平台/賞蝶區/小雕像），
 // 要有名氣訊號或明確景點名稱才入列；博物館/動物園等地標類型直接入列
@@ -126,7 +126,7 @@ async function findScenicOverpass(lat, lng) {
     if (merged.length >= 10) { pool = merged; break; }
     pool = merged;
   }
-  if (!pool.length) throw new Error("Overpass scenic no results");
+  if (!pool.length) { const e = new Error("Overpass scenic no results"); e.code = "not_found"; throw e; }
   return selectPlaces(pool, { ...SCENIC_OPTS, radiusUsed, source: "overpass" });
 }
 
@@ -173,13 +173,23 @@ async function findScenicNominatim(lat, lng) {
     if (dedupeByName([...seen.values()]).length >= 10) break;
   }
   const all = dedupeByName([...seen.values()]);
-  if (!all.length) throw new Error("Nominatim scenic no results");
+  if (!all.length) { const e = new Error("Nominatim scenic no results"); e.code = "not_found"; throw e; }
   return selectPlaces(all, { ...SCENIC_OPTS, radiusUsed, source: "nominatim-fallback" });
 }
 
 export async function findScenic(lat, lng) {
+  const deadline = Date.now() + 22000;
+  let overpassList = null;
   try {
-    return await findScenicOverpass(lat, lng);
+    overpassList = await findScenicOverpass(lat, lng);
+    if (overpassList.length >= 10 || Date.now() > deadline - 4000) return overpassList;
+    try { // 太少就 Nominatim 補齊，失敗保留先前結果
+      const extra = await findScenicNominatim(lat, lng);
+      const merged = dedupeByName([...overpassList, ...extra]);
+      const out = selectPlaces(merged, { ...SCENIC_OPTS, radiusUsed: Math.max(overpassList.meta?.radiusUsed || 2500, extra.meta?.radiusUsed || 2500), source: "overpass+nominatim" });
+      out.meta.supplemented = true;
+      return out;
+    } catch { return overpassList; }
   } catch (e) {
     console.error("scenic overpass failed, fallback nominatim:", e.message);
     return findScenicNominatim(lat, lng);

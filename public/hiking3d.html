@@ -76,10 +76,10 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 <div id="flow"><div id="recDot">🔴 錄製影片中 <span id="recPct">0%</span>（即時錄製，請勿切換 App）</div>
 <div id="flowRow"><button id="photoBtn">📷 照片點</button><button id="mainBtn">▶ 開始記錄</button><button id="abandonBtn">🗑 放棄</button></div>
 <div id="shareRow"><button class="shareBtn" id="shareBtn">📤 分享影片</button><button class="shareBtn link" id="linkBtn">🔗 產生連結</button></div>
-<button id="subBtn">🎬 今天的健行飛行</button></div>
+<button id="subBtn">🎬 示範路線飛行</button></div>
 <div id="endCard"><span id="endBadge"></span><div id="endRecord"></div>
 <div id="endComment"></div><div id="endGrid"></div>
-<div id="endCompare"></div><div id="endDemo">2026-12-25 健行</div><button id="endShareBtn">📤 分享</button></div>
+<div id="endCompare"></div><div id="endDemo">示範路線・示範數據（2026-12-25 健行紀錄）</div><button id="endShareBtn">📤 分享</button></div>
 <div id="toast"></div>
 <script>
 const map=new maplibregl.Map({container:'map',preserveDrawingBuffer:true,center:[120.7846,24.1729],zoom:13.5,pitch:62,bearing:-20,maxPitch:80,
@@ -101,13 +101,43 @@ function fmtTime(t){const d=new Date(t),p=n=>String(n).padStart(2,'0');
 function fmtDur(ms){const s=Math.max(0,Math.round(ms/1000)),p=n=>String(n).padStart(2,'0');
  const h=Math.floor(s/3600),m=Math.floor(s%3600/60);
  return h?`${h}:${p(m)}:${p(s%60)}`:`${p(m)}:${p(s%60)}`;}
+/* === PURE-LOGIC-START（tests-hiking.mjs 抽取此區塊做 mock 驗證） ===
+   規格預設包（保守預設，待洗歌定規格後再調整數值）：
+   - resumeMaxAgeMs：未結束記錄超過 12 小時未活動，開頁先問繼續/放棄，不自動續記。
+   - eleHysteresisM：海拔平滑後變化達 ±3m 才累計爬升，濾掉 GPS/DEM 抖動灌水。
+   - gpsAccuracyMaxM：定位精度差於 50m 的點不記入軌跡（小人位置仍顯示）。
+   - gap 段（離開頁面期間、點上 gap=true）距離不計入，只畫直線連接供參考。 */
+const SPEC={resumeMaxAgeMs:12*3600e3,eleHysteresisM:3,gpsAccuracyMaxM:50};
 function haversine(a,b){const R=6371000,dLa=(b.lat-a.lat)*Math.PI/180,dLo=(b.lng-a.lng)*Math.PI/180;
  const s=Math.sin(dLa/2)**2+Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLo/2)**2;
  return 2*R*Math.asin(Math.sqrt(s));}
 function bearingOf(a,b){const dLo=(b.lng-a.lng)*Math.PI/180,la1=a.lat*Math.PI/180,la2=b.lat*Math.PI/180;
  const y=Math.sin(dLo)*Math.cos(la2),x=Math.cos(la1)*Math.sin(la2)-Math.sin(la1)*Math.cos(la2)*Math.cos(dLo);
  return (Math.atan2(y,x)*180/Math.PI+360)%360;}
-function cumDist(pts){const c=[0];for(let i=1;i<pts.length;i++)c.push(c[i-1]+haversine(pts[i-1],pts[i]));return c;}
+/* 進入 gap 點的那一段是離開期間的直線推測，不計距離（避免灌水） */
+function segDist(a,b){return b&&b.gap?0:haversine(a,b);}
+function cumDist(pts){const c=[0];for(let i=1;i<pts.length;i++)c.push(c[i-1]+segDist(pts[i-1],pts[i]));return c;}
+function isUsableFix(accuracy){return accuracy==null||!isFinite(accuracy)||accuracy<=SPEC.gpsAccuracyMaxM;}
+/* 海拔序列平滑：3 點移動平均（缺值跳過），回傳與 pts 等長、缺值為 null */
+function smoothedEles(pts){
+ const raw=pts.map(q=>(q.ele!=null&&isFinite(q.ele))?q.ele:null);
+ return raw.map((e,i)=>{if(e==null)return null;
+  const w=[e]; /* 不跨 gap 平滑，否則離開期間的海拔跳升會洩漏進 gap 前一點 */
+  if(i>0&&!pts[i].gap&&raw[i-1]!=null)w.push(raw[i-1]);
+  if(i<raw.length-1&&!pts[i+1].gap&&raw[i+1]!=null)w.push(raw[i+1]);
+  return w.reduce((a,b)=>a+b,0)/w.length;});}
+/* 爬升：平滑 + 遲滯門檻。參考海拔 ref 只有在變化達門檻時才移動，
+   上升達門檻才累計、下降達門檻只重置 ref；小抖動一律不計。
+   gap 點不參與（離開期間海拔變化不算爬升），且 gap 後第一點重新定 ref。 */
+function gainWithHysteresis(pts){
+ const eles=smoothedEles(pts);let gain=0,ref=null;
+ for(let i=0;i<pts.length;i++){const e=eles[i];if(e==null)continue;
+  if(pts[i].gap){ref=e;continue;}
+  if(ref==null){ref=e;continue;}
+  if(e-ref>=SPEC.eleHysteresisM){gain+=e-ref;ref=e;}
+  else if(ref-e>=SPEC.eleHysteresisM){ref=e;}}
+ return Math.round(gain);}
+/* === PURE-LOGIC-END === */
 function interpAt(pts,cum,d){ /* 依累計距離內插，回傳 {lat,lng,ele,t,i} */
  const total=cum[cum.length-1]||0;d=Math.min(Math.max(d,0),total);
  let i=0;while(i<pts.length-2&&cum[i+1]<d)i++;
@@ -243,12 +273,12 @@ function onPos(pos,announce){
    if(d>3&&dt>0){o={bearing:bearingOf(prev,{lat,lng}),speed:d/dt,moving:true,
     slope:(altitude!=null&&prev.altitude!=null)?(altitude-prev.altitude)/d:0};}}
   setPerson(lat,lng,o);}
- if(recording)recPoint(lat,lng,altitude);
+ if(recording)recPoint(lat,lng,altitude,accuracy);
  if(follow&&!playing)map.easeTo({center:[lng,lat],zoom:Math.max(map.getZoom(),14.5),pitch:62});
  if(announce){let eleTxt='';
   elevationAt(lat,lng).then(e=>{eleTxt=`海拔約 ${Math.round(e).toLocaleString()} m｜`;}).catch(()=>{})
   .finally(()=>showToast(`🚶 ${eleTxt}精度 ±${Math.round(accuracy)} m${accuracy>100?'（偏低，僅供參考）':''}`,5000));}}
-function gpsError(err){showToast('⚠️ 定位失敗：'+(err.code===1?'請到瀏覽器設定開啟定位權限':err.message),5000);}
+function gpsError(err){showToast('⚠️ 定位失敗：'+(err&&err.code===1?'請到瀏覽器設定開啟定位權限':'請確認定位已開啟、到空曠處再試一次'),5000);}
 function startWatch(announce){
  if(!navigator.geolocation){showToast('⚠️ 此瀏覽器不支援定位',4000);return false;}
  if(!window.isSecureContext){showToast('⚠️ 定位需要 https 頁面',4000);return false;}
@@ -306,8 +336,8 @@ function saveTrack(){try{localStorage.setItem(TRACK_KEY,JSON.stringify(track));s
 function persistRecording(){if(recording){saveTrack();saveSession();}}
 document.addEventListener('visibilitychange',()=>{
  if(document.visibilityState==='hidden')persistRecording();
- else if(recording){startWatch(false);requestWakeLock();
-  showToast('⏺️ 已回到記錄中，繼續記錄（離開期間沒有 GPS 點）',5000);}});
+ else if(recording){resumeGapPending=track.length>0;startWatch(false);requestWakeLock();
+  showToast('⏺️ 已回到記錄中，繼續記錄（離開期間沒有 GPS 點、該段不計距離）',5000);}});
 window.addEventListener('pagehide',persistRecording);
 window.addEventListener('beforeunload',persistRecording);
 async function requestWakeLock(){try{if(navigator.wakeLock&&!wakeLock)
@@ -318,8 +348,13 @@ function drawRoute(pts,progressPts){
   coordinates:pts.map(p=>[p.lng,p.lat])},properties:{}});
  if(prog)prog.setData({type:'Feature',geometry:{type:'LineString',
   coordinates:(progressPts||pts).map(p=>[p.lng,p.lat])},properties:{}});}
-function recPoint(lat,lng,altitude){
+let lastAccToastT=0;
+function recPoint(lat,lng,altitude,accuracy){
  const now=Date.now(),last=track[track.length-1];
+ if(!isUsableFix(accuracy)){ /* 精度太差不記點，避免漂移灌距離（預設 >50m，待洗歌定規格） */
+  if(now-lastAccToastT>30000){lastAccToastT=now;
+   showToast(`📍 定位精度 ±${Math.round(accuracy)} m 偏低，此點不記入軌跡`,4000);}
+  return;}
  if(last&&now>last.t&&now-last.t<3000)return;
  if(last&&haversine(last,{lat,lng})<8&&now-last.t<15000)return;
  const pt={t:now,lat,lng,ele:(altitude!=null&&isFinite(altitude))?Math.round(altitude):null};
@@ -346,19 +381,29 @@ function setFlow(state,mainText,subText){
  else sb.style.display='none';}
 function flowIdle(){
  setFlow('idle','▶ 開始記錄',
-  lastFlight?'🎬 再次輸出飛行影片':(track.length>=2?'🎬 輸出飛行影片':'🎬 今天的健行飛行'));}
+  lastFlight?'🎬 再次輸出飛行影片':(track.length>=2?'🎬 輸出飛行影片':'🎬 示範路線飛行'));}
 async function startRecording(){
  hideEndCard();
  if(playing)stopPlay();
- if(!startWatch(false))return;
+ if(!navigator.geolocation){showToast('⚠️ 此瀏覽器不支援定位',4000);return;}
+ if(!window.isSecureContext){showToast('⚠️ 定位需要 https 頁面',4000);return;}
+ /* 先定位成功才清舊軌跡：定位失敗時上一條軌跡原封不動 */
+ showToast('定位中，成功後開始記錄…');
+ let pos;
+ try{pos=await new Promise((resolve,reject)=>
+  navigator.geolocation.getCurrentPosition(resolve,reject,
+   {enableHighAccuracy:true,maximumAge:10000,timeout:20000}));}
+ catch(e){gpsError(e);showToast('⚠️ 定位未成功，未開始記錄（舊軌跡保留）',5000);return;}
  if(track.length>=2&&!confirm('開始新記錄會覆蓋上一條軌跡，繼續？'))return;
- track=[];recording=true;recStartT=Date.now();follow=true;saveTrack();saveSession();
+ onPos(pos,false);
+ track=[];recording=true;recStartT=Date.now();follow=true;resumeGapPending=false;
+ saveTrack();saveSession();startWatch(false);
  $('rec').classList.add('rec');$('recIc').textContent='⏹️';$('recLb').textContent='停止';
  setFlow('recording','⏹ 結束',null);
  showHud('⏺️ 記錄中');updateHud(0,0,null);
  showToast('⏺️ 自動記錄中：請保持此頁開啟，要拍照按 📷，走完按結束',6000);
  await requestWakeLock();startRecTimer();
- if(lastPos)recPoint(lastPos.lat,lastPos.lng,lastPos.altitude);}
+ recPoint(pos.coords.latitude,pos.coords.longitude,pos.coords.altitude,pos.coords.accuracy);}
 function startRecTimer(){clearInterval(recTimer);
  recTimer=setInterval(()=>{if(!recording)return;
   const cum=cumDist(track);
@@ -368,6 +413,15 @@ function startRecTimer(){clearInterval(recTimer);
 /* 重新開啟頁面：發現未按結束的記錄就自動恢復續記，不消失、不覆蓋 */
 function resumeRecordingIfAny(){
  const sess=loadSession();if(!sess)return false;
+ /* 期限（保守預設 12 小時，待洗歌定規格）：太久未活動的未結束記錄不自動續記，
+    避免隔天開頁把整段時間/距離灌進去；先問繼續或放棄。 */
+ const staleMs=Date.now()-(sess.lastSaveT||sess.startT);
+ if(staleMs>SPEC.resumeMaxAgeMs){
+  const cum0=cumDist(track),km0=((cum0[cum0.length-1]||0)/1000).toFixed(2);
+  const cont=confirm(`有一筆未結束的記錄（${km0} km／${track.length} 點），已超過 12 小時未更新。\n\n按「確定」繼續記錄（離開期間不計距離）；按「取消」放棄這筆記錄。`);
+  if(!cont){clearSession();track=[];saveTrack();drawRoute(track);clearMarks();
+   hideHud();flowIdle();showToast('🗑 已放棄過期的未結束記錄',4500);return true;}
+ }
  recording=true;recStartT=sess.startT;follow=true;resumeGapPending=track.length>0;
  $('rec').classList.add('rec');$('recIc').textContent='⏹️';$('recLb').textContent='停止';
  setFlow('recording','⏹ 結束',null);
@@ -379,13 +433,13 @@ function resumeRecordingIfAny(){
  if(track.length){const last=track[track.length-1];
   map.jumpTo({center:[last.lng,last.lat],zoom:14.5,pitch:62});setPerson(last.lat,last.lng);}
  startWatch(false);requestWakeLock();startRecTimer();
- showToast(`⏺️ 已恢復記錄：${km} km／${fmtDur(Date.now()-recStartT)}／${track.length} 點，繼續記錄中。離開期間沒有 GPS 點，路線會直線連接；請保持此頁開啟`,9000);
+ showToast(`⏺️ 已恢復記錄：${km} km／${fmtDur(Date.now()-recStartT)}／${track.length} 點，繼續記錄中。離開期間沒有 GPS 點、該段不計距離；請保持此頁開啟`,9000);
  return true;}
 async function abandonRecording(){
  if(!recording)return;
- if(!confirm('放棄這次記錄？已記錄的軌跡會刪除，無法復原。'))return;
+ if(!confirm('放棄這次記錄？已記錄的軌跡與標註（含照片）會刪除，無法復原。'))return;
  recording=false;clearInterval(recTimer);clearSession();
- track=[];saveTrack();drawRoute(track);
+ track=[];saveTrack();drawRoute(track);clearMarks();
  $('rec').classList.remove('rec');$('recIc').textContent='⏺️';$('recLb').textContent='記錄';
  if(wakeLock){try{await wakeLock.release();}catch(_){}wakeLock=null;}
  hideHud();flowIdle();showToast('🗑 已放棄這次記錄',4000);}
@@ -417,13 +471,15 @@ $('subBtn').onclick=()=>{
  if(flowState==='preview'){stopPlay('⏹️ 已停止預覽');return;}
  if(lastFlight)startFlight(lastFlight.pts,lastFlight.tag,true);
  else if(track.length>=2)startFlight(track,'🦅 我的飛行軌跡',true);
- else startFlight(DEMO,'🦅 2026-12-25 健行',false);};
+ else startFlight(DEMO,'🦅 示範路線（示範數據）',false);};
 
 /* ---------- 標註與照片 ---------- */
 let marks=[];try{marks=JSON.parse(localStorage.getItem(MARKS_KEY)||'[]')
  .filter(m=>isFinite(m.lat)&&isFinite(m.lng)&&isFinite(m.t));}catch(_){marks=[];}
 let markMarkers=[],pendingPhotoMark=null,chipTimer=null;
 function saveMarks(){try{localStorage.setItem(MARKS_KEY,JSON.stringify(marks));return true;}catch(_){return false;}}
+function clearMarks(){marks=[];pendingPhotoMark=null;saveMarks();drawMarks();
+ $('photoChip').style.display='none';$('photoCard').style.display='none';}
 function drawMarks(){
  markMarkers.forEach(m=>m.remove());markMarkers=[];
  marks.forEach((m,i)=>{const el=document.createElement('div');el.className='markpt';
@@ -477,7 +533,8 @@ markBtn.onclick=()=>{
   addMark(p.coords.latitude,p.coords.longitude,p.coords.accuracy);},gpsError,
   {enableHighAccuracy:true,maximumAge:0,timeout:20000});};
 
-/* ---------- 今天的健行（2026-12-25）：大坑環狀路線，數據為當日運動紀錄 ---------- */
+/* ---------- 示範路線：大坑環狀近似路線，數字為洗歌 2026-12-25 健行紀錄 ----------
+   對其他用戶這不是「今天的健行」，畫面/影片/分享一律標示範路線＋示範數據。 */
 const TODAY={distM:8560,durMs:10433e3,gain:542,kcal:842};
 const DEMO=(()=>{const raw=[
  [24.1594,120.7415,185],
@@ -691,12 +748,11 @@ function routeSummary(pts,total,isDemo){
  const sig=pts[0].t+'|'+pts[pts.length-1].t+'|'+pts.length+'|'+Math.round(total)+'|'+(isDemo?'d':'r');
  if(summaryCache.sig===sig)return summaryCache.data;
  const durMs=isDemo?TODAY.durMs:Math.max(pts[pts.length-1].t-pts[0].t,0);
- let gain=0,maxEle=null,prevEle=null;
- for(const q of pts){if(q.ele==null||!isFinite(q.ele))continue;
-  if(maxEle==null||q.ele>maxEle)maxEle=q.ele;
-  if(prevEle!=null&&q.ele>prevEle)gain+=q.ele-prevEle;
-  prevEle=q.ele;}
- gain=isDemo?TODAY.gain:Math.round(gain);
+ /* 爬升用平滑+遲滯修正值（不再逐點累加抖動）；最高海拔取平滑後最大值 */
+ let maxEle=null;
+ for(const e of smoothedEles(pts)){if(e==null)continue;
+  if(maxEle==null||e>maxEle)maxEle=e;}
+ const gain=isDemo?TODAY.gain:gainWithHysteresis(pts);
  const km=isDemo?TODAY.distM/1000:total/1000;
  const paceMs=km>0.05?durMs/km:Infinity;
  const kcal=isDemo?TODAY.kcal:Math.round(km*62+gain*0.55); /* 一般路線估計標示約 */
@@ -712,16 +768,18 @@ function routeSummary(pts,total,isDemo){
   if(PRAISE.length>1&&ci===last)ci=(ci+1)%PRAISE.length;
   localStorage.setItem('hiking3d.lastPraise',String(ci));}catch(_){}
  let newDist=false,newGain=false;
- if(!isDemo){ /* 今天的健行不污染個人紀錄 */
-  let rec={bestDist:0,bestGain:0};
-  try{rec=Object.assign(rec,JSON.parse(localStorage.getItem(RECORDS_KEY)||'{}'));}catch(_){}
+ if(!isDemo){ /* 示範數據不污染個人紀錄；紀錄只用修正後數據（gap 不計距、爬升遲滯）
+    v<2 的舊紀錄可能是灌水值，一律作廢重算，不拿來比新紀錄。 */
+  let rec={v:2,bestDist:0,bestGain:0};
+  try{const old=JSON.parse(localStorage.getItem(RECORDS_KEY)||'{}');
+   if(old&&old.v===2)rec=Object.assign(rec,old);}catch(_){}
   newDist=total>rec.bestDist&&rec.bestDist>0;
   newGain=gain>rec.bestGain&&rec.bestGain>0;
   rec.bestDist=Math.max(rec.bestDist,Math.round(total));
   rec.bestGain=Math.max(rec.bestGain,gain);
   try{localStorage.setItem(RECORDS_KEY,JSON.stringify(rec));}catch(_){}}
  const data={sig,isDemo,km,durMs,gain,maxEle,pace:fmtPace(paceMs),kcal,badge,
-  comment:PRAISE[ci],floors:Math.round(gain/3),laps:((isDemo?TODAY.distM:total)/400).toFixed(1),kcalExact:isDemo,
+  comment:isDemo?'這是示範路線與示範數據，按 ▶ 開始記錄，走出你自己的飛行！':PRAISE[ci],floors:Math.round(gain/3),laps:((isDemo?TODAY.distM:total)/400).toFixed(1),kcalExact:isDemo,
   newDist,newGain};
  summaryCache={sig,data};return data;}
 function endStats(sum){return [
@@ -789,7 +847,7 @@ function drawEndCardCanvas(ctx,W,H,sum,alpha){
  ctx.fillText(`🏢 爬升相當於爬了 ${sum.floors} 層樓`,W/2,cy);cy+=36;
  ctx.fillText(`🏟️ 距離相當於繞操場 ${sum.laps} 圈`,W/2,cy);cy+=34;
  if(sum.isDemo){ctx.fillStyle='#ffd23f';ctx.font='700 22px sans-serif';
-  ctx.fillText('2026-12-25 健行',W/2,cy);}
+  ctx.fillText('示範路線・示範數據（2026-12-25 健行紀錄）',W/2,cy);}
  ctx.restore();ctx.textAlign='left';}
 
 /* 影片合成：HTML overlay 不會進 canvas，HUD/照片/小人全畫進合成 canvas 再錄 */
@@ -1013,7 +1071,7 @@ function startFlight(pts,tag,record,styleIdx){
 function startPlay(){
  if(track.length>=2)startFlight(track,'🦅 我的飛行軌跡',false);
  else if(marks.length>=2)startFlight(marks,'🦅 標註路線飛行',false);
- else startFlight(DEMO,'🦅 2026-12-25 健行',false);}
+ else startFlight(DEMO,'🦅 示範路線（示範數據）',false);}
 let playLongPressed=false,playTimer=null;
 playBtn.addEventListener('pointerdown',()=>{playLongPressed=false;
  playTimer=setTimeout(()=>{playLongPressed=true;
@@ -1039,7 +1097,8 @@ $('shareBtn').onclick=async()=>{
   catch(e){if(e&&e.name==='AbortError')return;}}
  downloadVideo();showToast('此瀏覽器不支援直接分享，已改為下載影片',5000);};
 function summaryText(sum){
- return `🦅 我的飛行軌跡 ${sum.badge}\n距離 ${sum.km.toFixed(2)} km｜時間 ${fmtDur(sum.durMs)}｜爬升 ${sum.gain} m｜最高海拔 ${sum.maxEle!=null?Math.round(sum.maxEle):'—'} m\n${sum.comment}`;}
+ const head=sum.isDemo?'🦅 示範路線（示範數據）':'🦅 我的飛行軌跡';
+ return `${head} ${sum.badge}\n距離 ${sum.km.toFixed(2)} km｜時間 ${fmtDur(sum.durMs)}｜爬升 ${sum.gain} m｜最高海拔 ${sum.maxEle!=null?Math.round(sum.maxEle):'—'} m\n${sum.comment}`;}
 function statsCardImage(sum){
  return new Promise(resolve=>{
   const cv=document.createElement('canvas');cv.width=720;cv.height=960;
@@ -1069,16 +1128,18 @@ $('endShareBtn').onclick=async()=>{
    try{await navigator.share({files:[file],title:'🦅 我的飛行軌跡',
     text:summaryText(sum)});return;}
    catch(e){if(e&&e.name==='AbortError')return;}}}
+ /* 分享備援只分享文字/檔案，不附本頁網址（網址可能帶 ?lat=&lng= 座標） */
  if(navigator.share){
-  try{await navigator.share({title:'🦅 我的飛行軌跡',text:summaryText(sum),
-   url:location.href});return;}catch(e){if(e&&e.name==='AbortError')return;}}
+  try{await navigator.share({title:'🦅 我的飛行軌跡',text:summaryText(sum)});
+   return;}catch(e){if(e&&e.name==='AbortError')return;}}
  if(blob){ /* 最後備援：下載數據卡圖片 */
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);
   a.download='hiking-stats.png';document.body.appendChild(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href),30000);
   showToast('此瀏覽器不支援直接分享，已下載數據卡圖片',5000);return;}
- try{await navigator.clipboard.writeText(summaryText(sum)+' '+location.href);
+ try{await navigator.clipboard.writeText(summaryText(sum));
   showToast('📋 已複製分享文字',5000);}catch(_){showToast('無法分享，請截圖分享',5000);}};
+/* flight-upload token：prepare 回傳 uploadToken（綁路徑、2小時），sign 帶回 uploadToken；前端不硬編 secret。 */
 $('linkBtn').onclick=async()=>{
  if(!lastVideo){showToast('先輸出飛行影片',3500);return;}
  const btn=$('linkBtn');btn.disabled=true;
@@ -1089,7 +1150,7 @@ $('linkBtn').onclick=async()=>{
    headers:{'content-type':'application/json'},
    body:JSON.stringify({action:'prepare',ext,size:lastVideo.blob.size})});
   const j1=await r1.json().catch(()=>({}));
-  if(!r1.ok)throw new Error(j1.error||('上傳準備失敗 '+r1.status));
+  if(!r1.ok)throw new Error('prepare-failed');
   await new Promise((resolve,reject)=>{
    const xhr=new XMLHttpRequest();
    xhr.open('PUT',j1.uploadUrl);
@@ -1097,20 +1158,21 @@ $('linkBtn').onclick=async()=>{
    xhr.upload.onprogress=e=>{if(e.lengthComputable)
     showToast(`⬆️ 上傳中 ${Math.round(e.loaded/e.total*100)}%`);};
    xhr.onload=()=>(xhr.status>=200&&xhr.status<300)?resolve()
-    :reject(new Error('上傳失敗 '+xhr.status));
-   xhr.onerror=()=>reject(new Error('上傳連線失敗'));
+    :reject(new Error('upload-failed'));
+   xhr.onerror=()=>reject(new Error('upload-network'));
    xhr.send(lastVideo.blob);});
   const r2=await fetch('/.netlify/functions/flight-upload',{method:'POST',
    headers:{'content-type':'application/json'},
-   body:JSON.stringify({action:'sign',path:j1.path})});
+   body:JSON.stringify({action:'sign',path:j1.path,uploadToken:j1.uploadToken})});
   const j2=await r2.json().catch(()=>({}));
-  if(!r2.ok||!j2.url)throw new Error(j2.error||'產生連結失敗');
+  if(!r2.ok||!j2.url)throw new Error('sign-failed');
   let copied=false;
   try{await navigator.clipboard.writeText(j2.url);copied=true;}catch(_){}
   if(navigator.share){try{await navigator.share({title:'🦅 我的飛行軌跡',url:j2.url});}catch(_){}}
   showToast(copied?'🔗 連結已複製，可貼給朋友（30 天有效）':'🔗 連結：'+j2.url,9000);
- }catch(e){
-  showToast('⚠️ '+(e.message||'產生連結失敗')+'（需在正式頁操作）',7000);}
+ }catch(e){ /* 不把後端/env 內部訊息顯示給用戶，一律友善文案 */
+  console.warn('flight link failed',e&&e.message);
+  showToast('⚠️ 連結產生失敗，請稍後再試；也可以用 📤 分享影片直接傳給朋友',7000);}
  btn.disabled=false;};
 $('dice').onclick=()=>{
  if(exporting){showToast('錄製中不能換運鏡',3000);return;}
@@ -1178,7 +1240,7 @@ map.on('load',()=>{map.setTerrain({source:'dem',exaggeration:1.5});
  if(!resumeRecordingIfAny()){flowIdle();
   if(track.length>=2){drawRoute(track);
    showToast('🎬 已有記錄軌跡，點下方輸出飛行影片；或重新開始記錄',4500);}
-  else showToast('▶ 開始記錄自動錄軌跡；或點 🎬 看今天的健行飛行',4500);}
+  else showToast('▶ 開始記錄自動錄軌跡；或點 🎬 看示範路線飛行',4500);}
  const q=new URLSearchParams(location.search);
  const qlat=parseFloat(q.get('lat')),qlng=parseFloat(q.get('lng'));
  if(isFinite(qlat)&&isFinite(qlng)&&qlat>=21.5&&qlat<=26.5&&qlng>=118&&qlng<=122.5){

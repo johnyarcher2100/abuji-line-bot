@@ -30,6 +30,25 @@ function cachedList(key, fn) {
   });
 }
 
+// 貴賓影片黑名單：以影片 ID 為主（env VIP_VIDEO_IDS 逗號分隔，webhook 也可傳 excludeIds），
+// 關鍵字（標題+簡介）為輔。熱門影片與一般分類套同一組過濾，fail-closed：
+// 簡介抓到才發現命中也整支剔除並由後備清單遞補，不先斬後奏地顯示。
+const VIP_TRIP = /上海|杭州|西塘|烏鎮|宮宴|宋城|磁浮|四行倉庫|南翔小籠包/;
+export function vipExcludeIds(extra = []) {
+  const fromEnv = String(process.env.VIP_VIDEO_IDS || "").split(",").map((x) => x.trim()).filter(Boolean);
+  return new Set([...fromEnv, ...(extra || [])]);
+}
+export function isVipVideo(v, exclude) {
+  if (!v) return true;
+  if (exclude && exclude.has(v.id)) return true;
+  return VIP_TRIP.test(v.title || "") || VIP_TRIP.test(v.description || "");
+}
+const DEADLINE_MS = 22000;
+async function withDeadline(promise, ms = DEADLINE_MS) {
+  let t; const timeout = new Promise((_, rej) => { t = setTimeout(() => rej(new Error("youtube deadline exceeded")), ms); });
+  try { return await Promise.race([promise, timeout]); } finally { clearTimeout(t); }
+}
+
 // ─────────────────────────────────────────────
 // 底層 fetch
 // ─────────────────────────────────────────────
@@ -151,7 +170,7 @@ async function fetchChannelPage(channelUrl) {
  * @param {string} shelfTitle shelf 標題，例如 熱門影片
  * @param {number} limit 取幾部
  */
-export async function fetchHotVideos(channelUrl, shelfTitle = "熱門影片", limit = 6) {
+export async function fetchHotVideos(channelUrl, shelfTitle = "熱門影片", limit = 6, excludeIds = []) {
   const { html } = await fetchChannelPage(channelUrl);
   const initial = extractInitialData(html);
 
@@ -171,8 +190,10 @@ export async function fetchHotVideos(channelUrl, shelfTitle = "熱門影片", li
     }
   }
 
-  if (!out.length) throw new Error("熱門影片清單是空的");
-  return out.slice(0, limit);
+  const exclude = vipExcludeIds(excludeIds);
+  const visible = out.filter((v) => !isVipVideo(v, exclude));
+  if (!visible.length) throw new Error("熱門影片清單是空的（過濾後無可顯示影片）");
+  return visible.slice(0, limit);
 }
 
 /**
@@ -222,11 +243,12 @@ export async function fetchVideoDescription(videoId, cookieHeader = null) {
  * 頻道頁只打一次，cookie 同時拿回來（shelf 在 HTML、cookie 在 header），
  * 省掉一次請求 —— Netlify 冷啟動時這很關鍵。
  */
-export function fetchHotVideosWithDetails(channelUrl, shelfTitle = "熱門影片", limit = 6) {
-  return cachedList(`hot|${channelUrl}|${shelfTitle}|${limit}`,
-    () => fetchHotVideosWithDetailsFresh(channelUrl, shelfTitle, limit));
+export function fetchHotVideosWithDetails(channelUrl, shelfTitle = "熱門影片", limit = 6, excludeIds = []) {
+  const exclude = vipExcludeIds(excludeIds);
+  return cachedList(`hot|${channelUrl}|${shelfTitle}|${limit}|${[...exclude].sort().join(",")}`,
+    () => withDeadline(fetchHotVideosWithDetailsFresh(channelUrl, shelfTitle, limit, exclude)));
 }
-async function fetchHotVideosWithDetailsFresh(channelUrl, shelfTitle = "熱門影片", limit = 6) {
+async function fetchHotVideosWithDetailsFresh(channelUrl, shelfTitle = "熱門影片", limit = 6, exclude = vipExcludeIds()) {
   const { html, cookie } = await fetchChannelPage(channelUrl);
   const initial = extractInitialData(html);
 
@@ -245,8 +267,9 @@ async function fetchHotVideosWithDetailsFresh(channelUrl, shelfTitle = "熱門�
       videos.push(v);
     }
   }
-  if (!videos.length) throw new Error("熱門影片清單是空的");
-  const top = videos.slice(0, limit);
+  const visible = videos.filter((v) => !isVipVideo(v, exclude));
+  if (!visible.length) throw new Error("熱門影片清單是空的（過濾後無可顯示影片）");
+  const top = visible.slice(0, limit + 8); // 多抓簡介，簡介命中關鍵字剔除後可遞補
 
   // 簡介是加分項，失敗不應該讓整個 carousel 掛掉
   const details = await Promise.all(
@@ -260,7 +283,10 @@ async function fetchHotVideosWithDetailsFresh(channelUrl, shelfTitle = "熱門�
   );
 
   const descMap = new Map(details.map((d) => [d.id, d.description]));
-  return top.map((v) => ({ ...v, description: descMap.get(v.id) || null }));
+  const out = top.map((v) => ({ ...v, description: descMap.get(v.id) || null }))
+    .filter((v) => !isVipVideo(v, exclude)).slice(0, limit);
+  if (!out.length) throw new Error("熱門影片清單是空的（過濾後無可顯示影片）");
+  return out;
 }
 
 // ─────────────────────────────────────────────
@@ -293,8 +319,9 @@ function parsePlaylistVideo(pv) {
 }
 
 export function fetchPlaylistVideosWithDetails(playlistId, limit = 6, excludeIds = []) {
-  return cachedList(`pl|${playlistId}|${limit}|${(excludeIds || []).join(",")}`,
-    () => fetchPlaylistVideosWithDetailsFresh(playlistId, limit, excludeIds));
+  const exclude = vipExcludeIds(excludeIds);
+  return cachedList(`pl|${playlistId}|${limit}|${[...exclude].sort().join(",")}`,
+    () => withDeadline(fetchPlaylistVideosWithDetailsFresh(playlistId, limit, [...exclude])));
 }
 async function fetchPlaylistVideosWithDetailsFresh(playlistId, limit = 6, excludeIds = []) {
   const url = `https://www.youtube.com/playlist?list=${playlistId}`;
@@ -335,15 +362,11 @@ async function fetchPlaylistVideosWithDetailsFresh(playlistId, limit = 6, exclud
     for (const k of Object.keys(o)) walk(o[k]);
   })(initial);
 
-  // 排除貴賓專區影片（上海杭州旅程），不要出現在一般分類
-  const exclude = new Set(excludeIds);
-  // 貴賓旅程（上海杭州）相關影片不出现在一般分類
-  const VIP_TRIP = /上海|杭州|西塘|烏鎮|宮宴|宋城|磁浮|四行倉庫|南翔小籠包/;
-  const visible = found.filter(
-    (v) => !exclude.has(v.id) && !VIP_TRIP.test(v.title || "")
-  );
-  if (!visible.length) throw new Error("播放清單是空的或抓不到");
-  const top = visible.slice(0, limit);
+  // 排除貴賓專區影片：ID 黑名單（env VIP_VIDEO_IDS + 呼叫端傳入）為主、關鍵字為輔
+  const exclude = vipExcludeIds(excludeIds);
+  const visible = found.filter((v) => !isVipVideo(v, exclude));
+  if (!visible.length) throw new Error("播放清單是空的或抓不到（過濾後無可顯示影片）");
+  const top = visible.slice(0, limit + 8); // 簡介命中剔除後遞補
   const details = await Promise.all(
     top.map(async (v) => {
       try {
@@ -354,5 +377,8 @@ async function fetchPlaylistVideosWithDetailsFresh(playlistId, limit = 6, exclud
     })
   );
   const descMap = new Map(details.map((d) => [d.id, d.description]));
-  return top.map((v) => ({ ...v, description: descMap.get(v.id) || null }));
+  const out = top.map((v) => ({ ...v, description: descMap.get(v.id) || null }))
+    .filter((v) => !isVipVideo(v, exclude)).slice(0, limit);
+  if (!out.length) throw new Error("播放清單是空的或抓不到（過濾後無可顯示影片）");
+  return out;
 }

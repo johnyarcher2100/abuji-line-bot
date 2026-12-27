@@ -87,21 +87,27 @@
   </div>
 </main>
 <script>
-let PW = sessionStorage.getItem('adminPw') || '';
+let TOKEN = sessionStorage.getItem('adminToken') || '';
+sessionStorage.removeItem('adminPw'); /* 不再保存密碼本身，只存2小時session token */
 let coupons = [];
 const $ = id => document.getElementById(id);
 async function api(body){
   const r = await fetch('/.netlify/functions/coupon-admin',{
     method:'POST',
-    headers:{'Content-Type':'application/json','x-admin-password':PW},
+    headers:{'Content-Type':'application/json','x-admin-token':TOKEN},
     body:JSON.stringify(body)});
   const d = await r.json().catch(()=>({}));
   if(!r.ok) throw new Error(d.error || ('HTTP '+r.status));
   return d;
 }
 async function login(){
-  PW = $('adminPw').value;
-  try{ await api({action:'list'}); sessionStorage.setItem('adminPw',PW);
+  try{
+    const r = await fetch('/.netlify/functions/coupon-admin',{method:'POST',
+      headers:{'Content-Type':'application/json','x-admin-password':$('adminPw').value},
+      body:JSON.stringify({action:'login'})});
+    const d = await r.json().catch(()=>({}));
+    if(!r.ok||!d.token) throw new Error(d.error||('HTTP '+r.status));
+    TOKEN=d.token; sessionStorage.setItem('adminToken',TOKEN); $('adminPw').value='';
     $('loginCard').style.display='none'; $('app').style.display='block'; refresh();
   }catch(e){ $('msg').textContent='登入失敗：'+e.message; }
 }
@@ -177,7 +183,7 @@ async function changePw(){
     $('msg3').style.color='#06C755'; $('msg3').textContent='✅ '+d.note; $('newPw').value='';
   }catch(e){ $('msg3').style.color='#c0392b'; $('msg3').textContent=e.message; }
 }
-if(PW){ $('adminPw').value=PW; login(); }
+if(TOKEN){ $('loginCard').style.display='none'; $('app').style.display='block'; refresh().catch(()=>{sessionStorage.removeItem('adminToken');location.reload();}); }
 </script>
 </body>
 </html>

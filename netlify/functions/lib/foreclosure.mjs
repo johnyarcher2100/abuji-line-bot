@@ -110,7 +110,7 @@ export function isVerifiedUpcoming(x, todayStr) {
   if (roundNum < 2 || roundNum > 4) return false;
   if (!x.sale_date || String(x.sale_date) < todayStr) return false;
   if (x.check_yn !== "Y") return false;
-  if (x.is_full === false) return false;
+  if (x.is_full !== true) return false; // 全部產權未知（缺欄位）不當全部產權，保守排除
   if (!(Number(x.floor_price) > 0)) return false;
   if (!(Number(x.main_area_ping) > 0)) return false;
   if (x.stop_yn === "Y") return false;
@@ -137,7 +137,7 @@ export async function fetchUpcoming(county, district = "") {
       pricePerPingWan: x.house_area_ping ? Math.round(x.floor_price / x.house_area_ping / 1000) / 10 : 0,
       discount: typeof x.discount === "number" ? x.discount : null,
       handover: x.check_label || "點交", vacant: x.empty_yn === "Y",
-      whole: x.is_full !== false, wholeBuilding,
+      whole: x.is_full === true, wholeBuilding,
       notComparable: x.not_comparable_reason || "",
       url: judicialCaseUrl(x),
     });
@@ -149,13 +149,12 @@ export async function fetchUpcoming(county, district = "") {
 
 // 優選前2：整棟推估優先，底價坪單價低/折價深＋拍次後＋同區＋空屋；其餘整棟優先、開標近
 export function orderUpcoming(data, district = "") {
-  const pool = [...data.list].sort((a, b) =>
-    (b.wholeBuilding - a.wholeBuilding) || String(a.saleDate).localeCompare(String(b.saleDate)));
-  const top = pool.slice(0, 10).map((x) => ({ ...x }));
   const score = (x) => (x.wholeBuilding ? 100 : 0) + x.roundNum * 10 +
     (x.discount != null ? -x.discount * 50 : 0) +
     (district && x.district === district ? 25 : 0) + (x.vacant ? 10 : 0);
-  const featured = [...top].sort((a, b) => score(b) - score(a)).slice(0, 2);
+  // 優選先對全池評分再截前 10，避免第 11 名以後的好物件被先截掉
+  const pool = data.list.map((x) => ({ ...x }));
+  const featured = [...pool].sort((a, b) => score(b) - score(a)).slice(0, 2);
   for (const f of featured) {
     f.featured = true;
     const reasons = [];
@@ -166,8 +165,10 @@ export function orderUpcoming(data, district = "") {
     if (f.vacant) reasons.push("公告標示空屋");
     f.featureReason = reasons.slice(0, 3).join("・") || "點交＋全部產權";
   }
-  const rest = top.filter((x) => !featured.includes(x));
-  return { list: [...featured, ...rest], dataAsOf: data.dataAsOf };
+  const rest = pool.filter((x) => !featured.includes(x))
+    .sort((a, b) => (b.wholeBuilding - a.wholeBuilding) || String(a.saleDate).localeCompare(String(b.saleDate)))
+    .slice(0, 10 - featured.length);
+  return { list: [...featured, ...rest], dataAsOf: data.dataAsOf, total: pool.length };
 }
 
 // ---------- 近期透天成交參考（實價登錄本期 zip） ----------
@@ -285,18 +286,19 @@ export async function fetchSold(county, district = "") {
   const byDate = (a, b) => String(b.date).localeCompare(String(a.date));
   const sameDistrict = district ? town.filter((x) => x.district === district).sort(byDate) : [];
   const others = town.filter((x) => !sameDistrict.includes(x)).sort(byDate);
-  const list = [...sameDistrict, ...others].slice(0, 10).map((x) => ({ ...x }));
-  // 優選前2：坪單價低（同列比較）＋日期近
-  const featured = [...list].filter((x) => x.pricePerPingWan > 0)
-    .sort((a, b) => a.pricePerPingWan - b.pricePerPingWan).slice(0, 2);
+  const ranked = [...sameDistrict, ...others].map((x) => ({ ...x }));
+  // 優選先對全池評分（同區優先＋坪單價低）再截前 10
+  const featured = ranked.filter((x) => x.pricePerPingWan > 0)
+    .sort((a, b) => ((district && b.district === district) - (district && a.district === district)) ||
+      a.pricePerPingWan - b.pricePerPingWan).slice(0, 2);
+  const list = [...featured, ...ranked.filter((x) => !featured.includes(x))].slice(0, 10);
   for (const f of featured) {
     f.featured = true;
     f.featureReason = `坪單價 ${f.pricePerPingWan} 萬為本列較低` +
       (district && f.district === district ? "・就在你這區" : "");
   }
-  const rest = list.filter((x) => !featured.includes(x));
   return {
-    list: [...featured, ...rest], period,
+    list, period,
     auctionMarkedCount: town.filter((x) => x.auctionMarked).length,
     townCount: town.length,
   };
@@ -305,15 +307,29 @@ export async function fetchSold(county, district = "") {
 // ---------- 組合查詢（呼叫端用） ----------
 export async function auctionReport(lat, lng) {
   const { county, district, countyApprox } = await reverseCounty(lat, lng);
+  const withDeadline = (p) => Promise.race([p,
+    new Promise((_, rej) => setTimeout(() => rej(new Error("auction deadline exceeded")), 25000))]);
   const [upR, soldR] = await Promise.allSettled([
-    fetchUpcoming(county, district), fetchSold(county, district)]);
+    withDeadline(fetchUpcoming(county, district)), withDeadline(fetchSold(county, district))]);
   if (upR.status === "rejected") console.error("auction upcoming failed", upR.reason?.message);
   if (soldR.status === "rejected") console.error("auction sold failed", soldR.reason?.message);
   return {
     county, district, countyApprox: !!countyApprox,
     upcoming: upR.status === "fulfilled" ? upR.value : null,
     sold: soldR.status === "fulfilled" ? soldR.value : null,
+    // 查詢失敗與查無分開：失敗時呼叫端不可呈現「0 間」
+    upcomingError: upR.status === "rejected",
+    soldError: soldR.status === "rejected",
   };
+}
+// 呼叫端文案輔助：失敗明示故障、成功但空才說查無
+export function auctionStatusText(report) {
+  const parts = [];
+  if (report.upcomingError) parts.push("預計開拍查詢失敗（資料源暫時無法連線），不是沒有物件，請稍後再試");
+  else if (!report.upcoming?.list?.length) parts.push("目前查無符合條件（2-4拍、點交、全部產權）的預計開拍物件");
+  if (report.soldError) parts.push("近期成交參考查詢失敗（資料源暫時無法連線），請稍後再試");
+  else if (!report.sold?.list?.length) parts.push("近期查無透天成交參考");
+  return parts.join("；");
 }
 
 // ---------- Flex（同停車設計：價格 xl 深橘、優選前2金色） ----------

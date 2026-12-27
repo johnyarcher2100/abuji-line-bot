@@ -3,7 +3,7 @@
 //   https://boxofficetw.tfai.org.tw/OpenData/statistic/since2016
 //   注意：此端點是 2016 以來累計（Amounts 與 TotalAmounts 相同），不是當週票房，
 //   卡片標示「累計票房」避免誤導。原檔約 2.5MB / 7000+ 筆，只快取 TOP10 在記憶體。
-// 場次/座位：無可靠免費合法來源，不爬影城網站，卡片連官方售票頁查看。
+// 場次/座位：無可靠免費合法來源，不爬影城網站；品牌官網標官方、搜尋連結明示非官方。
 // TMDB（選配）：Netlify env TMDB_API_KEY 有設定才顯示海報/評分，無 key 直接跳過。
 import { dist } from "./parking.mjs";
 import { nominatimSearch } from "./food.mjs";
@@ -107,8 +107,8 @@ export function boxOfficeFlex(data) {
         body: { type: "box", layout: "vertical", spacing: "sm", contents: [
           { type: "text", text: `🏆 第 ${m.rank} 名`, size: "sm", weight: "bold", color: "#B71C1C" },
           { type: "text", text: m.name, weight: "bold", size: "xl", wrap: true },
-          { type: "text", text: `💰 ${fmtMoney(m.amounts)}`, size: "xl", weight: "bold", color: "#D84315", wrap: true },
-          { type: "text", text: `累計票房 ${fmtMoney(m.totalAmounts)}`, size: "sm", color: "#555555", wrap: true },
+          { type: "text", text: `💰 累計票房 ${fmtMoney(m.totalAmounts || m.amounts)}`, size: "xl", weight: "bold", color: "#D84315", wrap: true },
+          { type: "text", text: "2016 年以來累計，非當週票房", size: "xs", color: "#888888", wrap: true },
           { type: "text", text: `🎟️ 售票 ${fmtNum(m.tickets)} 張（累計 ${fmtNum(m.totalTickets)} 張）`, size: "sm", color: "#555555", wrap: true },
           { type: "text", text: `📅 上映 ${m.releaseDate}${m.country ? "・" + m.country : ""}${m.theaters ? "・" + m.theaters + " 院" : ""}`, size: "xs", color: "#888888", wrap: true },
           ...(m.rating ? [{ type: "text", text: `⭐ TMDB ${m.rating} / 10`, size: "sm", weight: "bold", color: "#F9A825" }] : []),
@@ -125,11 +125,12 @@ const BRAND_SITES = [
   [/國賓|Ambassador/i, "https://booking.ambassador.com.tw/"],
   [/美麗華|Miramar/i, "https://www.miramarcinemas.tw/"],
 ];
-function officialUrl(name, tags) {
-  for (const [re, url] of BRAND_SITES) if (re.test(name)) return url;
+export function officialUrl(name, tags) {
+  for (const [re, url] of BRAND_SITES) if (re.test(name)) return { url, official: true };
   const site = String(tags.website || tags["contact:website"] || "").trim();
-  if (/^https?:\/\//i.test(site)) return site.replace(/^http:\/\//i, "https://");
-  return "https://www.google.com/search?q=" + encodeURIComponent(name + " 場次 訂票");
+  if (/^https:\/\//i.test(site)) return { url: site, official: true };
+  if (/^http:\/\//i.test(site)) return { url: site.replace(/^http:\/\//i, "https://"), official: true };
+  return { url: "https://www.google.com/search?q=" + encodeURIComponent(name + " 場次 訂票"), official: false };
 }
 
 // 排除劇場/禮堂/會議廳等非商業影城（Nominatim cinema 會混入）
@@ -137,6 +138,10 @@ const CINEMA_BLOCK = /劇場|會議廳|禮堂|惠蓀堂|演藝廳|音樂廳|活�
 const CINEMA_KEEP = /影城|戲院|電影院|影院|電影館|cinema|theatre|theater/i;
 
 export async function findCinemas(lat, lng) {
+  return Promise.race([findCinemasFresh(lat, lng),
+    new Promise((_, rej) => setTimeout(() => rej(new Error("cinema deadline exceeded")), 20000))]);
+}
+async function findCinemasFresh(lat, lng) {
   const viewbox = `${lng - 0.15},${lat + 0.11},${lng + 0.15},${lat - 0.11}`;
   const seen = new Map();
   for (const e of await nominatimSearch("cinema", viewbox, 50)) {
@@ -158,7 +163,7 @@ export async function findCinemas(lat, lng) {
     seen.set(key, {
       name, lat: la, lng: lo, address,
       phone: tags.phone || tags["contact:phone"] || "",
-      url: officialUrl(name + " " + brand, tags),
+      ...(() => { const o = officialUrl(name + " " + brand, tags); return { url: o.url, urlOfficial: o.official }; })(),
       d: dist(lat, lng, la, lo),
     });
   }
@@ -183,13 +188,14 @@ export function cinemaFlex(list, hot = []) {
           ...(hot.length ? [
             { type: "separator", margin: "md" },
             { type: "text", text: "🔥 近期熱播（全國）", size: "sm", weight: "bold", color: "#B71C1C", margin: "md" },
-            ...hot.map((m, i) => ({ type: "text", text: `${i + 1}. ${m.name}`, size: "sm", weight: "bold", wrap: true })),
-            { type: "text", text: "全國熱播片單，非本影院場次；場次請點官方連結", size: "xs", color: "#888888", wrap: true },
-          ] : [{ type: "text", text: "🎟️ 場次/座位請點官方連結查看", size: "xs", color: "#888888", wrap: true }]),
+            ...hot.map((m, i) => ({ type: "text", text: `${i + 1}. ${m.name}${m.releaseDate ? `（${m.releaseDate} 上映）` : ""}`, size: "sm", weight: "bold", wrap: true })),
+            { type: "text", text: "全國熱播片單，非本影院場次", size: "xs", color: "#888888", wrap: true },
+          ] : []),
+          { type: "text", text: p.urlOfficial ? "🎟️ 場次/座位請點官方連結查看" : "🎟️ 無官方連結資料，下方為搜尋連結（非官方售票）", size: "xs", color: "#888888", wrap: true },
         ] },
         footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
           { type: "button", style: "primary", color: "#6A1B9A",
-            action: { type: "uri", label: "🎟️ 官方場次/售票", uri: p.url } },
+            action: { type: "uri", label: p.urlOfficial ? "🎟️ 官方場次/售票" : "🔎 搜尋場次（非官方）", uri: p.url } },
           { type: "button", style: "secondary",
             action: { type: "uri", label: "🧭 導航去", uri: `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}` } },
         ] },

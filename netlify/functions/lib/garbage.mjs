@@ -28,15 +28,27 @@ async function nominatim(q) {
   const d = await res.json();
   return d?.length ? { lat: +d[0].lat, lng: +d[0].lon, display: d[0].display_name } : null;
 }
+const inTaiwan = (r) => r && r.lat >= 21.5 && r.lat <= 26.5 && r.lng >= 118 && r.lng <= 122.5;
 export async function geocodeAddress(address) {
+  address = String(address || "").trim();
   // 台灣門牌在 OSM 覆蓋弱：完整住址→去門牌→路名+縣市 依序嘗試（序列化，遵守每秒1次）
   const noNum = address.replace(/\d+號.*$/, "").replace(/之\d+$/, "").trim();
   const road = (address.match(/([^\s縣市區鄉鎮里]{2,}(?:路|街|大道|巷)(?:[一二三四五六七八九十]+段)?)/) || [])[1];
   const city = (address.match(/(台[北中南東]市|新北市|桃園市|高雄市|基隆市|新竹[市縣]|苗栗縣|彰化縣|南投縣|雲林縣|嘉義[市縣]|屏東縣|宜蘭縣|花蓮縣|台東縣|澎湖縣|金門縣|連江縣)/) || [])[1];
-  const tries = [address, noNum, road && city ? `${road} ${city}` : null, road].filter(Boolean);
+  const taiVariant = address.replace(/臺/g, "台");
+  const tries = [address, taiVariant, noNum, noNum.replace(/臺/g, "台"),
+    road && city ? `${road} ${city}` : null, road].filter(Boolean);
+  const deadline = Date.now() + 20000;
   for (const q of [...new Set(tries)]) {
+    if (Date.now() > deadline) break;
     const r = await nominatim(q).catch(() => null);
-    if (r) return r;
+    // 驗證：座標在台灣範圍內，且（有縣市時）反查地名含該縣市（臺/台正規化後比對），
+    // 避免同路名查到別縣市就拿去查班表
+    if (inTaiwan(r)) {
+      const disp = String(r.display || "").replace(/臺/g, "台");
+      if (!city || disp.includes(city.replace(/臺/g, "台")) || disp.includes(city.replace(/臺/g, "台").replace(/[市縣]$/, "")))
+        return r;
+    }
     await new Promise((s) => setTimeout(s, 1100));
   }
   return null;
@@ -47,8 +59,10 @@ export async function findGarbagePoints(lat, lng, radius = 600) {
   return sc?.points || [];
 }
 
+export const LIVE_MAX_DIST_M = 30000;
 export async function liveTrucksNear(lat, lng, cityHint = "") {
-  const cities = /新北/.test(cityHint) ? ["new-taipei"] : /台中|臺中/.test(cityHint) ? ["taichung"] : ["taichung", "new-taipei"];
+  const hint = String(cityHint || "").replace(/臺/g, "台");
+  const cities = /新北/.test(hint) ? ["new-taipei"] : /台中/.test(hint) ? ["taichung"] : ["taichung", "new-taipei"];
   for (const city of cities) {
     try {
       const res = await fetch(`https://mcp.garbage.yukai.dev/live/${city}`, { signal: AbortSignal.timeout(6000) });
@@ -57,7 +71,9 @@ export async function liveTrucksNear(lat, lng, cityHint = "") {
       const trucks = (d.trucks || []).map((t) => ({
         ...t, dist: Math.round(111320 * Math.hypot(t.lat - lat, (t.lng - lng) * Math.cos(lat * Math.PI / 180))),
       })).sort((a, b) => a.dist - b.dist);
-      if (trucks.length) return { city, trucks: trucks.slice(0, 3), fetchedAt: d.fetchedAt };
+      const near = trucks.filter((t) => t.dist <= LIVE_MAX_DIST_M);
+      if (near.length) return { city, trucks: near.slice(0, 3), fetchedAt: d.fetchedAt };
+      if (trucks.length) return { city, trucks: [], fetchedAt: d.fetchedAt, nearestDist: trucks[0].dist };
     } catch {}
   }
   return null;
@@ -78,7 +94,13 @@ export function garbageText(address, points, live) {
   const seen = new Map();
   for (const p of points) {
     const k = `${p.location}|${p.arrivalTime}`;
-    if (!seen.has(k)) seen.set(k, p);
+    if (!seen.has(k)) seen.set(k, { ...p, schedule: { ...(p.schedule || {}) } });
+    else { // 同地點同時段不同種類：合併 schedule，不吞掉任何一種
+      const cur = seen.get(k);
+      for (const [type, days] of Object.entries(p.schedule || {}))
+        cur.schedule[type] = [...new Set([...(cur.schedule[type] || []), ...days])];
+      if (cur.servesToday == null) cur.servesToday = p.servesToday;
+    }
   }
   const top = [...seen.values()].slice(0, 3);
   if (!top.length) return `🚛 「${address}」附近 600 公尺查不到清運點，請確認住址完整（縣市+區+路名+號），或傳位置給我。`;
@@ -92,6 +114,8 @@ export function garbageText(address, points, live) {
   if (live?.trucks?.length) {
     lines.push("📡 即時垃圾車（官方GPS）：");
     for (const t of live.trucks) lines.push(`・${t.car || t.key || "垃圾車"} 距你約 ${t.dist}m${t.location ? "，" + t.location : ""}${t.time ? `（${t.time}）` : ""}`);
+  } else if (live?.nearestDist) {
+    lines.push(`📡 即時狀態：30 公里內目前無即時垃圾車（最近一台約 ${(live.nearestDist / 1000).toFixed(0)} 公里外，不列入），請依上方班表提早出門。`);
   } else {
     lines.push("📡 即時狀態：目前無即時GPS資料（僅新北/台中提供，且清運時段外無車輛回報），請依上方班表提早出門。");
   }
@@ -100,9 +124,16 @@ export function garbageText(address, points, live) {
 }
 
 export async function garbageReport(address, lat, lng) {
+  const deadline = new Promise((r) => setTimeout(() => r("timeout"), 22000));
+  const work = (async () => {
   const [points, live] = await Promise.all([
     findGarbagePoints(lat, lng).catch((e) => { console.error("garbage points failed", e.message); return []; }),
     liveTrucksNear(lat, lng, address).catch(() => null),
   ]);
   return garbageText(address, points, live);
+  })();
+  const out = await Promise.race([work, deadline]);
+  return out === "timeout"
+    ? "🚛 垃圾車查詢逾時（資料源回應太慢），請稍後再試一次。"
+    : out;
 }

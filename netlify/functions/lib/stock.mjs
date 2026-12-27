@@ -289,13 +289,19 @@ async function enrich(s) {
   // 資料來源與缺漏（失效可見性）：enriched = 技術+法人+季財報三類都齊全才 true；
   // 任一類查無就列入 missing，卡片開頭明示、評分該面向以中性分計，不假裝完整。
   out.sources = { price: null, inst: null, fin: null };
-  if (!priceRows?.length) {
+  if (!priceRows || priceRows.length < 20) {
+    // FinMind 日K 不完整（<20 筆算不出 MA20）視同缺漏，走 TWSE 備援；備援更少才保留原資料
+    const finmindRows = priceRows;
+    priceRows = null;
     // 截到初篩收盤日，避免日線已更新到更新一日、均線與卡片收盤價對不齊
     const daily = (await twseDaily(s.code).catch(() => []))
       .filter((r) => !s.date || r.date <= s.date);
-    if (daily.length) {
+    if (daily.length >= 20 || (daily.length && daily.length > (finmindRows?.length || 0))) {
       priceRows = daily.map((r) => ({ date: r.date, close: r.close, Trading_Volume: r.volume }));
       out.sources.price = "TWSE";
+    } else if (finmindRows?.length) {
+      priceRows = finmindRows; out.sources.price = "FinMind";
+      out.priceIncomplete = true; // <20 筆：技術面標缺漏，不呈現假均線
     }
   } else out.sources.price = "FinMind";
   if (priceRows?.length) {
@@ -343,10 +349,17 @@ async function enrich(s) {
       else if (r.name === "Investment_Trust") sum.trust += net;
       else if (r.name.startsWith("Dealer")) sum.dealer += net;
     }
-    out.inst5 = sum;
-    out.inst5Total = sum.foreign + sum.trust + sum.dealer;
-    out.instDays = dates.length;
-    out.instDates = dates;
+    const recognized = instRows.some((r) => dates.includes(r.date) &&
+      (r.name === "Foreign_Investor" || r.name === "Foreign_Dealer_Self" ||
+       r.name === "Investment_Trust" || String(r.name || "").startsWith("Dealer")));
+    if (recognized) {
+      out.inst5 = sum;
+      out.inst5Total = sum.foreign + sum.trust + sum.dealer;
+      out.instDays = dates.length;
+      out.instDates = dates;
+    } else {
+      out.sources.inst = null; // 法人列名稱不認得：標缺漏走 TWSE 備援，不呈現 +0 張
+    }
   }
   return finalizeDataStatus(out);
 }
@@ -406,13 +419,17 @@ export function scoreStock(s) {
   return { total: Math.round(total * 10) / 10, parts };
 }
 
-function momentumText(s) {
+export function momentumText(s) {
   const bits = [];
-  if ((s.revYoY ?? 0) >= 20) bits.push(`月營收年增${fmt(s.revYoY, 0)}%`);
-  if ((s.epsQuarterYoY ?? 0) >= 20) bits.push(`季EPS年增${fmt(s.epsQuarterYoY, 0)}%`);
-  if ((s.inst5Total ?? 0) > 0) bits.push("法人近5日買超");
-  if (s.ma20 && s.ma60 && s.ma20 > s.ma60) bits.push("均線多頭排列");
-  return bits.length ? bits.join("、") : "營收與獲利維持正成長，待新數據確認動能";
+  if (s.revYoY != null) bits.push(s.revYoY >= 0 ? `月營收年增${fmt(s.revYoY, 0)}%` : `月營收年減${fmt(Math.abs(s.revYoY), 0)}%`);
+  if (s.epsQuarterYoY != null && Math.abs(s.epsQuarterYoY) >= 20)
+    bits.push(s.epsQuarterYoY > 0 ? `季EPS年增${fmt(s.epsQuarterYoY, 0)}%` : `季EPS年減${fmt(Math.abs(s.epsQuarterYoY), 0)}%`);
+  if (s.inst5Total != null && s.inst5Total !== 0)
+    bits.push(s.inst5Total > 0 ? "法人近5日買超" : "法人近5日賣超");
+  if (s.ma20 && s.ma60) bits.push(s.ma20 > s.ma60 ? "均線多頭排列" : "均線空頭排列");
+  if (!bits.length) return "動能資料不足，待新數據確認（不推測正負）";
+  const negative = (s.revYoY ?? 0) < 0 || (s.epsQuarterYoY ?? 0) < 0 || (s.inst5Total ?? 0) < 0;
+  return bits.join("、") + (negative ? "；含負面訊號，留意轉弱" : "");
 }
 function riskText(s) {
   const bits = [];
@@ -450,9 +467,14 @@ export async function fetchStockTop10() {
     const universe = await fetchUniverse();
     if (universe.length < 10) throw new Error("電子股候選不足10檔");
     const candidates = universe.slice(0, 18);
-    const enriched = await pool(candidates, 6, enrich);
+    const deadline = new Promise((r) => setTimeout(() => r("timeout"), 25000));
+    const enrichedRaw = await Promise.race([pool(candidates, 6, enrich), deadline]);
+    const enriched = enrichedRaw === "timeout" ? candidates.map(() => null) : enrichedRaw;
     await applyInstFallback(enriched.filter(Boolean));
-    const list = enriched.map((s, i) => decorate(s || candidates[i]))
+    const list = enriched.map((s, i) => decorate(s || {
+      ...candidates[i], missing: ["技術", "法人", "季EPS"], enriched: false,
+      sources: { price: null, inst: null, fin: null },
+    }))
       .sort((a, b) => b.score - a.score)
       .slice(0, 10)
       .map((s, i) => ({ ...s, rank: i + 1, pick: i < 2 }));
@@ -461,6 +483,8 @@ export async function fetchStockTop10() {
       universeCount: universe.length,
       // 整批缺漏彙總（任一檔缺該類就列）：供開頭/卡片明示，不藏在風險行
       dataWarnings: [...new Set(list.flatMap((s) => s.missing || []))],
+      partial: enrichedRaw === "timeout",
+      cachedAt: new Date().toISOString(),
       list,
     };
     cache = { at: Date.now(), data };
@@ -468,7 +492,7 @@ export async function fetchStockTop10() {
   })();
   try { return await inflight; }
   catch (e) {
-    if (cache.data) return cache.data; // 來源暫時失敗回舊快取，不編造
+    if (cache.data) return { ...cache.data, stale: true }; // 舊快取明示新鮮度，不裝新資料
     throw e;
   } finally { inflight = null; }
 }
@@ -644,7 +668,7 @@ const infoPanel = (label, body, theme = THEMES.gray, { bodyColor = "#212121", bo
 });
 // 價格列：收盤價大徽章＋20萬可買股數徽章並排（簡卡與詳細總覽共用）
 const priceRow = (s) => metricRow(
-  metricBadge("💰 收盤價", `${fmt(s.close, s.close >= 100 ? 0 : 1)} 元`, THEMES.orange, { valueSize: "xxl" }),
+  metricBadge("💰 收盤價", `${fmt(s.close, s.close >= 100 ? 0 : 1)} 元`, THEMES.orange, { valueSize: "xxl", sub: s.date ? `${s.date} 收盤` : null }),
   metricBadge("20萬約可買", `${s.sharesForBudget.toLocaleString("zh-TW")} 股`, THEMES.gray, { valueSize: "xl", sub: "零股換算" }),
 );
 // 觀察買進區：紫色大徽章，簡卡第二重點、不可忽視
@@ -688,7 +712,9 @@ export function stockFlex(data, watch = {}) {
             text(s.pick ? `🏆 優選第 ${s.rank} 名` : `第 ${s.rank} 名`,
               { size: "sm", weight: "bold", color: s.pick ? "#B8860B" : "#555555" }),
             titleRow(`${s.name} ${s.code}`, s),
-            text(`${s.industry}・${data.date} 收盤`, { size: "xs", color: "#888888" }),
+            text(`${s.industry}・${data.date} 收盤${data.stale ? "（舊資料，來源暫時失敗）" : ""}`, { size: "xs", color: data.stale ? "#B71C1C" : "#888888" }),
+            ...(data.dataWarnings?.length && s.rank === 1
+              ? [infoPanel("⚠️ 本批資料提醒", `${data.dataWarnings.join("、")}部分查無，相關評分以中性分計、排名僅供參考。`, THEMES.red, { bodyColor: "#B71C1C" })] : []),
             ...(s.missing?.length ? [missingPanel(s)] : []),
             priceRow(s),
             ...(since != null ? [sincePanel(since, w.startPrice, w.startDate)] : []),
@@ -957,7 +983,7 @@ export function watchFlex(watchList, prices) {
             text(`📌 ${w.name} ${w.code}`, { weight: "bold", size: "xl" }),
             text(`追蹤起點 ${w.startDate}・${fmt(w.startPrice, 1)} 元・已追蹤 ${days} 天`, { size: "sm", color: "#555555" }),
             metricRow(
-              metricBadge("💰 現價", close ? `${fmt(close, close >= 100 ? 0 : 1)} 元` : "查無", THEMES.orange, { valueSize: "xxl" }),
+              metricBadge("💰 現價", close ? `${fmt(close, close >= 100 ? 0 : 1)} 元` : "查無", THEMES.orange, { valueSize: "xxl", sub: cur?.date ? `${cur.date} 收盤` : null }),
               metricBadge("已追蹤", `${days} 天`, THEMES.gray, { sub: `起點 ${fmt(w.startPrice, 1)} 元` }),
             ),
             metricRow(metricBadge("📌 追蹤效益",

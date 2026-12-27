@@ -1,22 +1,41 @@
 // Coupon 優惠券共用邏輯（Supabase Postgres + Storage，REST fetch，零依賴）
 // 環境變數：SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY（只在後端使用）
 // 資料表見 supabase/schema.sql；RLS 開啟且無公開 policy，僅 service role 可存取。
-// QR 圖片存 private bucket "coupons"，顯示時產生 signed URL（1 小時）。
-// 入口密碼只存 salted SHA-256 hash，不存明文。
+// QR 圖片存 private bucket "coupons"，顯示時產生 signed URL（15 分鐘）。
+// 入口密碼只存 scrypt 慢雜湊（舊 salted SHA-256 驗證通過後自動升級），不存明文。
+// 種子密碼只讀 env：COUPON_INITIAL_PASSWORD_HASH（scrypt 格式，優先）或
+// COUPON_SEED_SALT+COUPON_SEED_HASH（舊 SHA-256 格式）；未設且 DB 無設定列時 fail-closed。
 import crypto from "node:crypto";
 
-// 初始入口密碼的種子 hash（coupon_settings 空的時候用它初始化，之後後台可改）
-const SEED_SALT = "01e2adc66cd9420095b121f1c58687ac";
-const SEED_HASH =
-  "fe3148737c9e31d9292611e10ccbbcf76f03a4d82266ff2a9d69bd81cabebae3";
 
 export const AWAITING_MS = 10 * 60 * 1000;
 export const LOCK_MS = 10 * 60 * 1000;
 export const MAX_FAILS = 5;
-export const SIGNED_URL_SECONDS = 3600;
+export const SIGNED_URL_SECONDS = 900; // QR 簽名 15 分鐘
+export const VERIFY_TTL_MS = 7 * 24 * 3600 * 1000; // 入口驗證效期 7 天，過期重輸密碼
 
-export function hashPassword(password, salt) {
+export function hashPassword(password, salt) { // 舊格式，僅供相容驗證
   return crypto.createHash("sha256").update(`${salt}:${password}`).digest("hex");
+}
+// scrypt 慢雜湊：格式 scrypt$N$r$p$saltHex$hashHex，自帶 salt 存 password_hash 欄
+export function scryptHash(password) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(String(password), salt, 32, { N: 16384, r: 8, p: 1 });
+  return `scrypt$16384$8$1$${salt.toString("hex")}$${hash.toString("hex")}`;
+}
+export function isScryptHash(v) { return String(v || "").startsWith("scrypt$"); }
+export function verifyScrypt(password, stored) {
+  const parts = String(stored || "").split("$");
+  if (parts.length !== 6 || parts[0] !== "scrypt") return false;
+  const [, N, r, p, saltHex, hashHex] = parts;
+  try {
+    const hash = crypto.scryptSync(String(password), Buffer.from(saltHex, "hex"),
+      Buffer.from(hashHex, "hex").length, { N: Number(N), r: Number(r), p: Number(p) });
+    return safeEqual(hash.toString("hex"), hashHex);
+  } catch { return false; }
+}
+export function taipeiDateStr(now = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 export function newSalt() {
   return crypto.randomBytes(16).toString("hex");
@@ -27,8 +46,12 @@ function safeEqual(a, b) {
   return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
 }
 export function verifyPassword(password, settings) {
-  if (!settings) return false;
+  if (!settings?.password_hash) return false;
+  if (isScryptHash(settings.password_hash)) return verifyScrypt(password, settings.password_hash);
   return safeEqual(hashPassword(password, settings.salt), settings.password_hash);
+}
+export function needsHashUpgrade(settings) {
+  return Boolean(settings?.password_hash) && !isScryptHash(settings.password_hash);
 }
 
 // ── Supabase REST client（fetchImpl 可注入供本機測試）──
@@ -144,17 +167,20 @@ export function getClient() {
 export async function getSettings(db) {
   const rows = await db.select("coupon_settings", "id=eq.1");
   if (rows && rows.length) return rows[0];
-  const seed = { id: 1, password_hash: SEED_HASH, salt: SEED_SALT, password_version: 1 };
+  const seedHash = (process.env.COUPON_INITIAL_PASSWORD_HASH || process.env.COUPON_SEED_HASH || "").trim();
+  const seedSalt = (process.env.COUPON_SEED_SALT || "").trim();
+  if (!seedHash || (!isScryptHash(seedHash) && !seedSalt))
+    throw new Error("coupon 入口密碼未初始化：請設定 env COUPON_INITIAL_PASSWORD_HASH（scrypt 格式）");
+  const seed = { id: 1, password_hash: seedHash, salt: seedSalt || "scrypt", password_version: 1 };
   const inserted = await db.insert("coupon_settings", seed);
   return inserted[0] || seed;
 }
 
 export async function changePassword(db, newPassword) {
   const s = await getSettings(db);
-  const salt = newSalt();
   const rows = await db.update("coupon_settings", "id=eq.1", {
-    password_hash: hashPassword(newPassword, salt),
-    salt,
+    password_hash: scryptHash(newPassword),
+    salt: "scrypt",
     password_version: (s.password_version || 1) + 1,
   });
   return rows[0];
@@ -183,6 +209,7 @@ export function isVerified(user, settings, now = Date.now()) {
   return Boolean(
     user &&
       user.verified_at &&
+      now - new Date(user.verified_at).getTime() < VERIFY_TTL_MS &&
       user.password_version === settings.password_version &&
       !(user.locked_until && new Date(user.locked_until).getTime() > now)
   );
@@ -200,33 +227,43 @@ export async function setAwaiting(db, lineUserId, now = Date.now()) {
 }
 
 // 嘗試密碼：回 { ok, locked, remaining }
+// 計次競態防護：失敗計數用條件 PATCH（fail_count=eq.舊值）原子遞增，
+// 平行請求只有一支能寫入，其餘重讀後重算，無法繞過鎖定。
 export async function attemptPassword(db, lineUserId, password, now = Date.now()) {
   const settings = await getSettings(db);
-  const user = (await getUser(db, lineUserId)) || {};
-  if (user.locked_until && new Date(user.locked_until).getTime() > now) {
-    return { ok: false, locked: true, settings };
+  let user = await getUser(db, lineUserId);
+  if (!user) user = await upsertUser(db, lineUserId, { fail_count: 0 });
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (user.locked_until && new Date(user.locked_until).getTime() > now) {
+      return { ok: false, locked: true, settings };
+    }
+    if (verifyPassword(password, settings)) {
+      // 舊 SHA-256 hash 驗證通過即升級 scrypt（不改 password_version，不踢掉已驗證者）
+      if (needsHashUpgrade(settings)) {
+        await db.update("coupon_settings", "id=eq.1",
+          { password_hash: scryptHash(password), salt: "scrypt" }).catch(() => {});
+      }
+      await upsertUser(db, lineUserId, {
+        verified_at: new Date(now).toISOString(),
+        password_version: settings.password_version,
+        fail_count: 0, locked_until: null, awaiting_until: null,
+      });
+      return { ok: true, locked: false, settings };
+    }
+    const fails = (user.fail_count || 0) + 1;
+    const patch = fails >= MAX_FAILS
+      ? { fail_count: 0, locked_until: new Date(now + LOCK_MS).toISOString(), awaiting_until: null, last_seen_at: new Date(now).toISOString() }
+      : { fail_count: fails, last_seen_at: new Date(now).toISOString() };
+    const rows = await db.update("coupon_users",
+      `line_user_id=eq.${encodeURIComponent(lineUserId)}&fail_count=eq.${user.fail_count || 0}`, patch);
+    if (rows && rows.length) {
+      return fails >= MAX_FAILS
+        ? { ok: false, locked: true, remaining: 0, settings }
+        : { ok: false, locked: false, remaining: MAX_FAILS - fails, settings };
+    }
+    user = (await getUser(db, lineUserId)) || user; // 競態落敗：重讀最新計數再算
   }
-  if (verifyPassword(password, settings)) {
-    await upsertUser(db, lineUserId, {
-      verified_at: new Date(now).toISOString(),
-      password_version: settings.password_version,
-      fail_count: 0,
-      locked_until: null,
-      awaiting_until: null,
-    });
-    return { ok: true, locked: false, settings };
-  }
-  const fails = (user.fail_count || 0) + 1;
-  if (fails >= MAX_FAILS) {
-    await upsertUser(db, lineUserId, {
-      fail_count: 0,
-      locked_until: new Date(now + LOCK_MS).toISOString(),
-      awaiting_until: null,
-    });
-    return { ok: false, locked: true, remaining: 0, settings };
-  }
-  await upsertUser(db, lineUserId, { fail_count: fails });
-  return { ok: false, locked: false, remaining: MAX_FAILS - fails, settings };
+  return { ok: false, locked: true, remaining: 0, settings }; // 連續競態保守視同鎖定
 }
 
 // ── 優惠券 ──
@@ -255,7 +292,7 @@ export async function getUsedSet(db, lineUserId) {
 
 // 該使用者現在可見：啟用中、在效期內、類型符合、自己還沒用完刪除
 export function visibleCoupons(coupons, lineUserId, usedSet, now = new Date()) {
-  const today = now.toISOString().slice(0, 10);
+  const today = taipeiDateStr(now); // 效期以 Asia/Taipei 日期為準
   const used = usedSet || new Set();
   return (coupons || []).filter((c) => {
     if (c.status !== "active") return false;
@@ -277,16 +314,21 @@ export async function markUsed(db, lineUserId, couponId) {
   return { changed: Boolean(rows && rows.length) };
 }
 
-export async function listUsers(db) {
-  return (await db.select("coupon_users", "order=last_seen_at.desc")) || [];
+export async function listUsers(db, { limit = 50, offset = 0 } = {}) {
+  const lim = Math.max(1, Math.min(100, Number(limit) || 50));
+  const off = Math.max(0, Number(offset) || 0);
+  return (await db.select("coupon_users",
+    `select=line_user_id,verified_at,fail_count,locked_until,last_seen_at&order=last_seen_at.desc&limit=${lim}&offset=${off}`)) || [];
 }
-export async function listRedemptions(db) {
-  return (await db.select("coupon_redemptions", "select=line_user_id,coupon_id,used_at")) || [];
+export async function listRedemptions(db, { limit = 1000 } = {}) {
+  const lim = Math.max(1, Math.min(5000, Number(limit) || 1000));
+  return (await db.select("coupon_redemptions",
+    `select=line_user_id,coupon_id,used_at&order=used_at.desc&limit=${lim}`)) || [];
 }
 
 export function couponStats(coupons, users, redemptions, now = new Date()) {
-  const today = now.toISOString().slice(0, 10);
-  const in7 = new Date(now.getTime() + 7 * 864e5).toISOString().slice(0, 10);
+  const today = taipeiDateStr(now);
+  const in7 = taipeiDateStr(new Date(now.getTime() + 7 * 864e5));
   const live = coupons || [];
   return {
     total: live.length,
@@ -311,8 +353,11 @@ function clamp(str, max) {
   return s.length > max ? s.slice(0, max - 1) + "…" : s;
 }
 
-export function buildCouponCarousel(coupons) {
-  const bubbles = (coupons || []).slice(0, 12).map((c) => {
+export function buildCouponCarousel(coupons, total = (coupons || []).length) {
+  const all = coupons || [];
+  const truncated = total > 12 || all.length > 12;
+  const shown = all.slice(0, truncated ? 11 : 12); // 留一格給總數說明，不默默截斷
+  const bubbles = shown.map((c) => {
     const body = {
       type: "box",
       layout: "vertical",
@@ -373,7 +418,11 @@ export function buildCouponCarousel(coupons) {
     }
     return bubble;
   });
-  return { type: "flex", altText: "優惠券錢包", contents: { type: "carousel", contents: bubbles } };
+  if (truncated) bubbles.unshift({ type: "bubble", body: { type: "box", layout: "vertical", spacing: "sm", contents: [
+    { type: "text", text: "🎟️ 優惠券錢包", weight: "bold", size: "lg", wrap: true },
+    { type: "text", text: `共 ${total} 張，先顯示前 ${shown.length} 張。用完刪除後再開錢包，就會看到後面的券。`, size: "sm", color: TEXT_MUTED, wrap: true },
+  ] } });
+  return { type: "flex", altText: `優惠券錢包（共 ${total} 張）`, contents: { type: "carousel", contents: bubbles } };
 }
 
 // ── 管理者入口 ──

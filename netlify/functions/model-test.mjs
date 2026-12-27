@@ -1,5 +1,5 @@
 // 模型實測端點（一次性診斷用）：驗證中轉站金鑰分組能否調用 gpt-image-2.6
-// 安全：POST + header x-admin-password（同 coupon-admin，timingSafeEqual 比對 ADMIN_PASSWORD）
+// 安全：POST + header x-internal-key（env INTERNAL_KEY，與管理密碼分開；未設 fail-closed）+ 每IP rate limit
 //       prompt 寫死、model/size 白名單，未授權一律 401，不會被公開刷額度。
 // 行為：依序嘗試（最多 3 次），一次抓齊診斷，不用反覆 push 猜：
 //   1) gpt-image-2.6 @ 320x270（LINE 動態貼圖尺寸）
@@ -10,7 +10,7 @@
 // 注意：本端點不影響正式做貼圖路徑（仍寫死 gpt-image-2）；測完可刪此檔。
 import crypto from "node:crypto";
 
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+const INTERNAL_KEY = process.env.INTERNAL_KEY;
 const ALLOWED_MODELS = ["gpt-image-2.6", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2"];
 const ALLOWED_SIZES = ["320x270", "320x272", "1024x1024"];
 const PROMPT =
@@ -24,10 +24,18 @@ function json(data, status = 200) {
   });
 }
 function authorized(req) {
-  if (!ADMIN_PASSWORD) return false;
-  const a = Buffer.from(req.headers.get("x-admin-password") || "");
-  const b = Buffer.from(ADMIN_PASSWORD);
+  if (!INTERNAL_KEY) return false;
+  const a = Buffer.from(req.headers.get("x-internal-key") || "");
+  const b = Buffer.from(INTERNAL_KEY);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+// rate limit：每 IP 10 分鐘最多 5 次（本端點會真的花生圖額度，記憶體計數、冷啟動重置）
+const hits = new Map();
+export function rateLimited(ip, now = Date.now()) {
+  const arr = (hits.get(ip) || []).filter((t) => now - t < 600000);
+  arr.push(now); hits.set(ip, arr);
+  if (hits.size > 500) hits.delete(hits.keys().next().value);
+  return arr.length > 5;
 }
 // 解析 PNG IHDR 取得實際寬高；非 PNG 回 null
 export function pngSize(buf) {
@@ -98,7 +106,9 @@ async function attempt(base, apiKey, model, size) {
 
 export default async (req) => {
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
-  if (!ADMIN_PASSWORD) return json({ error: "ADMIN_PASSWORD 未設定" }, 500);
+  if (!INTERNAL_KEY) return json({ error: "INTERNAL_KEY 未設定，端點停用" }, 503);
+  const ip = req.headers.get("x-nf-client-connection-ip") || (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "unknown";
+  if (rateLimited(ip)) return json({ error: "too many requests" }, 429);
   if (!authorized(req)) return json({ error: "unauthorized" }, 401);
 
   const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;

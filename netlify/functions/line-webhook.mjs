@@ -68,7 +68,7 @@ function verifySignature(rawBody, signature) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-const TUTORIAL_URL = "https://muse.ai/s/a-bu-ji-zuo-tie-tu-jiao-xue-xnxa6xpf0aixakxx/fwkLFIOYedeU_ZGxKTZAGOEz5Wb09MrcVht803JhuAI";
+const TUTORIAL_URL = "https://abuji-line-bot.netlify.app/stickers.html";
 function quickReplyItems(context = "default") {
   const sets = {
     sticker: [
@@ -248,6 +248,11 @@ async function handleCouponEntry(replyToken, userId) {
     await sendWallet(replyToken, db, userId, "🎟️ 你的優惠券錢包：");
     return;
   }
+  const guard = await authGuardCheck(db, userId, "coupon");
+  if (guard.locked) {
+    await reply(replyToken, "🔒 密碼錯誤次數太多，請 10 分鐘後再輸入「coupon」重新嘗試。", "travel");
+    return;
+  }
   await setAwaiting(db, userId);
   await reply(replyToken, COUPON_WELCOME, "travel");
   } catch (err) {
@@ -259,7 +264,33 @@ async function handleCouponEntry(replyToken, userId) {
 // awaiting 狀態下輸入 8 位數字 → 先驗 coupon 密碼
 async function handleCouponPassword(replyToken, userId, text) {
   const db = getClient();
+  // state 計次鎖定（與 coupon_users 鎖定並行，任一鎖定都擋）
+  const guard = await authGuardCheck(db, userId, "coupon");
+  if (guard.locked) {
+    await reply(replyToken, "🔒 密碼錯誤次數太多，請 10 分鐘後再輸入「coupon」重新嘗試。", "travel");
+    return;
+  }
+  // 三密碼分開：COUPON_ADMIN_PASSWORD 設定時 coupon 密碼以 env 為準，
+  // 不與 ADMIN_PASSWORD 共用；未設定才走既有 DB hash（attemptPassword）
+  const envPw = process.env.COUPON_ADMIN_PASSWORD || "";
+  if (envPw) {
+    if (timingSafeEq(text, envPw)) {
+      await authGuardRecord(db, userId, "coupon", true);
+      const settings = await getSettings(db);
+      await upsertUser(db, userId, { verified_at: new Date().toISOString(),
+        password_version: settings.password_version, fail_count: 0,
+        locked_until: null, awaiting_until: null });
+      await sendWallet(replyToken, db, userId, COUPON_SUCCESS);
+    } else {
+      const rec = await authGuardRecord(db, userId, "coupon", false);
+      await reply(replyToken, rec.locked
+        ? "🔒 密碼錯誤次數太多，請 10 分鐘後再輸入「coupon」重新嘗試。"
+        : `❌ 密碼不正確，請再輸入一次（還剩 ${rec.remaining} 次機會）。`, "travel");
+    }
+    return;
+  }
   const r = await attemptPassword(db, userId, text);
+  await authGuardRecord(db, userId, "coupon", !!r.ok);
   if (r.ok) {
     await sendWallet(replyToken, db, userId, COUPON_SUCCESS);
   } else if (r.locked) {
@@ -357,6 +388,67 @@ function flowMismatch(data, flowId) {
   // flowId===undefined 是內部手打文字路由（依目前狀態推進），不算舊卡。
   return !!(flowId !== undefined && data?.flowId && data.flowId !== flowId);
 }
+// 2026-12-25 洗歌實測：同一輪選照片→選風格被誤判過期。
+// 狀態正等這一步（step 相符、未逾時、主角/照片是本輪的）時，用戶當下點的
+// 選擇就是本輪選擇，flowId 對不上（舊 QR 沒帶/狀態被其他寫入換過 flowId）
+// 不得誤殺；採用目前狀態 flowId 續走。沒在流程或步驟不符的舊卡仍由
+// step 檢查擋下，不會帶殘缺資料生成。
+function flowHeal(data, flowId, stepOk, tag) {
+  if (!flowMismatch(data, flowId)) return true;
+  // 帶著不同 flowId 的按鈕是上一輪的舊卡（同一步也一樣），絕不套進新一輪；
+  // 只有沒帶 flowId（舊版 QR）且狀態正等這一步時才 heal 採用目前 flowId
+  if (!flowId && stepOk && !flowExpired(data)) {
+    console.log("[sticker] flowId healed", tag, "btnFlow=", flowId || null, "stateFlow=", data?.flowId || null);
+    return true;
+  }
+  console.log("[sticker] flowId rejected", tag, "btnFlow=", flowId || null, "stateFlow=", data?.flowId || null, "stepOk=", !!stepOk);
+  return false;
+}
+// 2026-12-26 恢復入口：任何不符/例外先依目前 step 重發該步按鈕，只在真無狀態/逾時才叫重來
+async function resumeFlow(replyToken, st, prefix = "先接著目前這一步選喔：", depth = 0) {
+  const data = st?.data || {};
+  if (!st || depth > 1 || flowExpired(data)) return false;
+  if (st.step === "guided" || st.step === "awaiting_custom") {
+    const rawStep = Number.isInteger(data.step) ? data.step : 0;
+    const cur = Math.min(Math.max(rawStep, 0), GUIDED_STEPS.length - 1);
+    if (!GUIDED_STEPS[cur]) return false;
+    await replyMessages(replyToken, [{ type: "text", text: `${prefix}\n\n${GUIDED_STEPS[cur].question}`,
+      quickReply: guidedQuickReply(cur, data.flowId) }], false); return true;
+  }
+  if (st.step === "awaiting_style" || st.step === "awaiting_photo_style") {
+    const photo = st.step === "awaiting_photo_style";
+    await replyMessages(replyToken, [{ type: "text",
+      text: `${prefix}\n\n${photo ? "📸 選一個真人照片專屬風格：" : "🎨 再選一個卡通專屬風格："}`,
+      quickReply: styleQuickReply(photo, data.flowId) }], false); return true;
+  }
+  if (st.step === "awaiting_photo") {
+    await replyMessages(replyToken, [{ type: "text", text: `${prefix}\n\n📸 直接傳一張照片給我當主角吧！`,
+      quickReply: photoQuickReply() }], false); return true;
+  }
+  if (data.pendingPhotoPath) {
+    await replyMessages(replyToken, [{ type: "text", text: "📸 你剛傳了一張新照片，要用這張做貼圖嗎？",
+      quickReply: { items: [
+        { type: "action", action: { type: "postback", label: "✅ 用這張做貼圖",
+          data: `sticker:usephoto:${encodeURIComponent(data.pendingPhotoPath)}`, displayText: "用這張照片" } },
+        { type: "action", action: { type: "postback", label: "❌ 不用", data: "sticker:declinephoto", displayText: "不用這張照片" } },
+      ] } }], false); return true;
+  }
+  return false;
+}
+// DB 瞬斷與無狀態分開：讀取失敗回傳 {error}，不判過期
+async function readState(db, userId) {
+  try { return { st: await getState(db, userId) }; }
+  catch (e) { console.error("[sticker] state read failed", e.message); return { error: e }; }
+}
+async function replyDbBusy(replyToken) {
+  await reply(replyToken, "🎨 剛才連線不穩，你的選擇還在，請再按一次同一顆按鈕。", "sticker");
+}
+// webhookEventId 去重：seenEventIds 存 state（PRESERVE），重送不重寫狀態
+function eventSeen(data, eventId) { return !!eventId && (data?.seenEventIds || []).includes(eventId); }
+function withSeen(data, eventId) {
+  if (!eventId) return data;
+  return { ...data, seenEventIds: [...(data?.seenEventIds || []).filter((x) => x !== eventId), eventId].slice(-20) };
+}
 // 照片步驟專用 Quick Reply：一鍵開相簿/相機，不用教用戶找「＋」，也不放會重啟流程的做貼圖鈕
 function photoQuickReply() {
   return { items: [
@@ -375,11 +467,134 @@ function keptStateData(data = {}) {
   if (data.stockWatch) kept.stockWatch = data.stockWatch;
   return kept;
 }
+// ── 完整修齊 helpers（2026-12-26）──
+function timingSafeEq(a, b) {
+  const x = Buffer.from(String(a ?? "")), y = Buffer.from(String(b ?? ""));
+  return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);
+}
+// 貴賓答案/影片只讀 env，程式與 config 都不再是來源；env 未設 fail-closed
+function vipConfig() {
+  const answer = (process.env.VIP_ANSWER || "").trim();
+  let videos = [];
+  try { const v = JSON.parse(process.env.VIP_VIDEOS_JSON || "[]");
+    if (Array.isArray(v)) videos = v.filter((u) => typeof u === "string" && /^https:\/\//.test(u)); } catch {}
+  return { answer, videos, ready: /^\d{8}$/.test(answer) && videos.length > 0 };
+}
+// 密碼計次鎖定存 sticker_state.data.authGuard（PRESERVE，流程切換不洗掉）
+const AUTH_RULES = { admin: { max: 5, lockMs: 30 * 60 * 1000 },
+  coupon: { max: 5, lockMs: 10 * 60 * 1000 }, vip: { max: 5, lockMs: 30 * 60 * 1000 } };
+async function authGuardCheck(db, userId, kind) {
+  await ensureStickerUser(db, userId);
+  const st = await getState(db, userId); // 讀取失敗 throw，密碼路徑 fail-closed
+  const g = st?.data?.authGuard?.[kind] || {};
+  const locked = (g.lockedUntil || 0) > Date.now();
+  return { locked, remainingMs: locked ? g.lockedUntil - Date.now() : 0, st };
+}
+async function authGuardRecord(db, userId, kind, ok) {
+  const { max, lockMs } = AUTH_RULES[kind];
+  const st = await getState(db, userId);
+  const guard = { ...(st?.data?.authGuard || {}) };
+  if (ok) guard[kind] = { fails: 0, lockedUntil: 0 };
+  else {
+    const fails = (guard[kind]?.fails || 0) + 1;
+    guard[kind] = fails >= max
+      ? { fails: 0, lockedUntil: Date.now() + lockMs }
+      : { fails, lockedUntil: 0 };
+  }
+  await setState(db, userId, st?.step || "idle",
+    { ...(st?.data || {}), authGuard: guard }, st);
+  return { locked: (guard[kind].lockedUntil || 0) > Date.now(),
+    remaining: Math.max(0, max - (guard[kind].fails || 0)) };
+}
+// 全域 webhookEventId 去重：所有 event 類型先 claim 才處理（含 coupon 計次/
+// 打包移動/toggle/位置意圖）。seenGlobalIds 存 state，__expectVersion 讓
+// 併發重送只有一個 claim 成功，另一個重讀看到已 claim 就跳過。
+async function claimGlobalEvent(event) {
+  const userId = event.source?.userId || "";
+  const eventId = event.webhookEventId || null;
+  if (!userId || !eventId) return true;
+  const db = getClient();
+  await ensureStickerUser(db, userId);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const st = await getState(db, userId);
+    if ((st?.data?.seenGlobalIds || []).includes(eventId)) return false;
+    try {
+      await setState(db, userId, st?.step || "idle",
+        { ...(st?.data || {}),
+          seenGlobalIds: [...(st?.data?.seenGlobalIds || []), eventId].slice(-50),
+          __expectVersion: st?.data?.__v || 0 }, st);
+      return true;
+    } catch (e) {
+      if (/version conflict|CAS conflict/.test(e.message)) continue;
+      throw e;
+    }
+  }
+  // 連續衝突仍無法 claim：fail-closed 跳過，避免重複副作用（LINE 會再重送或用戶重按）
+  console.error("[webhook] global dedupe claim conflict, skipping event");
+  return false;
+}
+// 等待跨區清除：切到某專區就清其他專區的等待（位置意圖/垃圾車/股票/扭蛋管理/
+// 貴賓/密碼等待/貼圖引導），保留 pack/photos/stockWatch 等資料欄位
+const GUIDED_WAIT_STEPS = ["guided", "awaiting_custom", "awaiting_photo", "awaiting_style", "awaiting_photo_style", "awaiting_subject"];
+async function clearWaits(userId, keepZone) {
+  if (!userId) return;
+  const db = getClient();
+  await ensureStickerUser(db, userId);
+  const st = await getState(db, userId);
+  if (st) {
+    const data = { ...(st.data || {}), locIntent: null, locIntentUntil: null,
+      garbageAwait: false, garbageAwaitUntil: null, gachaAdminAwait: null,
+      gachaAdminUntil: null, vipAwaitUntil: null, stockAwaitUntil: null };
+    let step = st.step || "idle";
+    if (keepZone !== "sticker" && GUIDED_WAIT_STEPS.includes(step)) {
+      step = "idle";
+      for (const k of ["subject", "style", "outfit", "scene", "flowId", "flowExpiresAt",
+        "pendingPhotoPath", "photoPath", "photoUrl", "photoMessageId", "step", "mode"])
+        delete data[k];
+    }
+    if (keepZone !== "sticker") delete data.pendingPhotoPath;
+    await setState(db, userId, step, { ...data, __restart: keepZone !== "sticker" }, st);
+  }
+  if (keepZone !== "travel") {
+    const u = await getUser(db, userId);
+    if (isAwaitingAdmin(u)) await clearAwaitingAdmin(db, userId);
+    if (isAwaiting(u)) await upsertUser(db, userId, { awaiting_until: null });
+  }
+}
+function zoneOfCommand(rawText) {
+  if (["做貼圖", "貼圖", "貼圖大亨", "我的貼圖", "打包", "打包區", "打包下載", "打包狀態",
+    "貼圖教學", "教學", "扭蛋機", "扭蛋", "抽扭蛋", "我的收藏", "收藏",
+    "開啟扭蛋", "關閉扭蛋", "扭蛋管理", "重生貼圖"].includes(rawText)) return "sticker";
+  if (["找景點", "景點", "附近景點", "找景點去玩", "找美食", "美食", "附近吃的", "找吃的",
+    "吃什麼", "找停車", "停車", "停車場", "找車位", "垃圾車", "換住址", "電影情報站",
+    "電影", "看電影", "票房TOP10", "票房top10", "票房Top10", "票房", "電影票房",
+    "附近電影院", "電影院", "找電影院", "法拍屋", "法拍", "找法拍", "找股票",
+    "股票優選", "股票", "優選10檔", "我的追蹤", "追蹤清單", "新增追蹤", "加追蹤",
+    "3D登山地圖", "登山地圖", "3D地圖"].includes(rawText)
+    || /^(?:查股票|股票)\s*[0-9]{4,6}[A-Z]?$/i.test(rawText)) return "life";
+  if (["熱門影片", "愛旅行", "小教室", "居家改造", "學料理", "露營趣", "貴賓",
+    "管理者", "coupon", "Coupon", "COUPON", "優惠券", "分享好友"].includes(rawText)) return "travel";
+  return null;
+}
+const LAST_GEN_TTL_MS = 24 * 60 * 60 * 1000;
+function lastGenFresh(lg) {
+  return !!lg && Number.isFinite(lg.at) && Date.now() - lg.at <= LAST_GEN_TTL_MS
+    && (lg.expiresAt ? Date.now() <= lg.expiresAt : true);
+}
+// 閘門 throw（stale/CAS）不可被 catch 吞成靜默失效：重讀狀態給恢復入口或明示
+async function replyGateError(replyToken, userId, err) {
+  console.error("[sticker] gate/state error", err.message);
+  try {
+    const st = await getState(getClient(), userId);
+    if (await resumeFlow(replyToken, st, "剛才狀態同步了一下，你的選擇還在，先接著這一步選喔：")) return;
+  } catch (e) { console.error("[sticker] gate recovery read failed", e.message); }
+  await replyDbBusy(replyToken);
+}
 // 📈 股票優選10檔 + 追蹤起點效益（生活助手；非投資建議，資料源 TWSE/FinMind）
 async function handleStockTop10(replyToken, userId) {
   try {
     const db = getClient();
-    const prev = userId ? await getState(db, userId).catch(() => null) : null;
+    const prev = userId ? await getState(db, userId) : null;
     const watch = Object.fromEntries((prev?.data?.stockWatch || []).map((w) => [w.code, w]));
     const data = await fetchStockTop10();
     await replyMessages(replyToken, [
@@ -394,7 +609,7 @@ async function handleStockTop10(replyToken, userId) {
 async function handleStockWatchList(replyToken, userId) {
   try {
     const db = getClient();
-    const prev = await getState(db, userId).catch(() => null);
+    const prev = await getState(db, userId);
     const list = prev?.data?.stockWatch || [];
     if (!list.length) {
       await reply(replyToken, "📊 你還沒追蹤任何股票。點「➕ 新增追蹤」輸入代號，或點「📈 找股票」挑一檔按「📌 追蹤這檔」，就從追蹤那天價格開始算效益。", "stock");
@@ -413,7 +628,7 @@ async function handleStockWatchList(replyToken, userId) {
 async function handleStockPostback(replyToken, userId, data) {
   try {
     const db = getClient();
-    const prev = await getState(db, userId).catch(() => null);
+    const prev = await getState(db, userId);
     const list = [...(prev?.data?.stockWatch || [])];
     if (data.startsWith("stock:detail:")) {
       const code = data.split(":")[2];
@@ -480,7 +695,7 @@ function stockAddQuickReply() {
 async function handleStockAddEntry(replyToken, userId) {
   try {
     const db = getClient();
-    const prev = await getState(db, userId).catch(() => null);
+    const prev = await getState(db, userId);
     const list = prev?.data?.stockWatch || [];
     if (list.length >= 12) {
       await reply(replyToken, "📊 追蹤已滿 12 檔，先到「📊 我的追蹤」取消一檔，再新增。", "stock");
@@ -500,7 +715,7 @@ async function handleStockAddEntry(replyToken, userId) {
 async function handleStockAddCode(replyToken, userId, code) {
   try {
     const db = getClient();
-    const prev = await getState(db, userId).catch(() => null);
+    const prev = await getState(db, userId);
     const list = [...(prev?.data?.stockWatch || [])];
     const detail = await fetchStockDetail(code);
     if (!detail) {
@@ -537,15 +752,16 @@ async function handleStockAddCode(replyToken, userId, code) {
     await reply(replyToken, "➕ 新增追蹤失敗，請稍後再試。", "stock");
   }
 }
-async function handleStickerEntry(replyToken, userId) {
+async function handleStickerEntry(replyToken, userId, webhookEventId = null) {
   try {
     const db = getClient();
-    const [, prev] = await Promise.all([
-      ensureStickerUser(db, userId), getState(db, userId).catch(() => null)]);
-    // 引導順序（2026-12-21 洗歌定案）：主角 → 風格 → 裝扮 → 場景
+    const [, read] = await Promise.all([ensureStickerUser(db, userId), readState(db, userId)]);
+    if (read.error) { await replyDbBusy(replyToken); return; }
+    const prev = read.st;
+    if (eventSeen(prev?.data, webhookEventId)) { await resumeFlow(replyToken, prev); return; }
     const flowId = newFlowId();
     await setState(db, userId, "guided",
-      { step: 0, mode: "set", flowId, flowExpiresAt: Date.now() + FLOW_TTL_MS }, prev);
+      withSeen({ step: 0, mode: "set", flowId, flowExpiresAt: Date.now() + FLOW_TTL_MS, __restart: true }, webhookEventId), prev);
     await replyMessages(replyToken, [{
       type: "text",
       text: `🎨 歡迎來到貼圖大亨！免費生成專屬貼圖，一次一組 12 張。\n\n${GUIDED_STEPS[0].question}`,
@@ -553,25 +769,29 @@ async function handleStickerEntry(replyToken, userId) {
     }], false);
   } catch (err) {
     console.error("sticker entry failed", err.message);
-    await reply(replyToken, "🎨 貼圖大亨暫時無法開啟，請稍後再試。", "sticker");
+    await replyGateError(replyToken, userId, err);
   }
 }
 
-async function handleStickerStyle(replyToken, userId, style, flowId = undefined) {
+async function handleStickerStyle(replyToken, userId, style, flowId = undefined, webhookEventId = null) {
   try {
     const db = getClient();
-    const [, prev] = await Promise.all([
-      ensureStickerUser(db, userId), getState(db, userId).catch(() => null)]);
-    const data = prev?.data || {};
+    const [, read] = await Promise.all([ensureStickerUser(db, userId), readState(db, userId)]);
+    if (read.error) { await replyDbBusy(replyToken); return; }
+    const prev = read.st;
+    if (eventSeen(prev?.data, webhookEventId)) { await resumeFlow(replyToken, prev); return; }
+    const data = withSeen(prev?.data || {}, webhookEventId);
     const fam = styleFamilyOf(style);
     const rejectExpired = async () => {
+      if (await resumeFlow(replyToken, prev)) return;
       await replyMessages(replyToken, [{ type: "text",
         text: "🎨 這顆風格按鈕已經過期了（上一輪的舊卡），請點「🎨 做貼圖」重新開始。" }], "sticker");
     };
-    if (!prev || flowMismatch(data, flowId) || flowExpired(data)) { await rejectExpired(); return; }
-    const photoIntent = prev.step === "awaiting_photo_style" || !!data.photoPath
+    const photoIntent = prev?.step === "awaiting_photo_style" || !!data.photoPath
       || data.subject === PHOTO_SUBJECT;
-    const inFlow = ["awaiting_photo_style", "awaiting_style", "guided"].includes(prev.step);
+    const inFlow = ["awaiting_photo_style", "awaiting_style", "guided"].includes(prev?.step);
+    const styleStepOk = inFlow && !!data.subject;
+    if (!prev || !flowHeal(data, flowId, styleStepOk, "style") || flowExpired(data)) { await rejectExpired(); return; }
     if (!inFlow) { await rejectExpired(); return; }
     // 家族不符/舊版 key：不自動轉換成用戶沒選的卡通化風格，回正確家族選單重選
     const familyOk = photoIntent ? fam === "photo"
@@ -627,29 +847,26 @@ async function handleStickerStyle(replyToken, userId, style, flowId = undefined)
     await rejectExpired();
   } catch (err) {
     console.error("sticker style failed", err.message);
-    await reply(replyToken, "🎨 貼圖大亨暫時無法開啟，請稍後再試。", "sticker");
+    await replyGateError(replyToken, userId, err);
   }
 }
 
 async function handleStickerPick(replyToken, userId, stepIdx, value, context, webhookEventId = null, flowId = undefined) {
   try {
     const db = getClient();
-    const [, st] = await Promise.all([
-      ensureStickerUser(db, userId), getState(db, userId).catch(() => null)]);
-    const data = st?.data || {};
+    const [, read] = await Promise.all([ensureStickerUser(db, userId), readState(db, userId)]);
+    if (read.error) { await replyDbBusy(replyToken); return; }
+    const st = read.st;
+    if (eventSeen(st?.data, webhookEventId)) { await resumeFlow(replyToken, st); return; }
+    const data = withSeen(st?.data || {}, webhookEventId);
     const restart = async () => {
       await replyMessages(replyToken, [{ type: "text",
         text: "🎨 這顆按鈕已經過期了（上一輪的舊卡或流程已中斷），請點「🎨 做貼圖」重新開始，我不會用殘缺的選擇生成喔。" }], "sticker");
     };
     const stepOk = (st?.step === "guided" || st?.step === "awaiting_custom") && data.step === stepIdx;
-    if (!stepOk || flowMismatch(data, flowId) || flowExpired(data)) {
+    if (!stepOk || !flowHeal(data, flowId, stepOk, "pick") || flowExpired(data)) {
       // 舊卡/狀態遺失/不同輪/過期：絕不帶著殘缺資料往下走
-      if (st?.step === "guided" && Number.isInteger(data.step) && !flowMismatch(data, flowId) && !flowExpired(data)) {
-        const cur = Math.min(Math.max(data.step, 0), GUIDED_STEPS.length - 1);
-        await replyMessages(replyToken, [{ type: "text",
-          text: `先接著目前這一步選喔：\n\n${GUIDED_STEPS[cur].question}`,
-          quickReply: guidedQuickReply(cur, data.flowId) }], false);
-      } else await restart();
+      if (!(await resumeFlow(replyToken, st))) await restart();
       return;
     }
     const cleanValue = String(value || "").trim().slice(0, 80);
@@ -661,7 +878,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context, we
       const { style: _s, outfit: _o, scene: _c, subject: _j, photoPath: _p, photoUrl: _u, ...rest } = data;
       const photos = (Array.isArray(data.photos) ? data.photos : []).slice(0, 5);
       await setState(db, userId, "awaiting_photo",
-        { ...rest, mode: "set", step: 0, flowExpiresAt }, st);
+        { ...rest, mode: "set", step: 0, flowExpiresAt, __allowSubjectClear: true, __allowRegression: true }, st);
       if (photos.length) {
         const urls = await signStickerImages(photos.map((ph) => ph.path)).catch(() => []);
         const bubbles = photos.map((ph, i) => urls[i] ? {
@@ -729,7 +946,22 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context, we
       console.error("[sticker] guided final incomplete, refused", JSON.stringify({
         hasSubject: !!nextData.subject, style: nextData.style || null,
         hasOutfit: !!nextData.outfit, hasScene: !!nextData.scene, photoIntent }));
-      await restart();
+      // 缺哪步跳回哪步、保留已選，不叫人重來（2026-12-26）
+      if (!nextData.subject) {
+        await setState(db, userId, "guided", { ...nextData, step: 0, __allowRegression: true }, st);
+        await replyMessages(replyToken, [{ type: "text", text: `還差主角喔，先選主角：\n\n${GUIDED_STEPS[0].question}`,
+          quickReply: guidedQuickReply(0, data.flowId) }], false);
+      } else if (!nextData.style) {
+        const photo = nextData.subject === PHOTO_SUBJECT || !!nextData.photoPath;
+        await setState(db, userId, photo ? "awaiting_photo_style" : "awaiting_style",
+          { ...nextData, step: photo ? 1 : 0, __allowRegression: true }, st);
+        await replyMessages(replyToken, [{ type: "text", text: "還差風格喔，先選風格：",
+          quickReply: styleQuickReply(photo, data.flowId) }], false);
+      } else if (!nextData.outfit) {
+        await setState(db, userId, "guided", { ...nextData, step: 1, __allowRegression: true }, st);
+        await replyMessages(replyToken, [{ type: "text", text: `還差裝扮喔，先選裝扮：\n\n${GUIDED_STEPS[1].question}`,
+          quickReply: guidedQuickReply(1, data.flowId) }], false);
+      } else await restart();
       return;
     }
     const fam = styleFamilyOf(nextData.style);
@@ -748,10 +980,32 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context, we
         quickReply: styleQuickReply(false, data.flowId) }], false);
       return;
     }
+    // 新照待確認（pendingPhotoPath）且與本輪綁定不同：絕不拿舊照生成，
+    // 先請用戶確認要用哪張（2026-12-25 洗歌實測串照的最後閘門）。
+    if (photoIntent && nextData.pendingPhotoPath && nextData.pendingPhotoPath !== nextData.photoPath) {
+      console.log("[sticker] final refused: pending photo differs", nextData.pendingPhotoPath,
+        "bound=", nextData.photoPath || null);
+      await replyMessages(replyToken, [{ type: "text",
+        text: "📸 你剛傳了一張新照片，還沒確認要用哪張。我不會拿上一張照片生成喔。",
+        quickReply: { items: [
+          { type: "action", action: { type: "postback", label: "✅ 用這張做貼圖",
+            data: `sticker:usephoto:${encodeURIComponent(nextData.pendingPhotoPath)}`, displayText: "用這張照片" } },
+          { type: "action", action: { type: "postback", label: "❌ 不用", data: "sticker:declinephoto", displayText: "不用這張照片" } },
+        ] } }], false);
+      return;
+    }
     let photoUrl = null;
     if (photoIntent) {
       if (nextData.photoPath) photoUrl = await signStickerImage(nextData.photoPath).catch(() => null);
-      if (!photoUrl) photoUrl = nextData.photoUrl || null;
+      // 簽名 URL 必須指向本輪 photoPath；對不上就不用，寧可明示失敗不串照
+      if (photoUrl && nextData.photoPath
+          && !decodeURIComponent(photoUrl).includes(nextData.photoPath)) {
+        console.error("[sticker] signed url path mismatch", nextData.photoPath);
+        photoUrl = null;
+      }
+      if (!photoUrl && nextData.photoUrl
+          && (!nextData.photoPath || decodeURIComponent(nextData.photoUrl).includes(nextData.photoPath)))
+        photoUrl = nextData.photoUrl;
       if (!photoUrl) {
         await setState(db, userId, "awaiting_photo",
           { ...nextData, subject: PHOTO_SUBJECT, step: 0, photoPath: null, photoUrl: null }, st);
@@ -763,13 +1017,14 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context, we
     }
     const finalStyle = fam === "legacy" ? resolveStyleKey(nextData.style, false) : nextData.style;
     console.log("[sticker] guided final subject=", nextData.subject, "style=", finalStyle,
-      "outfit=", nextData.outfit, "scene=", nextData.scene, "photoMode=", !!photoUrl);
+      "outfit=", nextData.outfit, "scene=", nextData.scene, "photoMode=", !!photoUrl,
+      "photoPath=", nextData.photoPath || null);
     const displayName = [photoIntent ? "📸 照片主角" : nextData.subject,
       styleLabel(finalStyle, photoIntent), nextData.outfit, nextData.scene].join("・");
     await handleStickerSubject(replyToken, userId, buildSubject(nextData), finalStyle, context, "set", photoUrl, webhookEventId, displayName);
   } catch (err) {
     console.error("sticker pick failed", err.message);
-    await reply(replyToken, "🎨 貼圖大亨暫時無法開啟，請稍後再試。", "sticker");
+    await replyGateError(replyToken, userId, err);
   }
 }
 
@@ -798,7 +1053,17 @@ async function cleanLegacyTrash(db, uid, d) {
   if (paths.length) await hardDeleteStickers(db, paths);
   return paths.length;
 }
-function ownStickerPath(uid,path){return !!uid&&path.startsWith(uid+"/")&&!path.includes("/pack/")&&!path.split("/").pop().startsWith("photo-");}
+function escRe(x){return String(x).replace(/[.*+?^${}()|[\]\\]/g,"\\$&");}
+function ownStickerPath(uid,path){
+  return !!uid && typeof path==="string" && !path.includes("..")
+    && new RegExp(`^${escRe(uid)}/[A-Za-z0-9][A-Za-z0-9._-]*\\.png$`).test(path)
+    && !path.split("/").pop().startsWith("photo-");
+}
+function ownPackPath(uid,path){
+  return !!uid && typeof path==="string" && !path.includes("..")
+    && new RegExp(`^${escRe(uid)}/(?:pack/)?[A-Za-z0-9][A-Za-z0-9._-]*\\.png$`).test(path)
+    && !path.split("/").pop().startsWith("photo-");
+}
 
 // ── 打包區校正（2026-12-20 洗歌實測：沒圖卻顯示 7/40）──
 // 數量來源是 state.data.pack.selected 路徑陣列，圖檔被刪（我的貼圖真刪/孤兒清理/
@@ -874,11 +1139,12 @@ async function replyPackLight(replyToken, pack, text) {
 }
 async function handlePackPreview(replyToken, userId, stage = null, packOverride = null, batch = false) {
   const dbPack = getClient();
-  const stPack = await getState(dbPack, userId).catch(() => null);
+  const stPack = await getState(dbPack, userId);
   const rawPack = packOverride || stPack?.data?.pack
     || (stPack?.step === "pack" ? stPack.data : { selected: [], main: null, tab: null });
   const { pack, removed: packRemoved } = await reconcilePack(dbPack, userId, rawPack, stPack);
-  if (stage && pack.selected.length < 40) stage = null; // 校正後不滿 40，不進選主圖/標籤
+  if (stage && pack.selected.length !== 40) stage = null; // 校正後不是剛好 40，不進選主圖/標籤
+  if (stage === "tab" && !(pack.main && pack.selected.includes(pack.main))) stage = "main";
   const packBatchSel = batch
     ? (stPack?.data?.batchPack || []).filter((x) => pack.selected.includes(x)) : [];
   if (!pack.selected.length) {
@@ -963,7 +1229,7 @@ async function handlePackPreview(replyToken, userId, stage = null, packOverride 
 async function handleMyStickers(replyToken, userId, batch = false) {
   try {
     const db = getClient();
-    const stMine = await getState(db, userId).catch(() => null);
+    const stMine = await getState(db, userId);
     if (stMine?.data?.trash?.length) { await cleanLegacyTrash(db, userId, stMine.data);
       await setState(db, userId, stMine.step || "idle", { ...stMine.data, trash: [], lastTrashBatch: [], __trashReplace: true }, stMine).catch(()=>{}); }
     const trashPaths = new Set();
@@ -984,7 +1250,13 @@ async function handleMyStickers(replyToken, userId, batch = false) {
       return;
     }
     if (sets[0].status === "failed" && !sets.some((x) => x.status === "done")) {
-      await reply(replyToken, "🎨 上次貼圖生成失敗，請點「🎨 做貼圖」再試一次。", "sticker");
+      if (lastGenFresh(stMine?.data?.lastGen)) {
+        await replyMessages(replyToken, [{ type: "text",
+          text: "🎨 上次貼圖生成失敗了，你的選擇還在，點下面用原選擇再生成一次：",
+          quickReply: { items: [
+            { type: "action", action: { type: "postback", label: "🔁 用原選擇重生", data: "sticker:regen", displayText: "用原選擇重生" } },
+            ...quickReplyItems("sticker") ] } }], false);
+      } else await reply(replyToken, "🎨 上次貼圖生成失敗，請點「🎨 做貼圖」再試一次。", "sticker");
       return;
     }
     // 呈現所有做過的貼圖（最新在前），不只最近一組
@@ -1012,7 +1284,7 @@ async function handleMyStickers(replyToken, userId, batch = false) {
       try {
         const inPack = new Set(stMine?.data?.pack?.selected || []);
         const orphans = (await scanStickerStorage(userId))
-          .filter((pp) => ownStickerPath(userId, pp) && !inPack.has(pp));
+          .filter((pp) => ownStickerPath(userId, pp) && !inPack.has(pp) && !donatedPaths.has(pp));
         if (orphans.length) {
           const gone = await hardDeleteStickers(db, orphans);
           console.log(`[sticker] orphan cleanup deleted=${gone.length}/${orphans.length}`);
@@ -1062,7 +1334,7 @@ async function handleMyStickers(replyToken, userId, batch = false) {
         contents: { type: "carousel", contents: bubbles.slice(i, i + 12) } });
     }
     const latestNote = sets[0].status === "failed"
-      ? "⚠️ 你最新一組生成失敗了，下面是之前完成的。想再試點「🎨 做貼圖」。\n"
+      ? "⚠️ 你最新一組生成失敗了，下面是之前完成的。打「重生貼圖」可用原選擇再生成一次。\n"
       : (sets[0].status === "generating" || sets[0].status === "pending")
         ? "🎨 你最新一組還在生成中，下面是之前完成的，約 1 分鐘後再點「🖼️ 我的貼圖」。\n" : "";
     await replyMessages(replyToken, [
@@ -1231,7 +1503,7 @@ async function handleGachaPostback(replyToken, userId, data, webhookEventId = nu
       // Pabbly 通知：捐贈成功才送，失敗只 log 不擋回覆；未開放活動時 session 標募集期
       if (pabblyGachaEnabled()) {
         await schedulePabblyNotify(context, async () => {
-          const gs = await getGachaSettings(db).catch(() => null);
+          const gs = await getGachaSettings(db);
           return { event: "捐贈", nickname: donorLabel,
             prize: donatedPrize?.id || "",
             session: gs?.is_open && gs.event_id ? gs.event_id : "募集期" };
@@ -1305,6 +1577,11 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
     return;
   }
   if (fam === "legacy") style = resolveStyleKey(style, false);
+  if (!process.env.INTERNAL_KEY) {
+    console.error("[sticker] INTERNAL_KEY not set, generation refused (fail-closed)");
+    await reply(replyToken, "🎨 貼圖生成暫時無法啟動，你的選擇還在，請稍後再按一次場景。", "sticker").catch(() => {});
+    return;
+  }
   // 流程：先在 Supabase 建一筆 generating 紀錄 → 立即回覆「生成中」（避開 reply token 逾時）
   // → 觸發 Netlify Background Function 生圖並存檔（最長 15 分鐘，不會被同步函式 30 秒切斷）
   // → 用戶自己點「🖼️ 我的貼圖」取回，完全不用推播、不浪費推播額度。
@@ -1367,7 +1644,9 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
     try {
       const cur = await getState(db, userId);
       if (!cur?.data?.flowId || cur.data.flowId === prev?.data?.flowId)
-        await clearState(db, userId, cur);
+        await setState(db, userId, "idle", { __restart: true,
+          lastGen: { subject, style, mode, displayName, photoPath: prev?.data?.photoPath || null,
+            at: Date.now(), expiresAt: Date.now() + LAST_GEN_TTL_MS } }, cur);
     } catch (e) { console.error("clear guided after insert failed", e.message); }
   } catch (err) {
     console.error("sticker set create failed", err.message);
@@ -1381,11 +1660,12 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
   }], "sticker").catch(() => {});
   if (!setId) return;
   try {
+    if (!process.env.INTERNAL_KEY) throw new Error("INTERNAL_KEY not set, background trigger refused (fail-closed)");
     const site = (process.env.URL || "https://abuji-line-bot.netlify.app").replace(/\/+$/, "");
     const res = await lineFetch(`${site}/.netlify/functions/sticker-generate-background`, {
       method: "POST",
       headers: { "Content-Type": "application/json",
-                 "x-internal-key": process.env.ADMIN_PASSWORD || "" },
+                 "x-internal-key": process.env.INTERNAL_KEY },
       body: JSON.stringify({ setId, userId, style, subject, mode, photoUrl }),
     }, 10000);
     if (res.status !== 202 && !res.ok) throw new Error(`background trigger ${res.status}`);
@@ -1445,16 +1725,16 @@ async function handleCategory(replyToken, context, name) {
   const cat = (replies.categories || {})[name] || {};
   const work = (async () => {
     try {
-      const vipIds = ((replies.vip || {}).videos || [])
-        .map(youtubeId)
-        .filter(Boolean);
+      const vipIds = vipConfig().videos.map(youtubeId).filter(Boolean);
       const videos = await fetchPlaylistVideosWithDetails(
         cat.playlistId,
         cat.limit || 6,
         vipIds
       );
       if (!videos.length) {
-        await reply(replyToken, `🎬 ${name}\n${cat.playlistUrl || ""}`, "travel");
+        // fail-closed：查不到就明示暫時無法開啟，不直連完整播放清單
+        // （愛旅行 moreCard 去留未定，卡片本身保留；備援不得繞過過濾外露完整清單）
+        await reply(replyToken, `🎬 ${name}暫時查不到影片，請稍後再試。`, "travel");
         return;
       }
       await replyFlex(
@@ -1464,7 +1744,7 @@ async function handleCategory(replyToken, context, name) {
       );
     } catch (err) {
       console.error("category videos failed", name, err.message);
-      await reply(replyToken, `🎬 ${name}\n${cat.playlistUrl || ""}`, "travel");
+      await reply(replyToken, `🎬 ${name}暫時查不到影片，請稍後再試。`, "travel");
     }
   })();
   if (context && typeof context.waitUntil === "function") {
@@ -1497,7 +1777,8 @@ async function handleVip(replyToken, context) {
   const vip = replies.vip || {};
   const work = (async () => {
     try {
-      const urls = vip.videos || [];
+      const urls = vipConfig().videos;
+      if (!urls.length) { await reply(replyToken, "👑 貴賓專區暫時無法開啟，請稍後再試。", "travel"); return; }
       const videos = await Promise.all(
         urls.map(async (url, i) => {
           const id = youtubeId(url);
@@ -1611,16 +1892,12 @@ function pickReply(text) {
   );
   if (menuHit) return { text: replies.menuText, quick: true };
 
-  // 1.5 貴賓專區謎題
+  // 1.5 貴賓專區謎題：這裡只回問題，絕不驗答案。
+  // 答案驗證只在主 handler 的 awaiting 貴賓狀態（打字）進行，
+  // 語音/未知 postback/一般文字的 8 位數字都不觸發貴賓。
   const vip = replies.vip || {};
   if (normalize(raw) === "貴賓") {
     return { text: vip.question || "請輸入 8 個數字", quick: "travel" };
-  }
-  if (/^\d{8}$/.test(normalize(raw))) {
-    if (normalize(raw) === String(vip.answer || "")) {
-      return { flex: "vip", quick: false };
-    }
-    return { text: vip.wrong || "日期不正確", quick: "travel" };
   }
 
   // 2. Flex Message（熱門影片）→ 由呼叫端另外處理
@@ -1653,21 +1930,32 @@ export default async (req, context) => {
   try {
     body = JSON.parse(rawBody);
   } catch {
-    return new Response("bad json", { status: 400 });
+    // 簽章已通過：永遠回 200，避免 LINE 重送放大副作用
+    return new Response("ok", { status: 200 });
   }
 
   // LINE 的 Verify 請求 events 是空陣列，直接回 200
-  const events = body.events || [];
-  await Promise.all(
+  const events = Array.isArray(body.events) ? body.events : [];
+  await Promise.allSettled(
     events.map(async (event) => {
+     try {
       if (!event.replyToken) return;
+      // 全域去重：重送事件直接跳過（不重複計次/移動/切換/意圖）
+      let claimed;
+      try { claimed = await claimGlobalEvent(event); }
+      catch (e) {
+        console.error("[webhook] dedupe claim failed", e.message);
+        await reply(event.replyToken, "系統忙碌，請稍後再試一次。", true).catch(() => {});
+        return;
+      }
+      if (!claimed) { console.log("[webhook] duplicate event skipped", event.webhookEventId || null); return; }
       if (event.type === "follow") {
         await reply(event.replyToken, replies.greeting, true);
       } else if (event.type === "message" && event.message?.type === "image") {
         const uid = event.source?.userId || "";
         try {
           const db = getClient();
-          const st = await getState(db, uid).catch(() => null);
+          const st = await getState(db, uid);
           const prevData = st?.data || {}; // 狀態整列不存在（新用戶/被洗掉）也不能在這裡爆掉
           // webhook 重送同一張照片：不要重存、也不要把已選到一半的步驟打回裝扮
           if (prevData.photoMessageId === event.message.id && prevData.photoUrl) return;
@@ -1689,24 +1977,37 @@ export default async (req, context) => {
             `data:image/jpeg;base64,${buf.toString("base64")}`, photoPath, true);
           const photos = [{ path: photoPath, ts: Date.now() },
             ...(prevData.photos || []).filter((p) => p.path !== photoPath)].slice(0, 5);
-          const baseData = { ...prevData, photos,
+          const { pendingPhotoPath: _ppUp, ...prevNoPending } = prevData;
+          const baseData = { ...prevNoPending, photos,
             subject: PHOTO_SUBJECT, photoUrl, photoPath, photoMessageId: event.message.id };
-          if (st?.step === "awaiting_photo" || st?.step === "awaiting_photo_style") {
+          console.log("[sticker] photo uploaded path=", photoPath, "step=", st?.step || null,
+            "prevPhotoPath=", prevData.photoPath || null);
+          // 2026-12-25 洗歌實測：引導中（guided）傳新照片，舊版只存 pendingPhotoPath，
+          // 狀態裡仍綁著上一張 photoPath，之後按場景就拿舊照生成、新照被忽略。
+          // 只要目前是照片流程（等照片/等風格/引導中且主角是照片），新照片一律
+          // 直接取代本輪照片並重選風格，絕不讓舊照殘留在生成路徑上。
+          const inPhotoFlow = st?.step === "awaiting_photo" || st?.step === "awaiting_photo_style"
+            || (st?.step === "guided" && prevData.subject === PHOTO_SUBJECT);
+          if (inPhotoFlow) {
             // 照片一律重新明確選真人專屬風格：舊的卡通風格預選不得跳過這步，
             // 否則用戶沒選 Q版/黏土也會被轉成對應真人卡通化風格（2026-12-23 洗歌回報）。
             // 舊裝扮/場景也清掉，避免殘留選擇混進這一輪。
             const { style: _os, outfit: _oo, scene: _oc, ...photoBase } = baseData;
+            const upFlowId = prevData.flowId || newFlowId();
             await setState(db, uid, "awaiting_photo_style",
-              { ...photoBase, mode: "set", step: 0, flowExpiresAt: Date.now() + FLOW_TTL_MS }, st);
+              { ...photoBase, mode: "set", step: 0, flowId: upFlowId, __allowRegression: true,
+                flowExpiresAt: Date.now() + FLOW_TTL_MS }, st);
             await replyMessages(event.replyToken, [{
               type: "text", text: "📸 收到照片！先選一個真人照片專屬風格（一組 12 張，保留本人長相）：",
-              quickReply: styleQuickReply(true, prevData.flowId),
+              quickReply: styleQuickReply(true, upFlowId),
             }], false);
           } else {
-            // 不是在等照片時傳圖進來：先存最近 5 張並確認，不直接劫持目前流程，
-            // 也不洗掉進行中的引導/等待（2026-12-24 audit F8/F9）
+            // 不是照片流程時傳圖：先存最近 5 張並確認，不劫持目前流程（audit F8/F9）。
+            // 但舊 photoPath/photoUrl 綁定必須清掉：新照待確認期間若用戶接著按舊流程
+            // 按鈕，生成閘門不得再拿上一張照片（2026-12-25 洗歌實測串照）。
+            const { photoPath: _oldP, photoUrl: _oldU, ...restUp } = prevNoPending;
             await setState(db, uid, st?.step || "idle",
-              { ...prevData, photos, pendingPhotoPath: photoPath }, st);
+              { ...restUp, photos, pendingPhotoPath: photoPath }, st);
             await replyMessages(event.replyToken, [{
               type: "text", text: "📸 收到照片！要用這張照片當主角做貼圖嗎？",
               quickReply: { items: [
@@ -1730,18 +2031,21 @@ export default async (req, context) => {
         let intent = "parking";
         let locSt = null;
         try { const st = await getState(getClient(), locUserId); locSt = st;
-          if (st?.data?.locIntent && stateFresh(st, LOC_WAIT_TTL_MS)) intent = st.data.locIntent;
-          // 意圖用過就清（所有 intent），下次傳位置不會重複舊意圖
-          if (st?.data?.locIntent)
+          const intentFresh = st?.data?.locIntentUntil
+            ? Date.now() <= st.data.locIntentUntil : stateFresh(st, LOC_WAIT_TTL_MS);
+          if (st?.data?.locIntent && intentFresh) intent = st.data.locIntent;
+          // 意圖用過就清（所有 intent，含垃圾車等待），下次傳位置不會重複舊意圖
+          if (st?.data?.locIntent || st?.data?.garbageAwait)
             await setState(getClient(), locUserId, st.step || "idle",
-              { ...st.data, locIntent: null, garbageAwait: intent === "garbage" ? st.data.garbageAwait : false }, st);
-        } catch {}
+              { ...st.data, locIntent: null, locIntentUntil: null,
+                garbageAwait: false, garbageAwaitUntil: null }, st);
+        } catch (e) { console.error("location intent read/clear failed", e.message); }
         if (intent === "garbage") {
           try {
             const db=getClient();
-            const prev=locSt || await (async () => { await ensureStickerUser(db,locUserId); return getState(db,locUserId).catch(()=>null); })();
+            const prev=locSt || await (async () => { await ensureStickerUser(db,locUserId); return getState(db,locUserId); })();
             const addr=event.message.address||"我的位置";
-            await setState(db,locUserId,prev?.step||"idle",{...(prev?.data||{}),locIntent:null,garbage:{address:addr,lat:event.message.latitude,lng:event.message.longitude}});
+            await setState(db,locUserId,prev?.step||"idle",{...(prev?.data||{}),locIntent:null,locIntentUntil:null,garbageAwait:false,garbageAwaitUntil:null,garbage:{address:addr,lat:event.message.latitude,lng:event.message.longitude}},prev);
             await reply(event.replyToken, await garbageReport(addr,event.message.latitude,event.message.longitude), "life");
           } catch(e){ console.error("garbage loc failed",e.message); await reply(event.replyToken,"🚛 垃圾車查詢失敗，請稍後再試。","life"); }
           return;
@@ -1856,26 +2160,20 @@ export default async (req, context) => {
         const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院","扭蛋機","扭蛋","抽扭蛋","我的收藏","收藏","開啟扭蛋","關閉扭蛋","扭蛋管理","法拍屋","法拍","找法拍","找股票","股票優選","股票","優選10檔","我的追蹤","追蹤清單","新增追蹤","加追蹤","3D登山地圖","登山地圖","3D地圖"];
         const isMenuCommand = MENU_COMMANDS.includes(rawText) || /^(?:查股票|股票)\s*[0-9]{4,6}[A-Z]?$/i.test(rawText);
         if (isMenuCommand && userId) {
-          // 選單指令優先於所有等待：清位置意圖/垃圾車/貼圖自訂等待與密碼等待，
-          // 避免之後的文字或位置被舊等待誤判（pack/photos/已存住址保留）。
-          try { const db=getClient(); const [prev,u0]=await Promise.all([getState(db,userId).catch(()=>null),getUser(db,userId).catch(()=>null)]);
-            const locCmd = ["找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","附近電影院","電影院","找電影院","垃圾車","換住址","法拍屋","法拍","找法拍","3D登山地圖","登山地圖","3D地圖"].includes(rawText);
-            if (prev && (prev.data?.locIntent || prev.data?.garbageAwait || prev.data?.gachaAdminAwait || ["awaiting_custom","awaiting_subject","awaiting_stock_code"].includes(prev.step))) {
-              await setState(db,userId,["awaiting_custom","awaiting_subject","awaiting_stock_code"].includes(prev.step)?"idle":(prev.step||"idle"),
-                {...(prev.data||{}),locIntent:locCmd?(prev.data?.locIntent||null):null,garbageAwait:false,gachaAdminAwait:null,stockAwaitUntil:null});
-            }
-            if (rawText !== "管理者" && isAwaitingAdmin(u0)) await clearAwaitingAdmin(db,userId).catch(()=>{});
-            if (!["coupon","Coupon","COUPON","優惠券"].includes(rawText) && isAwaiting(u0)) await upsertUser(db,userId,{awaiting_until:null}).catch(()=>{});
-          } catch {}
+          // 等待跨區清除：選單指令屬哪一專區，就清其他專區的等待
+          // （位置意圖/垃圾車/股票/扭蛋管理/貴賓/貼圖引導/密碼等待）
+          try {
+            await clearWaits(userId, zoneOfCommand(rawText));
+            const db=getClient(); const u0=await getUser(db,userId);
+            if (rawText !== "管理者" && isAwaitingAdmin(u0)) await clearAwaitingAdmin(db,userId);
+            if (!["coupon","Coupon","COUPON","優惠券"].includes(rawText) && isAwaiting(u0))
+              await upsertUser(db,userId,{awaiting_until:null});
+          } catch (e) { console.error("menu clear waits failed", e.message); }
         }
         // 取消：清掉所有等待狀態，不當成密碼/住址/自訂輸入
         if (isCancelText(rawText) && userId) {
-          try { const db=getClient(); const prev=await getState(db,userId).catch(()=>null);
-            if (prev) await setState(db,userId,"idle",keptStateData(prev.data||{}));
-            const u0=await getUser(db,userId).catch(()=>null);
-            if (isAwaitingAdmin(u0)) await clearAwaitingAdmin(db,userId).catch(()=>{});
-            if (isAwaiting(u0)) await upsertUser(db,userId,{awaiting_until:null}).catch(()=>{});
-          } catch {}
+          try { await clearWaits(userId, null); }
+          catch (e) { console.error("cancel clear waits failed", e.message); }
           await reply(event.replyToken, "好的，已取消目前的操作。需要什麼再點下方按鈕，或直接打字問我喔！", true);
           return;
         }
@@ -1886,8 +2184,8 @@ export default async (req, context) => {
           return;
         }
         if (["找景點", "景點", "附近景點", "找景點去玩"].includes(rawText)) {
-          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId).catch(()=>null)]);
-            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"scenic"},prev); } catch {}
+          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId)]);
+            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"scenic",locIntentUntil:Date.now()+LOC_WAIT_TTL_MS},prev); } catch (e) { console.error("loc intent set failed", e.message); throw e; }
           await replyMessages(event.replyToken, [{
             type: "text",
             text: "🏞️ 傳位置，給你附近美食 10＋景點 10（含照片/距離/導航）：",
@@ -1896,8 +2194,8 @@ export default async (req, context) => {
           return;
         }
         if (["找美食", "美食", "附近吃的", "找吃的", "吃什麼"].includes(rawText)) {
-          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId).catch(()=>null)]);
-            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"scenic"},prev); } catch {}
+          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId)]);
+            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"scenic",locIntentUntil:Date.now()+LOC_WAIT_TTL_MS},prev); } catch (e) { console.error("loc intent set failed", e.message); throw e; }
           await replyMessages(event.replyToken, [{
             type: "text",
             text: "🏞️ 傳位置，給你附近美食 10＋景點 10（含照片/距離/導航）：",
@@ -1906,8 +2204,8 @@ export default async (req, context) => {
           return;
         }
         if (["找停車", "停車", "停車場", "找車位"].includes(rawText)) {
-          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId).catch(()=>null)]);
-            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"parking"},prev); } catch {}
+          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId)]);
+            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"parking",locIntentUntil:Date.now()+LOC_WAIT_TTL_MS},prev); } catch (e) { console.error("loc intent set failed", e.message); throw e; }
           await replyMessages(event.replyToken, [{
             type: "text",
             text: "🅿️ 傳位置，給你最近 10 個有空位停車場（價格/當日上限）＋10 間超商（廁所/ATM）：",
@@ -1917,8 +2215,8 @@ export default async (req, context) => {
         }
 
         if (["法拍屋", "法拍", "找法拍"].includes(rawText)) {
-          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId).catch(()=>null)]);
-            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"auction"},prev); } catch {}
+          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId)]);
+            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"auction",locIntentUntil:Date.now()+LOC_WAIT_TTL_MS},prev); } catch (e) { console.error("loc intent set failed", e.message); throw e; }
           await replyMessages(event.replyToken, [{
             type: "text",
             text: "🏠 傳位置，給你該縣市預計開拍法拍屋 10 間（2-4拍、點交、全部產權）＋近期透天成交參考 10 筆（實價登錄、備註未標親友/特殊關係）：",
@@ -1927,8 +2225,8 @@ export default async (req, context) => {
           return;
         }
         if (["3D登山地圖", "登山地圖", "3D地圖"].includes(rawText)) {
-          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId).catch(()=>null)]);
-            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"hiking"},prev); } catch {}
+          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId)]);
+            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"hiking",locIntentUntil:Date.now()+LOC_WAIT_TTL_MS},prev); } catch (e) { console.error("loc intent set failed", e.message); throw e; }
           await replyMessages(event.replyToken, [{
             type: "text",
             text: "⛰️ 傳位置，給你 3D 地形地圖（目前海拔＋附近山峰，可旋轉縮放）：",
@@ -1937,6 +2235,9 @@ export default async (req, context) => {
           return;
         }
         if (["電影情報站", "電影", "看電影"].includes(rawText)) {
+          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId)]);
+            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"movie",locIntentUntil:Date.now()+LOC_WAIT_TTL_MS},prev);
+          } catch (e) { console.error("movie intent set failed", e.message); }
           await replyMessages(event.replyToken, [{
             type: "text",
             text: "🎬 電影情報站：看台灣票房 TOP10（2016 以來累計，週更新），或傳位置找附近電影院（場次/售票連官方頁）：",
@@ -1958,8 +2259,8 @@ export default async (req, context) => {
           return;
         }
         if (["附近電影院", "電影院", "找電影院"].includes(rawText)) {
-          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId).catch(()=>null)]);
-            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"movie"},prev); } catch {}
+          try { const db=getClient(); const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId)]);
+            await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"movie",locIntentUntil:Date.now()+LOC_WAIT_TTL_MS},prev); } catch (e) { console.error("loc intent set failed", e.message); throw e; }
           await replyMessages(event.replyToken, [{
             type: "text",
             text: "🎬 傳位置，給你附近 10 間電影院（距離/地址/導航，場次請點官方連結）：",
@@ -1978,12 +2279,12 @@ export default async (req, context) => {
         // 新增追蹤等待中：純代號直接加入；打錯保留等待引導重輸（選單指令已在上方優先處理）
         if (userId && /^[0-9]{4,6}[A-Za-z]?$/.test(rawText)) {
           try {
-            const stA = await getState(getClient(), userId).catch(() => null);
+            const stA = await getState(getClient(), userId);
             if ((stA?.data?.stockAwaitUntil || 0) > Date.now() && stA?.step !== "awaiting_custom") {
               await handleStockAddCode(event.replyToken, userId, rawText.toUpperCase());
               return;
             }
-          } catch {}
+          } catch (e) { console.error("stock await check failed", e.message); }
         }
         const stockCodeMatch = rawText.match(/^(?:查股票|股票)\s*([0-9]{4,6}[A-Z]?)$/i);
         if (stockCodeMatch && userId) {
@@ -1997,12 +2298,12 @@ export default async (req, context) => {
         if (["垃圾車","換住址"].includes(rawText) && userId) {
           try {
             const db=getClient();
-            const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId).catch(()=>null)]);
+            const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId)]);
             const saved=prev?.data?.garbage;
             if (rawText==="垃圾車" && saved?.lat) {
               await reply(event.replyToken, await garbageReport(saved.address,saved.lat,saved.lng), "life");
             } else {
-              await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"garbage",garbageAwait:true},prev);
+              await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"garbage",locIntentUntil:Date.now()+LOC_WAIT_TTL_MS,garbageAwait:true,garbageAwaitUntil:Date.now()+LOC_WAIT_TTL_MS},prev);
               await replyMessages(event.replyToken,[{type:"text",text:"🚛 輸入住址（縣市+區+路名+號）或傳位置，查整週班表＋即時狀態，住址會存起來。",quickReply:{items:[{type:"action",action:{type:"location",label:"📍 傳送位置"}}]}}],false);
             }
           } catch(e){ console.error("garbage failed",e.message); await reply(event.replyToken,"🚛 垃圾車查詢失敗，請稍後再試。","life"); }
@@ -2011,7 +2312,7 @@ export default async (req, context) => {
         // 新增追蹤等待中輸入非代號：引導重輸，不落入密碼/AI（問句除外，讓 AI 回答）
         if (userId && !isQuestionLike(rawText)) {
           try {
-            const stA = await getState(getClient(), userId).catch(() => null);
+            const stA = await getState(getClient(), userId);
             if ((stA?.data?.stockAwaitUntil || 0) > Date.now()
                 && !["awaiting_custom","guided","awaiting_photo","awaiting_style","awaiting_photo_style"].includes(stA?.step)) {
               await replyMessages(event.replyToken, [{ type: "text",
@@ -2019,11 +2320,16 @@ export default async (req, context) => {
                 quickReply: stockAddQuickReply() }], false);
               return;
             }
-          } catch {}
+          } catch (e) { console.error("stock await check failed", e.message); }
         }
         // 管理者入口：輸入管理密碼後給後台連結
         if (rawText === "管理者" && userId) {
           try {
+            const guard = await authGuardCheck(getClient(), userId, "admin");
+            if (guard.locked) {
+              await reply(event.replyToken, "🔒 管理者密碼錯誤次數太多，請 30 分鐘後再試。", "travel");
+              return;
+            }
             await setAwaitingAdmin(getClient(), userId);
             await reply(event.replyToken, "🔐 請輸入管理者密碼：", "travel");
           } catch (err) {
@@ -2037,12 +2343,16 @@ export default async (req, context) => {
         let cachedUser = null, cachedState = null;
         if (userId && !isMenuCommand) { // 選單指令已在前面清等待，不必多查
           [cachedUser, cachedState] = await Promise.all([
-            getUser(getClient(), userId).catch(() => null),
-            getState(getClient(), userId).catch(() => null),
+            getUser(getClient(), userId),
+            getState(getClient(), userId),
           ]);
         }
-        // 做貼圖引導文字優先於密碼等待：引導選項/自訂內容不被管理者/扭蛋/coupon 密碼吃掉
-        if (userId && !isMenuCommand && cachedState
+        // 密碼等待優先於貼圖引導自訂輸入：管理者/coupon/扭蛋管理/貴賓等待中，
+        // 打字一律先走密碼驗證，絕不被引導自訂吃掉進 prompt/log
+        const passwordWaiting = !!userId && (isAwaitingAdmin(cachedUser) || isAwaiting(cachedUser)
+          || !!cachedState?.data?.gachaAdminAwait
+          || (cachedState?.data?.vipAwaitUntil || 0) > Date.now());
+        if (userId && !isMenuCommand && !passwordWaiting && cachedState
             && ["guided","awaiting_custom","awaiting_photo","awaiting_style","awaiting_photo_style"].includes(cachedState.step)) {
           try {
             const stG = cachedState;
@@ -2059,7 +2369,12 @@ export default async (req, context) => {
             if (stG.step === "awaiting_photo_style" || stG.step === "awaiting_style") {
               const styleKey = Object.entries(STYLES).find(([, v]) =>
                 normalize(v.label) === rawText || normalize(v.label.replace(/^\S+\s*/, "")) === rawText)?.[0];
-              if (styleKey) { await handleStickerStyle(event.replyToken, userId, styleKey); return; }
+              if (styleKey) { await handleStickerStyle(event.replyToken, userId, styleKey, undefined, event.webhookEventId || null); return; }
+            }
+            if (isQuestionLike(rawText) || rawText.length > 80) {
+              // 問句/長文不丟流程：保留已選，重發目前步驟（2026-12-26）
+              await resumeFlow(event.replyToken, stG, "你的選擇都還在，先接著這一步選喔：");
+              return;
             }
             if (stG.step === "guided" && !isQuestionLike(rawText) && rawText.length <= 80) {
               // 引導中直接打字＝自訂這一格（主角/裝扮/場景），文案本來就說可以自己打字
@@ -2067,24 +2382,30 @@ export default async (req, context) => {
                 event.message.text.trim(), context, event.webhookEventId || null);
               return;
             }
-          } catch (err) { console.error("guided priority text route failed", err.message); }
+          } catch (err) { await replyGateError(event.replyToken, userId, err); return; }
         }
         if (userId) {
           const u = cachedUser;
           if (isAwaitingAdmin(u)) {
-            const adminPw = process.env.ADMIN_PASSWORD || "";
-            const ok = adminPw && event.message.text.trim() === adminPw;
-            if (ok) {
-              await clearAwaitingAdmin(getClient(), userId).catch(() => {});
-              await reply(event.replyToken, "✅ 驗證成功！點連結進入優惠券管理後台，登入時再輸入一次管理密碼：\nhttps://abuji-line-bot.netlify.app/admin.html\n\n🎰 扭蛋活動開關：打「開啟扭蛋」或「關閉扭蛋」，再輸入一次管理密碼即可。", "sticker");
-              return;
-            }
             if (isMenuCommand || isQuestionLike(rawText)) {
-              // 問句/功能意圖不是密碼嘗試：清等待、往下走 AI 客服/選單
-              await clearAwaitingAdmin(getClient(), userId).catch(() => {});
+              // 問句/功能意圖不是密碼嘗試：清等待、往下走 AI 客服/選單（不計次）
+              await clearAwaitingAdmin(getClient(), userId);
             } else {
-              await clearAwaitingAdmin(getClient(), userId).catch(() => {});
-              await reply(event.replyToken, "❌ 管理者密碼不正確。", "sticker");
+              const guard = await authGuardCheck(getClient(), userId, "admin");
+              await clearAwaitingAdmin(getClient(), userId);
+              if (guard.locked) {
+                await reply(event.replyToken, "🔒 管理者密碼錯誤次數太多，請 30 分鐘後再試。", "travel");
+                return;
+              }
+              const ok = timingSafeEq(event.message.text.trim(), process.env.ADMIN_PASSWORD || "");
+              const rec = await authGuardRecord(getClient(), userId, "admin", ok);
+              if (ok) {
+                await reply(event.replyToken, "✅ 驗證成功！點連結進入優惠券管理後台，登入時再輸入一次管理密碼：\nhttps://abuji-line-bot.netlify.app/admin.html\n\n🎰 扭蛋活動開關：打「開啟扭蛋」或「關閉扭蛋」，再輸入一次管理密碼即可。", "sticker");
+              } else {
+                await reply(event.replyToken, rec.locked
+                  ? "🔒 管理者密碼錯誤次數太多，請 30 分鐘後再試。"
+                  : `❌ 管理者密碼不正確（還剩 ${rec.remaining} 次機會）。`, "travel");
+              }
               return;
             }
           }
@@ -2093,40 +2414,55 @@ export default async (req, context) => {
         if (["開啟扭蛋", "關閉扭蛋", "扭蛋管理"].includes(rawText) && userId) {
           try {
             const db = getClient();
-            const prev = await getState(db, userId).catch(() => null);
+            const guard = await authGuardCheck(db, userId, "admin");
+            if (guard.locked) {
+              await reply(event.replyToken, "🔒 管理者密碼錯誤次數太多，請 30 分鐘後再試。", "sticker");
+              return;
+            }
+            const prev = await getState(db, userId);
             const open = rawText !== "關閉扭蛋";
             await setState(db, userId, prev?.step || "idle",
-              { ...(prev?.data || {}), gachaAdminAwait: open ? "open" : "close" });
-            const settings = await getGachaSettings(db).catch(() => null);
+              { ...(prev?.data || {}), gachaAdminAwait: open ? "open" : "close",
+                gachaAdminUntil: Date.now() + 10 * 60 * 1000 }, prev);
+            const settings = await getGachaSettings(db);
             await reply(event.replyToken,
               `🎰 扭蛋活動目前${settings?.is_open ? "開放中" : "未開放"}。請輸入管理者密碼${rawText === "扭蛋管理" ? "（將開啟新一場活動）" : open ? "開啟新一場活動" : "關閉活動"}：`, "sticker");
-          } catch { await reply(event.replyToken, "🎰 扭蛋管理暫時無法開啟，請稍後再試。", "sticker"); }
+          } catch (e) { console.error("gacha admin entry failed", e.message);
+            await reply(event.replyToken, "🎰 扭蛋管理暫時無法開啟，請稍後再試。", "sticker"); }
           return;
         }
         if (userId && !isMenuCommand) {
           const stGacha = cachedState;
           if (stGacha?.data?.gachaAdminAwait) {
             const action = stGacha.data.gachaAdminAwait;
-            const pwOk = (process.env.ADMIN_PASSWORD || "") && event.message.text.trim() === process.env.ADMIN_PASSWORD;
+            const pwOk = timingSafeEq(event.message.text.trim(), process.env.ADMIN_PASSWORD || "");
+            const awaitFresh = stGacha.data.gachaAdminUntil
+              ? Date.now() <= stGacha.data.gachaAdminUntil : stateFresh(stGacha, 10 * 60 * 1000);
             // 問句或等待過期（10 分鐘）不是密碼嘗試：清等待、往下走 AI 客服/其他流程，不吃掉這句
-            if (!pwOk && (isQuestionLike(rawText) || !stateFresh(stGacha, 10 * 60 * 1000))) {
+            if (!pwOk && (isQuestionLike(rawText) || !awaitFresh)) {
               await setState(getClient(), userId, stGacha.step || "idle",
-                { ...(stGacha.data || {}), gachaAdminAwait: null }).catch(() => {});
-              cachedState = { ...stGacha, data: { ...(stGacha.data || {}), gachaAdminAwait: null } };
+                { ...(stGacha.data || {}), gachaAdminAwait: null, gachaAdminUntil: null }, stGacha);
+              cachedState = { ...stGacha, data: { ...(stGacha.data || {}), gachaAdminAwait: null, gachaAdminUntil: null } };
             } else {
+              const guard = await authGuardCheck(getClient(), userId, "admin");
               await setState(getClient(), userId, stGacha.step || "idle",
-                { ...(stGacha.data || {}), gachaAdminAwait: null }).catch(() => {});
-              cachedState = { ...stGacha, data: { ...(stGacha.data || {}), gachaAdminAwait: null } };
+                { ...(stGacha.data || {}), gachaAdminAwait: null, gachaAdminUntil: null }, stGacha);
+              cachedState = { ...stGacha, data: { ...(stGacha.data || {}), gachaAdminAwait: null, gachaAdminUntil: null } };
+              if (guard.locked) {
+                await reply(event.replyToken, "🔒 管理者密碼錯誤次數太多，請 30 分鐘後再試。", "sticker");
+                return;
+              }
+              const rec = await authGuardRecord(getClient(), userId, "admin", pwOk);
               if (pwOk) {
                 try {
-                  const before = await getGachaSettings(getClient()).catch(() => null);
+                  const before = await getGachaSettings(getClient());
                   if (action === "open" && before?.is_open) {
                     await reply(event.replyToken, "🎰 扭蛋活動已經開放中了，沒有重置大家的抽獎次數。要結束請打「關閉扭蛋」。", "sticker");
                   } else if (action !== "open" && before && !before.is_open) {
                     await reply(event.replyToken, "🎰 扭蛋活動本來就未開放，現在是獎品募集狀態。", "sticker");
                   } else {
                     const settings = await setGachaOpen(getClient(), action === "open");
-                    const pool = await listAvailablePrizes(getClient()).catch(() => []);
+                    const pool = await listAvailablePrizes(getClient());
                     await reply(event.replyToken, settings.is_open
                       ? `🎰 扭蛋活動已開啟！獎品池 ${pool.length} 張，每人可抽 3 次（捐贈者 4 次）。用戶點「🎰 扭蛋機」就能抽。`
                       : "🎰 扭蛋活動已關閉，回到獎品募集狀態。", "sticker");
@@ -2136,7 +2472,9 @@ export default async (req, context) => {
                   await reply(event.replyToken, "🎰 開關失敗：獎品池資料表可能尚未建立，請先在 Supabase 執行 gacha.sql。", "sticker");
                 }
               } else {
-                await reply(event.replyToken, "❌ 管理者密碼不正確，扭蛋活動未變更。", "sticker");
+                await reply(event.replyToken, rec.locked
+                  ? "🔒 管理者密碼錯誤次數太多，請 30 分鐘後再試，扭蛋活動未變更。"
+                  : `❌ 管理者密碼不正確，扭蛋活動未變更（還剩 ${rec.remaining} 次機會）。`, "sticker");
               }
               return;
             }
@@ -2151,6 +2489,62 @@ export default async (req, context) => {
         if (["我的收藏", "收藏"].includes(rawText) && userId) {
           await handleGachaCollection(event.replyToken, userId); return;
         }
+        // 貴賓專區：只有打「貴賓」進入 awaiting 狀態後，8 位數字才驗證；
+        // env 未設 fail-closed 回暫停開放，不洩漏、不讀 config 答案/影片
+        if (rawText === "貴賓" && userId) {
+          const vip = vipConfig();
+          if (!vip.ready) {
+            await reply(event.replyToken, "👑 貴賓專區暫時未開放，請稍後再試。", "travel");
+            return;
+          }
+          const guard = await authGuardCheck(getClient(), userId, "vip");
+          if (guard.locked) {
+            await reply(event.replyToken, "🔒 嘗試次數太多，請 30 分鐘後再輸入「貴賓」重新嘗試。", "travel");
+            return;
+          }
+          const dbV = getClient(); const prevV = await getState(dbV, userId);
+          await setState(dbV, userId, prevV?.step || "idle",
+            { ...(prevV?.data || {}), vipAwaitUntil: Date.now() + 10 * 60 * 1000 }, prevV);
+          await reply(event.replyToken, (replies.vip || {}).question || "請輸入 8 個數字", "travel");
+          return;
+        }
+        if (userId && !isMenuCommand && (cachedState?.data?.vipAwaitUntil || 0) > Date.now()) {
+          if (!/^\d{8}$/.test(rawText)) {
+            await reply(event.replyToken, "👑 請輸入 8 位數字，或打「取消」離開貴賓專區。", "travel");
+            return;
+          }
+          const vip = vipConfig();
+          const dbV = getClient();
+          if (!vip.ready) {
+            const prevV = await getState(dbV, userId);
+            await setState(dbV, userId, prevV?.step || "idle",
+              { ...(prevV?.data || {}), vipAwaitUntil: null }, prevV);
+            await reply(event.replyToken, "👑 貴賓專區暫時未開放，請稍後再試。", "travel");
+            return;
+          }
+          const guard = await authGuardCheck(dbV, userId, "vip");
+          if (guard.locked) {
+            await reply(event.replyToken, "🔒 嘗試次數太多，請 30 分鐘後再輸入「貴賓」重新嘗試。", "travel");
+            return;
+          }
+          const ok = timingSafeEq(rawText, vip.answer);
+          const rec = await authGuardRecord(dbV, userId, "vip", ok);
+          if (ok) {
+            const prevV = await getState(dbV, userId);
+            await setState(dbV, userId, prevV?.step || "idle",
+              { ...(prevV?.data || {}), vipAwaitUntil: null }, prevV);
+            await handleVip(event.replyToken, context);
+          } else if (rec.locked) {
+            const prevV = await getState(dbV, userId);
+            await setState(dbV, userId, prevV?.step || "idle",
+              { ...(prevV?.data || {}), vipAwaitUntil: null }, prevV);
+            await reply(event.replyToken, "🔒 嘗試次數太多，請 30 分鐘後再輸入「貴賓」重新嘗試。", "travel");
+          } else {
+            await reply(event.replyToken,
+              `${(replies.vip || {}).wrong || "日期不正確"}（還剩 ${rec.remaining} 次機會）`, "travel");
+          }
+          return;
+        }
         // Coupon 入口
         if (["coupon", "Coupon", "COUPON", "優惠券"].includes(rawText)) {
           await handleCouponEntry(event.replyToken, userId);
@@ -2161,13 +2555,11 @@ export default async (req, context) => {
             if (isAwaiting(uq)) { await upsertUser(getClient(), userId, { awaiting_until: null }).catch(() => {}); if (cachedUser) cachedUser = { ...cachedUser, awaiting_until: null }; }
           } catch {}
         }
-        // Coupon awaiting 狀態：8 位數字先驗 coupon 密碼（不影響貴賓謎題）
-        if (/^\d{8}$/.test(rawText) && userId) {
-          const user = cachedUser;
-          if (isAwaiting(user)) {
-            await handleCouponPassword(event.replyToken, userId, rawText);
-            return;
-          }
+        // Coupon awaiting 狀態：任何文字都先驗 coupon 密碼（env 密碼不限 8 位），
+        // 不落引導/AI/log；問句已在上方清等待走 AI
+        if (userId && !isMenuCommand && isAwaiting(cachedUser)) {
+          await handleCouponPassword(event.replyToken, userId, event.message.text.trim());
+          return;
         }
         if (["打包", "打包區", "打包下載", "打包狀態"].includes(rawText) && userId) {
           const db = getClient();
@@ -2175,11 +2567,13 @@ export default async (req, context) => {
           const { pack } = await reconcilePack(db, userId,
             st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null }), st);
           if (rawText === "打包下載") {
-            if (pack.selected.length < 40) {
-              await reply(event.replyToken, `📦 打包區目前 ${pack.selected.length}/40 張，還差 ${40 - pack.selected.length} 張。在「🖼️ 我的貼圖」按「✅ 入選」集中滿 40 張。`, "sticker");
+            if (pack.selected.length !== 40) {
+              await reply(event.replyToken, `📦 打包區目前 ${pack.selected.length}/40 張${pack.selected.length < 40 ? `，還差 ${40 - pack.selected.length} 張。在「🖼️ 我的貼圖」按「✅ 入選」集中滿 40 張` : "，超過 40 張，請先移除多餘的"}。`, "sticker");
+            } else if (!pack.main || !pack.selected.includes(pack.main) || !pack.tab || !pack.selected.includes(pack.tab)) {
+              await handlePackPreview(event.replyToken, userId, !pack.main ? "main" : "tab", pack);
             } else {
               try {
-                const url = await buildPackZip(userId, pack.selected.slice(0, 40), pack.main, pack.tab);
+                const url = await buildPackZip(userId, pack.selected, pack.main, pack.tab);
                 await reply(event.replyToken,
                   `📦 打包完成！40 張貼圖（370×320）＋ main.png 主圖（240×240）＋ tab.png 標籤圖（96×74），全部 PNG 去背 1MB 以下，可直接上傳 LINE Creators Market。\n下載 zip（7 天有效）：${url}\n\n不會自行下載/上架嗎？把這個網址傳給 LINE ID: johnyarcher，由 johnyarcher 協助上架，之後就能在 LINE Store 購買自己做的貼圖～`, "sticker");
               } catch (err) {
@@ -2200,13 +2594,25 @@ export default async (req, context) => {
           await reply(event.replyToken, `📖 阿布吉做貼圖教學（手機/電腦都可看）：\n${TUTORIAL_URL}\n\n照著做：做貼圖 → 入選集中 40 張 → 打包區選主圖標籤 → 自動下載 zip。`, "sticker");
           return;
         }
+        if (rawText === "重生貼圖" && userId) {
+          const dbR = getClient(); const stR2 = await getState(dbR, userId);
+          const lg2 = stR2?.data?.lastGen;
+          if (!lastGenFresh(lg2)) await reply(event.replyToken, "🎨 上次的選擇已過期（保留 24 小時），請點「🎨 做貼圖」重新選。", "sticker");
+          else {
+            let pu2 = null;
+            if (lg2.photoPath) pu2 = await signStickerImage(lg2.photoPath).catch(() => null);
+            await handleStickerSubject(event.replyToken, userId, lg2.subject, lg2.style, context, lg2.mode || "set", pu2, event.webhookEventId || null, lg2.displayName);
+          }
+          return;
+        }
         if (["做貼圖", "貼圖", "貼圖大亨"].includes(rawText) && userId) {
-          await handleStickerEntry(event.replyToken, userId);
+          await handleStickerEntry(event.replyToken, userId, event.webhookEventId || null);
           return;
         }
 
         // 貼圖引導中手打選項文字也要能前進，不要落入 AI 客服把流程弄丟
-        if (userId && !isMenuCommand) {
+        // （密碼等待中不走這裡，密碼優先已在上方處理）
+        if (userId && !isMenuCommand && !passwordWaiting) {
           try {
             const stG = cachedState;
             if (stG?.step === "guided" && GUIDED_STEPS[stG.data?.step]?.options.includes(rawText)) {
@@ -2216,7 +2622,7 @@ export default async (req, context) => {
             if (stG?.step === "awaiting_photo_style" || stG?.step === "awaiting_style") {
               const styleKey = Object.entries(STYLES).find(([, v]) =>
                 normalize(v.label) === rawText || normalize(v.label.replace(/^\S+\s*/, "")) === rawText)?.[0];
-              if (styleKey) { await handleStickerStyle(event.replyToken, userId, styleKey); return; }
+              if (styleKey) { await handleStickerStyle(event.replyToken, userId, styleKey, undefined, event.webhookEventId || null); return; }
             }
             if (stG?.step === "awaiting_photo" && !isQuestionLike(rawText)) {
               await replyMessages(event.replyToken, [{ type: "text",
@@ -2224,20 +2630,22 @@ export default async (req, context) => {
                 quickReply: photoQuickReply() }], false);
               return;
             }
-          } catch (err) { console.error("guided text route failed", err.message); }
+          } catch (err) { await replyGateError(event.replyToken, userId, err); return; }
         }
         if (userId && !isMenuCommand) {
           try {
             const st0 = cachedState;
-            if (st0?.data?.garbageAwait && (!stateFresh(st0, LOC_WAIT_TTL_MS) || isQuestionLike(rawText))) {
-              await setState(getClient(),userId,st0.step||"idle",{...st0.data,garbageAwait:false,locIntent:null});
+            const garbageFresh = st0?.data?.garbageAwaitUntil
+              ? Date.now() <= st0.data.garbageAwaitUntil : stateFresh(st0, LOC_WAIT_TTL_MS);
+            if (st0?.data?.garbageAwait && (!garbageFresh || isQuestionLike(rawText))) {
+              await setState(getClient(),userId,st0.step||"idle",{...st0.data,garbageAwait:false,garbageAwaitUntil:null,locIntent:null,locIntentUntil:null},st0);
             } else if (st0?.data?.garbageAwait && !isAddressLike(rawText)) {
               await reply(event.replyToken,"🚛 請輸入完整住址（縣市+區+路名+號），或傳位置給我；不想查了打「取消」。","life"); return;
             } else if (st0?.data?.garbageAwait) {
               const g = await geocodeAddress(event.message.text.trim());
               if (!g) { await reply(event.replyToken,"🚛 找不到這個住址，請確認縣市+區+路名，或點「垃圾車」後傳位置給我。","life"); return; }
               const db=getClient();
-              await setState(db,userId,st0.step||"idle",{...st0.data,garbageAwait:false,locIntent:null,garbage:{address:event.message.text.trim(),lat:g.lat,lng:g.lng}});
+              await setState(db,userId,st0.step||"idle",{...st0.data,garbageAwait:false,garbageAwaitUntil:null,locIntent:null,locIntentUntil:null,garbage:{address:event.message.text.trim(),lat:g.lat,lng:g.lng}},st0);
               await reply(event.replyToken, await garbageReport(event.message.text.trim(),g.lat,g.lng), "life");
               return;
             }
@@ -2265,9 +2673,7 @@ export default async (req, context) => {
           } catch (err) { console.error("sticker state check failed", err.message); }
         }
         const r = pickReply(event.message.text);
-        if (r.flex === "vip") {
-          await handleVip(event.replyToken, context);
-        } else if (r.flex && r.flex.startsWith("category:")) {
+        if (r.flex && r.flex.startsWith("category:")) {
           await handleCategory(event.replyToken, context, r.flex.slice(9));
         } else if (r.flex) {
           // 熱門影片要抓 YouTube，放到背景跑，webhook 立刻回應
@@ -2293,7 +2699,7 @@ export default async (req, context) => {
           } else {
             // 語音辨識文字也走引導推進（選項/風格/自訂），不只落 AI 客服
             const uidV = event.source?.userId || "";
-            const stV = uidV ? await getState(getClient(), uidV).catch(() => null) : null;
+            const stV = uidV ? await getState(getClient(), uidV) : null;
             const tV = normalize(transcript);
             if (stV?.step === "awaiting_custom" && stateFresh(stV, STICKER_WAIT_TTL_MS)) {
               await handleStickerPick(event.replyToken, uidV, stV.data?.step || 0, transcript.trim(), context, event.webhookEventId || null);
@@ -2304,6 +2710,9 @@ export default async (req, context) => {
                 normalize(v.label) === tV || normalize(v.label.replace(/^\S+\s*/, "")) === tV)?.[0];
               if (skV) await handleStickerStyle(event.replyToken, uidV, skV);
               else await reply(event.replyToken, `🎙️「${transcript}」\n請點下方風格按鈕選一個喔。`, "sticker");
+            } else if (tV === "貴賓" || /^\d{8}$/.test(tV)) {
+              // 語音不觸發貴賓驗證：請打字輸入「貴賓」再輸入數字
+              await reply(event.replyToken, "👑 貴賓專區請打字輸入「貴賓」，再輸入 8 位數字喔。", "travel");
             } else {
             const r = pickReply(transcript);
             if (r.ai) {
@@ -2324,20 +2733,17 @@ export default async (req, context) => {
       } else if (event.type === "postback") {
         const data = event.postback?.data || "";
         if (data === "切換到生活助手") {
-          try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
-            if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null},prev); } catch {}
+          try { await clearWaits(event.source?.userId||"", "life"); } catch (e) { console.error("zone switch clear failed", e.message); }
           await reply(event.replyToken, "🏞️ 生活助手：找股票（電子股優選10檔）、➕ 新增追蹤（輸入代號加入）、📊 我的追蹤（看效益）、找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、法拍屋（預計開拍+透天成交參考）、⛰️ 3D登山地圖（傳位置看3D地形/海拔）、電影情報站（票房/附近影院）。", "life");
           return;
         }
         if (data === "切換到旅遊頻道") {
-          try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
-            if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null},prev); } catch {}
+          try { await clearWaits(event.source?.userId||"", "travel"); } catch (e) { console.error("zone switch clear failed", e.message); }
           await reply(event.replyToken, "✈️ 旅遊頻道：熱門影片、愛旅行、露營趣、居家改造、學料理、小教室、Coupon。", "travel");
           return;
         }
         if (data === "切換到貼圖專區") {
-          try { const db=getClient(); const uidS=event.source?.userId||""; const prev=await getState(db,uidS).catch(()=>null);
-            if (prev?.data?.locIntent) await setState(db,uidS,prev.step||"idle",{...prev.data,locIntent:null},prev); } catch {}
+          try { await clearWaits(event.source?.userId||"", "sticker"); } catch (e) { console.error("zone switch clear failed", e.message); }
           await reply(event.replyToken, "🎨 貼圖專區：做貼圖一次 12 張，挑滿 40 打包上架，新手先看貼圖教學。", "sticker");
           return;
         }
@@ -2357,23 +2763,32 @@ export default async (req, context) => {
           );
           return;
         }
+        if (data === "sticker:regen") {
+          try { const db = getClient(); const uidR = event.source?.userId || "";
+            const stR = await getState(db, uidR); const lg = stR?.data?.lastGen;
+            if (!lastGenFresh(lg)) { await reply(event.replyToken, "🎨 上次的選擇已過期（保留 24 小時），請點「🎨 做貼圖」重新選。", "sticker"); return; }
+            let photoUrlR = null;
+            if (lg.photoPath) photoUrlR = await signStickerImage(lg.photoPath).catch(() => null);
+            await handleStickerSubject(event.replyToken, uidR, lg.subject, lg.style, context, lg.mode || "set",
+              photoUrlR, event.webhookEventId || null, lg.displayName);
+          } catch (err) { console.error("regen failed", err.message);
+            await reply(event.replyToken, "🎨 重生失敗，請稍後再試。", "sticker"); }
+          return;
+        }
         if (data === "sticker:declinephoto") {
           try { const db = getClient(); const uidD = event.source?.userId || "";
-            const prevD = await getState(db, uidD).catch(() => null);
+            const prevD = await getState(db, uidD);
             if (prevD) { const { pendingPhotoPath, ...restD } = prevD.data || {};
               await setState(db, uidD, prevD.step || "idle", restD, prevD); }
-          } catch {}
+          } catch (e) { console.error("decline photo failed", e.message);
+            await reply(event.replyToken, "📸 剛才連線不穩，請再按一次「不用」。", "sticker"); return; }
           await reply(event.replyToken, "好的，不用這張照片。想做貼圖點「🎨 做貼圖」就好。", "sticker");
           return;
         }
         if (data === "sticker:cancel") {
-          try { const db = getClient(); const uidC = event.source?.userId || "";
-            const prevC = await getState(db, uidC).catch(() => null);
-            await setState(db, uidC, "idle", keptStateData(prevC?.data || {}), prevC);
-            const uC = await getUser(db, uidC).catch(() => null);
-            if (isAwaitingAdmin(uC)) await clearAwaitingAdmin(db, uidC).catch(() => {});
-            if (isAwaiting(uC)) await upsertUser(db, uidC, { awaiting_until: null }).catch(() => {});
-          } catch {}
+          try { await clearWaits(event.source?.userId || "", null); }
+          catch (e) { console.error("sticker cancel failed", e.message);
+            await reply(event.replyToken, "🎨 剛才連線不穩，請再按一次取消。", "sticker"); return; }
           await reply(event.replyToken, "好的，已取消做貼圖。想再做點「🎨 做貼圖」就好。", "sticker");
           return;
         }
@@ -2384,11 +2799,11 @@ export default async (req, context) => {
             const stN = await getState(db, uidN);
             const { pack: packN } = await reconcilePack(db, uidN,
               stN?.data?.pack || (stN?.step === "pack" ? stN.data : { selected: [], main: null, tab: null }), stN);
-            if (packN.selected.length < 40) await handlePackPreview(event.replyToken, uidN, null, packN);
-            else if (!packN.main) await handlePackPreview(event.replyToken, uidN, "main", packN);
-            else if (!packN.tab) await handlePackPreview(event.replyToken, uidN, "tab", packN);
+            if (packN.selected.length !== 40) await handlePackPreview(event.replyToken, uidN, null, packN);
+            else if (!packN.main || !packN.selected.includes(packN.main)) await handlePackPreview(event.replyToken, uidN, "main", packN);
+            else if (!packN.tab || !packN.selected.includes(packN.tab)) await handlePackPreview(event.replyToken, uidN, "tab", packN);
             else {
-              const url = await buildPackZip(uidN, packN.selected.slice(0, 40), packN.main, packN.tab);
+              const url = await buildPackZip(uidN, packN.selected, packN.main, packN.tab);
               await reply(event.replyToken,
                 `📦 打包完成！40 張貼圖＋ main.png 主圖＋ tab.png 標籤圖，可直接上傳 LINE Creators Market。\n下載 zip（7 天有效）：${url}\n\n不會自行下載/上架嗎？把這個網址傳給 LINE ID: johnyarcher，由 johnyarcher 協助上架，之後就能在 LINE Store 購買自己做的貼圖～`, "sticker");
             }
@@ -2447,13 +2862,16 @@ export default async (req, context) => {
               return;
             }
             const photoUrl2 = await signStickerImage(path2);
+            if (!decodeURIComponent(photoUrl2).includes(path2))
+              throw new Error(`usephoto signed url mismatch ${path2}`);
+            console.log("[sticker] usephoto bound path=", path2);
             const flowId2 = flow2 || newFlowId();
             const { style: _s2, outfit: _o2, scene: _c2, pendingPhotoPath: _pp2, ...keep2 } = st2?.data || {};
             const base2 = { ...keep2, mode: "set", step: 0, flowId: flowId2,
               flowExpiresAt: Date.now() + FLOW_TTL_MS,
               subject: PHOTO_SUBJECT, photoUrl: photoUrl2, photoPath: path2 };
             // 照片一律明確選真人專屬風格，舊卡通風格預選不跳過（同上）。
-            await setState(db, uid2, "awaiting_photo_style", base2, st2);
+            await setState(db, uid2, "awaiting_photo_style", { ...base2, __restart: true }, st2);
             await replyMessages(event.replyToken, [{ type: "text",
               text: "📸 好，用這張照片！選一個真人照片專屬風格（一組 12 張，保留本人臉型髮型五官）：",
               quickReply: styleQuickReply(true, flowId2) }], false);
@@ -2482,9 +2900,10 @@ export default async (req, context) => {
             const st = await getState(db, uidCu);
             const okCu = (st?.step === "guided" || st?.step === "awaiting_custom")
               && st?.data?.step === idx && [0, 1, 2].includes(idx)
-              && !flowMismatch(st.data, flowC) && !flowExpired(st.data);
+              && flowHeal(st.data, flowC, (st?.step === "guided" || st?.step === "awaiting_custom") && st?.data?.step === idx, "custom") && !flowExpired(st.data);
             if (!okCu) {
-              await reply(event.replyToken, "🎨 這顆按鈕已經過期了，請點「🎨 做貼圖」重新開始。", "sticker");
+              if (!(await resumeFlow(event.replyToken, st)))
+                await reply(event.replyToken, "🎨 這顆按鈕已經過期了，請點「🎨 做貼圖」重新開始。", "sticker");
               return;
             }
             await setState(db, uidCu, "awaiting_custom",
@@ -2502,7 +2921,7 @@ export default async (req, context) => {
           const uidB = event.source?.userId || "";
           try {
             const db = getClient();
-            const st = await getState(db, uidB).catch(() => null);
+            const st = await getState(db, uidB);
             const d = { ...(st?.data || {}) };
             let packB = d.pack || (st?.step === "pack" ? d : { selected: [], main: null, tab: null });
             if (data.startsWith("sticker:packbatch")) {
@@ -2539,14 +2958,22 @@ export default async (req, context) => {
                 { items:[pb(`✅ 確認刪除${n}張`,"sticker:batchdeleteconfirm","確認批次刪除"),pb("取消","sticker:batchmode","取消批次刪除")] }); return;
             }
             if (data === "sticker:batchdeleteconfirm") {
-              const paths = [...new Set(d.batchDel||[])].filter(x=>ownStickerPath(uidB,x));
-              if (!paths.length) { await light("沒有可刪除的勾選貼圖。", batchDelQR(0)); return; }
+              const allPaths = [...new Set(d.batchDel||[])].filter(x=>ownStickerPath(uidB,x));
+              // available 扭蛋獎品來源圖保護：不刪，獎品池不可指向不存在檔案
+              const donatedB = new Set((await listMyDonations(db, uidB))
+                .filter((r) => r.status === "available").map((r) => r.source_path));
+              const paths = allPaths.filter((x) => !donatedB.has(x));
+              const protectedN = allPaths.length - paths.length;
+              if (!paths.length) { await light(protectedN
+                ? `🎁 勾選的 ${protectedN} 張是扭蛋獎品來源圖，已保護不刪。先撤回捐贈再刪。`
+                : "沒有可刪除的勾選貼圖。", batchDelQR(0)); return; }
               await cleanLegacyTrash(db, uidB, d);
               const deleted = await hardDeleteStickers(db, paths);
               const packAfterDel = normalizePack({ selected: (packB.selected || []).filter((x) => !paths.includes(x)),
                 main: packB.main, tab: packB.tab });
               await save({ batchDel: [], trash: [], lastTrashBatch: [], __trashReplace: true, pack: packAfterDel });
-              await light(deleted.length === paths.length ? `🗑️ 已刪除 ${deleted.length} 張。` : `🗑️ 已刪除 ${deleted.length}/${paths.length} 張，其餘請再試一次。`,
+              await light((deleted.length === paths.length ? `🗑️ 已刪除 ${deleted.length} 張。` : `🗑️ 已刪除 ${deleted.length}/${paths.length} 張，其餘請再試一次。`)
+                + (protectedN ? `（${protectedN} 張扭蛋獎品來源圖已保護不刪）` : ""),
                 { items:[pb("🗑️ 批次刪除","sticker:batchmode"),...quickReplyItems("sticker")] }); return;
             }
             if (data === "sticker:undodelete") {
@@ -2575,12 +3002,15 @@ export default async (req, context) => {
                 { items:[pb(`✅ 確認移除${sel.length}張`,"sticker:packbatchremoveconfirm","確認批次移除"),pb("取消","sticker:packbatchmode","取消批次移除")] }); return;
             }
             if (data === "sticker:packbatchremoveconfirm") {
-              const sel = [...new Set(d.batchPack||[])].filter(x=>packB.selected.includes(x));
-              if (!sel.length) { await light("沒有可移除的勾選貼圖。", batchPackQR(0)); return; }
+              const donatedB = new Set((await listMyDonations(db, uidB))
+                .filter((r) => r.status === "available").map((r) => r.source_path));
+              const sel = [...new Set(d.batchPack||[])]
+                .filter(x=>packB.selected.includes(x) && ownPackPath(uidB,x) && !donatedB.has(x));
+              if (!sel.length) { await light("沒有可移除的勾選貼圖（扭蛋獎品來源圖受保護）。", batchPackQR(0)); return; }
               packB.selected = packB.selected.filter(x=>!sel.includes(x));
               if (sel.includes(packB.main)) packB.main = null;
               if (sel.includes(packB.tab)) packB.tab = null;
-              await hardDeleteStickers(db, sel.filter(x=>x.startsWith(uidB+"/")));
+              await hardDeleteStickers(db, sel);
               await save({ pack: packB, batchPack: [], lastPackRemoved: [] });
               await replyPackLight(event.replyToken, packB, `❌ 已移除 ${sel.length} 張。`); return;
             }
@@ -2599,7 +3029,13 @@ export default async (req, context) => {
           try {
             if (!ownStickerPath(uidDel, path)) { await reply(event.replyToken, "這張貼圖無法剔除。", "sticker"); return; }
             const db = getClient();
-            const st = await getState(db, uidDel).catch(() => null);
+            const st = await getState(db, uidDel);
+            const donatedDel = (await listMyDonations(db, uidDel))
+              .some((r) => r.status === "available" && r.source_path === path);
+            if (donatedDel) {
+              await reply(event.replyToken, "🎁 這張是扭蛋獎品來源圖，已保護不刪。先到「🎰 扭蛋機」撤回捐贈再剔除。", "sticker");
+              return;
+            }
             await cleanLegacyTrash(db, uidDel, st?.data || {});
             const deleted = await hardDeleteStickers(db, [path]);
             if (!deleted.length) throw new Error("hard delete failed");
@@ -2607,7 +3043,7 @@ export default async (req, context) => {
               main: st?.data?.pack?.main, tab: st?.data?.pack?.tab });
             await setState(db, uidDel, st?.step || "idle",
               { ...(st?.data || {}), trash: [], lastTrashBatch: [], __trashReplace: true, pack: packDel,
-                batchDel: (st?.data?.batchDel || []).filter((x) => x !== path) }, st).catch(()=>{});
+                batchDel: (st?.data?.batchDel || []).filter((x) => x !== path) }, st);
             console.log(`[sticker] delete ok hard=${path}`);
             await replyMessages(event.replyToken, [{ type: "text", text: "🗑️ 已剔除",
               quickReply: { items: quickReplyItems("sticker") } }], false);
@@ -2628,13 +3064,30 @@ export default async (req, context) => {
             st?.data?.pack || (st?.step === "pack" ? st.data : { selected: [], main: null, tab: null }), st);
           const packPath = path.includes("/pack/") ? path
             : `${uidPick}/pack/${path.split("/").pop()}`;
+          // path 嚴格驗 own path 防穿越/偽造：入選只准自己的原圖，
+          // 移除/主圖/標籤只准自己的打包路徑且必須在清單內
+          if (kind === "packpick" && !ownStickerPath(uidPick, path)) {
+            await replyPackLight(event.replyToken, pack, "⚠️ 這張貼圖無法入選。"); return;
+          }
+          if (kind !== "packpick" && !ownPackPath(uidPick, path)) {
+            await replyPackLight(event.replyToken, pack, "⚠️ 這張不在打包區。"); return;
+          }
+          if ((kind === "main" || kind === "tab") && pack.selected.length !== 40) {
+            await handlePackPreview(event.replyToken, uidPick, null, pack); return;
+          }
+          if (kind === "tab" && !(pack.main && pack.selected.includes(pack.main))) {
+            await handlePackPreview(event.replyToken, uidPick, "main", pack); return;
+          }
           if (kind === "packremove") {
             if (!pack.selected.includes(packPath) && !pack.selected.includes(path)) {
               await replyPackLight(event.replyToken, pack, "❌ 已移除"); return;
             }
-            // 移除就刪掉：打包複製份真刪，不留、不復原
+            // 移除就刪掉：打包複製份真刪，不留、不復原；available 扭蛋來源圖保護不刪
+            const donatedRm = new Set((await listMyDonations(db, uidPick))
+              .filter((r) => r.status === "available").map((r) => r.source_path));
             pack.selected = pack.selected.filter((p) => p !== packPath && p !== path);
-            await hardDeleteStickers(db, [packPath, path].filter((x) => x.startsWith(uidPick + "/")));
+            await hardDeleteStickers(db, [packPath, path]
+              .filter((x) => ownPackPath(uidPick, x) && !donatedRm.has(x)));
             if (pack.main === packPath || pack.main === path) pack.main = null;
             if (pack.tab === packPath || pack.tab === path) pack.tab = null;
           } else if (kind === "packpick") {
@@ -2652,8 +3105,11 @@ export default async (req, context) => {
               }).catch(() => null);
               return !!(cp && (cp.ok || cp.status === 409));
             };
+            const donatedPick = new Set((await listMyDonations(db, uidPick))
+              .filter((r) => r.status === "available").map((r) => r.source_path));
             const deleteOriginal = async () => {
               if (!ownStickerPath(uidPick, path) || path === packPath) return false;
+              if (donatedPick.has(path)) return false; // 扭蛋獎品來源圖保護，原圖保留
               await Promise.all([
                 lineFetch(`${supaBase}/storage/v1/object/sticker-images/${path}`,
                   { method: "DELETE", headers }).catch(() => {}),
@@ -2708,7 +3164,7 @@ export default async (req, context) => {
           if (kind === "tab") {
             // 主圖＋標籤＋40 張齊了就自動打包，不用用戶再輸入
             try {
-              const url = await buildPackZip(event.source?.userId || "", pack.selected.slice(0, 40), pack.main, pack.tab);
+              const url = await buildPackZip(event.source?.userId || "", pack.selected, pack.main, pack.tab);
               await reply(event.replyToken,
                 `🏷️ 標籤圖確定！主圖＋標籤＋40 張都齊了，已自動打包完成 📦\n40 張貼圖（370×320）＋ main.png 主圖（240×240）＋ tab.png 標籤圖（96×74），全部 PNG 去背 1MB 以下，可直接上傳 LINE Creators Market 申請自製貼圖。\n下載 zip（7 天有效）：${url}\n\n不會自行下載/上架嗎？把這個網址傳給 LINE ID: johnyarcher，由 johnyarcher 協助上架，之後就能在 LINE Store 購買自己做的貼圖～`, "sticker");
             } catch (err) {
@@ -2739,20 +3195,26 @@ export default async (req, context) => {
         if (data.startsWith("sticker:style:")) {
           const parts = data.split(":");
           const flowS = parts[3] && /^[0-9a-f]{12}$/.test(parts[3]) ? parts[3] : null;
-          await handleStickerStyle(event.replyToken, event.source?.userId || "", parts[2] || "", flowS);
+          await handleStickerStyle(event.replyToken, event.source?.userId || "", parts[2] || "", flowS, event.webhookEventId || null);
           return;
         }
         const r = pickReply(data);
-        if (r.flex === "vip") {
-          await handleVip(event.replyToken, context);
-        } else if (r.flex && r.flex.startsWith("category:")) {
+        if (r.flex && r.flex.startsWith("category:")) {
           await handleCategory(event.replyToken, context, r.flex.slice(9));
         } else if (r.flex) {
           await handleHotVideos(event.replyToken, context);
+        } else if (r.ai) {
+          // 未知 postback（舊卡/偽造）：不觸發貴賓、不落 AI，回三區選單
+          await reply(event.replyToken, "這個按鈕已經過期了，點下方選一個專區繼續喔！", true);
         } else {
           await reply(event.replyToken, r.text, r.quick);
         }
       }
+     } catch (err) {
+       // per-event 隔離：單一事件失敗不影響其他事件，webhook 永遠回 200
+       console.error("[webhook] event failed", event?.type || null, err.message);
+       try { await reply(event.replyToken, "系統忙碌，請稍後再試一次。", true); } catch {}
+     }
     })
   );
 

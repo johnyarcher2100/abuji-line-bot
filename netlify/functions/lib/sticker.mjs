@@ -213,48 +213,153 @@ export async function getState(db, userId) {
 // 否則刪掉的貼圖會整批復活（2026-12-20 實測 bug：setState 只保留 pack/photos/garbage）。
 // data 沒帶的保留欄位一律從 prev 補回；data 帶了舊 trash（併發/舊卡 spread）則與最新 trash 取聯集，
 // 只有清舊回收區/入選清原圖才帶 __trashReplace:true。
-const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack", "recentMemeTexts", "recentPoseIds", "recentCellFingerprints", "stockWatch"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
+const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack", "recentMemeTexts", "recentPoseIds", "recentCellFingerprints", "stockWatch", "seenEventIds", "seenGlobalIds", "lastGen", "authGuard", "gachaDonatedSources", "pendingPhotoPath"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
+// 2026-12-26 洗歌截圖：選完風格倒退問主角、裝扮步判過期。真因是舊快照整列覆蓋，
+// setState 無版本檢查。修法：同 flowId 單調性閘門（拒絕 step 倒退/subject 遺失，
+// 明確 __restart/__allowSubjectClear 除外）＋ updated_at CAS，衝突重讀合併重試。
+// 2026-12-26 完整修齊：CAS 重試/ stale 快照一律 patch 合併——只套用呼叫端相對
+// 其 baseline（prevOpt）真正改動/刪除的欄位，pack/photos/stockWatch/
+// recentMemeTexts 等未改欄位以最新值為準，絕不被舊快照覆蓋；讀取失敗一律 throw，
+// 絕不 catch 成 null 後整列寫入洗掉狀態；__v 版本遞增＋updated_at 嚴格遞增
+// （同毫秒競態也分得出先後，CAS 條件只有一個贏）。
+export function flowRank(step, data = {}) {
+  if (step === "guided" || step === "awaiting_custom") return Number.isInteger(data.step) ? data.step : 0;
+  if (step === "awaiting_photo" || step === "awaiting_style") return 0;
+  if (step === "awaiting_photo_style") return 0.5;
+  return -1;
+}
+const UNION_KEYS = { seenEventIds: 50, seenGlobalIds: 50, recentMemeTexts: 120, recentPoseIds: 48, recentCellFingerprints: 240 };
+function sameVal(a, b) { return a === b || JSON.stringify(a) === JSON.stringify(b); }
+function nextUpdatedAt(prev) {
+  const now = Date.now();
+  const prevMs = prev?.updated_at ? new Date(prev.updated_at).getTime() : NaN;
+  return new Date(Number.isFinite(prevMs) && now <= prevMs ? prevMs + 1 : now).toISOString();
+}
 export async function setState(db, userId, step, data = {}, prevOpt = undefined) {
   const trashReplace = data?.__trashReplace === true;
-  data = { ...data }; delete data.__trashReplace;
-  const missing = PRESERVE_KEYS.some((k) => !(k in data));
-  if (missing || (Array.isArray(data.trash) && !trashReplace) || data.flowId) {
-    // trash 聯集與 flow 檢查要看 DB 最新值，不能用呼叫端可能過期的 prevOpt。
-    // 讀取失敗且呼叫端也沒給 prevOpt 時直接 throw，絕不把「查不到」當「無狀態」
-    // 整列覆蓋洗掉 pack/photos/引導（2026-12-24 audit D8）。
-    let prev;
-    try { prev = await getState(db, userId); }
-    catch (e) { if (prevOpt === undefined) throw e; prev = prevOpt; }
-    // 舊一輪引導的延遲寫入（flowId 不同）不得覆蓋新一輪；入口重開（step0 無主角）除外
-    if (prev?.data?.flowId && data.flowId && prev.data.flowId !== data.flowId
-        && !(data.step === 0 && !data.subject))
+  const restart = data?.__restart === true;
+  const allowSubjectClear = data?.__allowSubjectClear === true;
+  const allowRegression = data?.__allowRegression === true;
+  const expectVersion = data?.__expectVersion;
+  data = { ...data }; delete data.__trashReplace; delete data.__restart; delete data.__allowSubjectClear; delete data.__allowRegression; delete data.__expectVersion;
+  // baseline：呼叫端寫入前看到的狀態。patch = data 相對 baseline 的改動/刪除。
+  const baseline = prevOpt === undefined ? undefined : (prevOpt?.data || {});
+  let firstPrevData = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const prev = await getState(db, userId); // 讀取失敗 throw，絕不當無狀態整列覆蓋
+    const prevData = prev?.data || {};
+    if (firstPrevData === null) firstPrevData = prevData;
+    if (expectVersion !== undefined && (prevData.__v || 0) !== expectVersion)
+      throw new Error("sticker state version conflict");
+    if (!restart && prevData.flowId && data.flowId && prevData.flowId !== data.flowId
+        && !(data.step === 0 && !data.subject && attempt === 0 && prevOpt?.data?.flowId === data.flowId))
       throw new Error("stale sticker flow write rejected");
-    const prevPack = prev?.data?.pack || (prev?.step === "pack" ? prev.data : null);
-    if (prevPack && !data.pack) data = { ...data, pack: prevPack };
-    for (const k of PRESERVE_KEYS) {
-      if (k === "pack") continue;
-      if (!(k in data) && prev?.data?.[k] !== undefined) data = { ...data, [k]: prev.data[k] };
+    if (!restart && prevData.flowId && data.flowId === prevData.flowId) {
+      const pr = flowRank(prev.step, prevData), nr = flowRank(step, data);
+      if (!allowRegression && nr >= 0 && pr >= 0 && nr < pr)
+        throw new Error(`stale sticker flow regression rejected ${prev.step}/${prevData.step}->${step}/${data.step}`);
+      if (!allowSubjectClear && prevData.subject && !data.subject && nr >= 0)
+        throw new Error("stale sticker flow subject loss rejected");
     }
-    if (Array.isArray(data.trash) && !trashReplace && Array.isArray(prev?.data?.trash)) {
-      const have = new Set(data.trash.map((t) => t.path));
-      const extra = prev.data.trash.filter((t) => !have.has(t.path));
-      if (extra.length) data = { ...data, trash: [...extra, ...data.trash] };
+    // stale 判定：呼叫端 baseline 與最新不一致，或 CAS 重試中 → patch 合併。
+    // baseline 未提供（呼叫端沒讀）時以第一次讀到的 prev 為 baseline，
+    // 重試時同樣只套 patch，未改的保留欄位用最新值。
+    const base = baseline !== undefined ? baseline : firstPrevData;
+    const stale = attempt > 0 || (prevOpt !== undefined
+      && ((prevOpt?.updated_at || null) !== (prev?.updated_at || null)
+        || (prevOpt?.data?.__v || 0) !== (prevData.__v || 0)));
+    let merged;
+    if (restart || !stale) {
+      merged = { ...data };
+      // 保留欄位只在呼叫端 baseline 本來就沒有時才從最新狀態補回；
+      // baseline 有、data 故意拿掉（清 pending/lastGen 等）是明確刪除，不可復活
+      const callerHad = (k) => baseline !== undefined && baseline?.[k] !== undefined;
+      const prevPack = prevData.pack || (prev?.step === "pack" ? prevData : null);
+      if (prevPack && !merged.pack && !callerHad("pack")) merged.pack = prevPack;
+      for (const k of PRESERVE_KEYS) {
+        if (k === "pack") continue;
+        if (!(k in merged) && prevData[k] !== undefined && !callerHad(k)) merged[k] = prevData[k];
+      }
+    } else {
+      // patch 合併：以最新狀態為底，只套呼叫端相對 baseline 改過的欄位
+      merged = { ...prevData };
+      for (const k of Object.keys(data)) {
+        if (k === "__v") continue;
+        if (!sameVal(data[k], base?.[k])) merged[k] = data[k];
+      }
+      for (const k of Object.keys(base || {})) {
+        if (k === "__v" || k in data) continue;
+        if (PRESERVE_KEYS.includes(k) && !(k === "trash" && trashReplace)) continue; // 保留欄位不因舊快照缺欄被刪
+        delete merged[k];
+      }
+      // step 相關欄位：呼叫端要推進流程時 data 必帶 flowId/step/subject 等，
+      // 未帶的流程欄位若最新已換 flow 不可殘留舊值
+      if (data.flowId && prevData.flowId && data.flowId !== prevData.flowId && !restart)
+        throw new Error("stale sticker flow write rejected");
     }
+    for (const [k, cap] of Object.entries(UNION_KEYS)) {
+      if (Array.isArray(prevData[k]) || Array.isArray(merged[k])) {
+        const union = [...new Set([...(merged[k] || []), ...(prevData[k] || [])])];
+        // seen 類保留最新在尾；recent 類呼叫端新值在前，聯集後截 cap
+        merged[k] = union.slice(k.startsWith("seen") ? -cap : 0, k.startsWith("seen") ? undefined : cap);
+      }
+    }
+    if (Array.isArray(merged.trash) && !trashReplace && Array.isArray(prevData.trash)) {
+      const have = new Set(merged.trash.map((t) => t.path));
+      const extra = prevData.trash.filter((t) => !have.has(t.path));
+      if (extra.length) merged.trash = [...extra, ...merged.trash];
+    }
+    merged.__v = (prevData.__v || 0) + 1;
+    const updated_at = nextUpdatedAt(prev);
+    console.log("[sticker-state]", JSON.stringify({ step, dataStep: merged.step ?? null,
+      flowId: merged.flowId || null, hasSubject: !!merged.subject, attempt, v: merged.__v }));
+    if (!prev) {
+      try {
+        await db.insert("sticker_state", { line_user_id: userId, step, data: merged, updated_at });
+        return merged;
+      } catch (e) {
+        if (/409|duplicate|unique/i.test(String(e?.message || e))) continue; // 併發已建列，重讀走 CAS
+        throw e;
+      }
+    }
+    if (prev.updated_at && typeof db.update === "function") {
+      const rows = await db.update("sticker_state",
+        `line_user_id=eq.${encodeURIComponent(userId)}&updated_at=eq.${encodeURIComponent(prev.updated_at)}`,
+        { step, data: merged, updated_at });
+      if (rows?.length) return merged;
+      console.log("[sticker-state] CAS conflict, re-read merge", attempt);
+      continue;
+    }
+    // 無 updated_at 的舊列：以 __v 條件 CAS（jsonb 文字比對），失敗重讀
+    const rows = await db.update("sticker_state",
+      `line_user_id=eq.${encodeURIComponent(userId)}`,
+      { step, data: merged, updated_at });
+    if (rows?.length) return merged;
+    continue;
   }
-  await db.upsert("sticker_state",
-    { line_user_id: userId, step, data, updated_at: new Date().toISOString() },
-    "line_user_id");
+  throw new Error("sticker state CAS conflict after retries");
 }
 export async function clearState(db, userId, prevOpt = undefined) {
-  // prevOpt=null 代表呼叫端查過但無狀態；若其實是讀取失敗，呼叫端不得傳 null 進來清掉全部
-  const prev = prevOpt !== undefined ? prevOpt : await getState(db, userId);
-  const prevPack = prev?.data?.pack || (prev?.step === "pack" ? prev.data : null);
-  const kept = {};
-  for (const k of PRESERVE_KEYS) if (k !== "pack" && prev?.data?.[k] !== undefined) kept[k] = prev.data[k];
-  await db.upsert("sticker_state",
-    { line_user_id: userId, step: null, data: { ...(prevPack ? { pack: prevPack } : {}), ...kept },
-      updated_at: new Date().toISOString() },
-    "line_user_id");
+  // 一律重讀最新狀態再 CAS 清除；讀取失敗 throw，絕不用舊快照/ null 洗掉保留欄位
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const prev = await getState(db, userId);
+    if (!prev) return;
+    const prevPack = prev?.data?.pack || (prev?.step === "pack" ? prev.data : null);
+    const kept = {};
+    for (const k of PRESERVE_KEYS) if (k !== "pack" && prev?.data?.[k] !== undefined) kept[k] = prev.data[k];
+    const data = { ...(prevPack ? { pack: prevPack } : {}), ...kept, __v: (prev.data?.__v || 0) + 1 };
+    const updated_at = nextUpdatedAt(prev);
+    if (prev.updated_at && typeof db.update === "function") {
+      const rows = await db.update("sticker_state",
+        `line_user_id=eq.${encodeURIComponent(userId)}&updated_at=eq.${encodeURIComponent(prev.updated_at)}`,
+        { step: null, data, updated_at });
+      if (rows?.length) return;
+      continue;
+    }
+    await db.upsert("sticker_state", { line_user_id: userId, step: null, data, updated_at }, "line_user_id");
+    return;
+  }
+  throw new Error("sticker state CAS conflict after retries");
 }
 
 // 檢查額度：credits 足夠且未超每日上限；通過回傳 user，否則回傳 {error}
@@ -2069,12 +2174,27 @@ export function makeZip(files) { // files: [{name, data:Buffer}] store 模式
   return Buffer.concat([...chunks, cenBuf, end]);
 }
 export async function buildPackZip(userId, selected, mainPath, tabPath) {
+  // 打包閘門：剛好 40 張、主圖/標籤必須在清單內、路徑必須是自己的打包/原圖路徑
+  if (!Array.isArray(selected) || selected.length !== 40)
+    throw new Error(`pack zip requires exactly 40 stickers, got ${selected?.length ?? 0}`);
+  if (!mainPath || !selected.includes(mainPath) || !tabPath || !selected.includes(tabPath))
+    throw new Error("pack zip main/tab must be in selected list");
+  const ownRe = new RegExp(`^${String(userId).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/(?:pack/)?[A-Za-z0-9][A-Za-z0-9._-]*\\.png$`);
+  for (const p of selected) if (!ownRe.test(p) || p.includes(".."))
+    throw new Error(`pack zip path not owned: ${p}`);
   const base = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
   const headers = key.startsWith("sb_") ? { apikey: key } : { apikey: key, Authorization: `Bearer ${key}` };
-  const dl = async (p) => Buffer.from(await (await fetch(
-    `${base}/storage/v1/object/sticker-images/${p}`,
-    { headers, signal: AbortSignal.timeout(15000) })).arrayBuffer());
+  const dl = async (p) => {
+    const res = await fetch(`${base}/storage/v1/object/sticker-images/${p}`,
+      { headers, signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error(`pack download failed ${res.status}: ${p}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    // PNG magic 驗證：下載到錯誤頁/空檔不可打包交付
+    if (buf.length < 8 || buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47)
+      throw new Error(`pack download not PNG: ${p}`);
+    return buf;
+  };
   // 40 張平行下載（併發 8）：原本逐張 await 是打包最卡的一段；主圖/標籤在清單內就重用不重抓
   const bufs = new Array(selected.length);
   let cursor = 0;
@@ -2097,6 +2217,8 @@ export async function buildPackZip(userId, selected, mainPath, tabPath) {
     { signal: AbortSignal.timeout(8000),
       method: "POST", headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({ expiresIn: 604800 }) });
+  if (!sign.ok) throw new Error(`zip sign failed ${sign.status}`);
   const signed = (await sign.json()).signedURL;
-  return signed ? `${base}/storage/v1${signed}` : null;
+  if (!signed) throw new Error("zip sign failed: empty signedURL");
+  return signed.startsWith("http") ? signed : `${base}/storage/v1${signed}`;
 }

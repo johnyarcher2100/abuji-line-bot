@@ -59,12 +59,13 @@ export function buildParkingPool(parksData,availData,lat,lng){
 }
 export async function findParking(lat,lng){
  if(!validTaiwanGps(lat,lng))throw new Error("invalid GPS");
+ const deadline=Date.now()+20000; // 總預算 20 秒，鄰近縣市補查只在預算內做
  const token=await tdxToken(),H={Authorization:"Bearer "+token};
  const cities=citiesByDistance(lat,lng);
  const first=await fetchCity(cities[0][0],H);
  let pool=buildParkingPool(first.parks,first.avail,lat,lng);
  const usedCities=[cities[0][0]];
- if(pool.filter(p=>p.d<=5000).length<10&&cities[1]){
+ if(pool.filter(p=>p.d<=5000).length<10&&cities[1]&&Date.now()<deadline-3000){
   try{
    const second=await fetchCity(cities[1][0],H);
    const keys=new Set(pool.map(p=>p.id));
@@ -78,8 +79,10 @@ export async function findParking(lat,lng){
  return list;
 }
 export function dailyMax(fee){
- const text=(fee||"").trim();
- if(!text)return{max:null,cleaned:text};
+ const raw=(fee||"").trim();
+ if(!raw)return{max:null,cleaned:raw};
+ // 月租/年租/季租語境的金額不是當日上限：先剔除含該語境的子句再解析，cleaned 保留原文
+ const text=raw.split(/[;；。\n]/).filter(seg=>!/(月租|月費|年租|季租|半年租|包月)/.test(seg)).join("；");
  const num=s=>parseInt(s.replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/[,，]/g,""),10);
  const patterns=[
   /(?:當日|每日|單日|一日|全日|24\s*小時)[^0-9０-９。；;]{0,12}?(?:最高|上限|封頂)[^0-9０-９。；;]{0,12}?([0-9０-９][0-9０-９,，]*)\s*元?/g,
@@ -87,7 +90,7 @@ export function dailyMax(fee){
   /(?:最高收費|收費上限|最高|上限)[^0-9０-９。；;]{0,10}?([0-9０-９][0-9０-９,，]*)\s*元?\s*(?:\/|每)\s*(?:日|天)/g,
   /(?:當日|每日|單日|一日|全日)[^0-9０-９。；;]{0,8}?(?:不超過|至多|最多)[^0-9０-９。；;]{0,8}?([0-9０-９][0-9０-９,，]*)\s*元?/g,
   /(?:平日|假日|平假日)?\s*(?:最高上限|收費上限|最高收費|最高|上限)\s*[:：]?\s*([0-9０-９][0-9０-９,，]*)\s*元(?!\s*\/\s*(?:半)?小時)/g];
- let max=null,cleaned=text;
+ let max=null,cleaned=raw;
  for(const re of patterns)for(const m of text.matchAll(re)){
   const v=num(m[1]);if(v>0&&(max===null||v>max))max=v;
   cleaned=cleaned.split(m[0]).join("");
@@ -152,9 +155,11 @@ export function orderParking(list){
  const rest=cand.filter(p=>!featured.includes(p)).sort((a,b)=>(rank[a.status]-rank[b.status])||a.d-b.d);
  const shown=[...featured,...rest].slice(0,10);
  let maxDaily=null;
- for(const p of cand){const cap=dailyMax(p.fee).max;
+ for(const p of shown){const cap=dailyMax(p.fee).max; // 只彙總實際顯示清單，不拿未顯示的嚇人
   if(cap!==null&&(!maxDaily||cap>maxDaily.amount))maxDaily={amount:cap,name:p.name};}
  shown.meta={maxDaily,featuredCount:featured.length,
+  maxDistanceM:shown.length?Math.round(Math.max(...shown.map(p=>p.d))):0,
+  expandedRange:shown.some(p=>p.d>5000),
   availableCount:shown.filter(p=>p.status==="available").length,
   unknownCount:shown.filter(p=>p.status==="unknown").length,
   fullCount:shown.filter(p=>p.status==="full").length};
@@ -173,7 +178,7 @@ export function parkingFlex(list){
   {type:"box",layout:"horizontal",spacing:"md",contents:[
     {type:"text",text:statusText,size:"xl",weight:"bold",color:statusColor,flex:3,wrap:true},
     {type:"text",text:`📍 ${fmtDist(p.d)}`,size:"xl",weight:"bold",color:"#D84315",flex:2,align:"end"}]},
-  {type:"text",text:"直線距離",size:"xs",color:"#999999",align:"end"},
+  {type:"text",text:p.d>5000?"直線距離（已擴大搜尋範圍）":"直線距離",size:"xs",color:p.d>5000?"#E65100":"#999999",align:"end"},
   {type:"text",text:`💰 ${f.price}`,size:"xl",weight:"bold",color:"#D84315",wrap:true},
   cap.max!==null?{type:"text",text:`⚠️ 當日最高 $${cap.max}`,size:"lg",weight:"bold",color:"#C62828",wrap:true}
    :(p.fee?{type:"text",text:"⚠️ 無當日上限資訊，請留意累計收費",size:"xs",color:"#E65100",wrap:true}

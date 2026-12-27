@@ -112,7 +112,7 @@ export async function enrichMissingRoads(list) {
     const rev = await nominatimReverse(p.lat, p.lng);
     if (rev?.road && !/步道|自行車/.test(rev.road)) {
       p.road = rev.road;
-      if (!p.address) p.reverseAddress = [rev.city, rev.district, rev.road, rev.houseNumber].filter(Boolean).join("");
+      if (!p.address) p.reverseAddress = [rev.city, rev.district, rev.road].filter(Boolean).join("") + "（地圖未標門牌）"; // 反查門牌不可靠，不拼地址
     }
   }
   return list;
@@ -124,8 +124,10 @@ async function findViaOverpass(lat, lng) {
     const elements = await overpassQuery(ql, key);
     const list = parseConvenienceElements(elements, lat, lng);
     if (list.length >= 10 || radius === 3000) {
+      if (!list.length) { const e = new Error("Overpass convenience no results"); e.code = "not_found"; throw e; }
       const shown = list.slice(0, 10);
-      shown.meta = { source: "overpass", radiusUsed: radius };
+      shown.meta = { source: "overpass", radiusUsed: radius,
+        radiusNote: radius > 1000 ? `已擴大搜尋範圍至 ${radius / 1000} 公里` : "搜尋範圍 1 公里" };
       return enrichMissingRoads(shown);
     }
   }
@@ -139,7 +141,7 @@ async function findViaNominatim(lat, lng) {
   for (const span of [0.01, 0.02, 0.04]) {
     const viewbox = `${lng - span},${lat + span * 0.75},${lng + span},${lat - span * 0.75}`;
     const data = await nominatimSearch("convenience store", viewbox, 50);
-    list.length = 0;
+    // 擴大範圍時保留先前結果合併去重，不整批丟掉重來
     for (const e of data || []) {
     const la = parseFloat(e.lat), lo = parseFloat(e.lon);
     if (!isFinite(la) || !isFinite(lo)) continue;
@@ -159,15 +161,26 @@ async function findViaNominatim(lat, lng) {
     if (dedupeStores(list).length >= 10) break;
   }
   const shown = dedupeStores(list).slice(0, 10);
-  shown.meta = { source: "nominatim-fallback" };
+  shown.meta = { source: "nominatim-fallback", radiusNote: "地圖搜尋（備援來源）" };
   return enrichMissingRoads(shown);
 }
 export async function findConvenience(lat, lng) {
+  const deadline = Date.now() + 22000;
+  let overpassList = null;
   try {
-    return await findViaOverpass(lat, lng);
+    overpassList = await findViaOverpass(lat, lng);
+    if (overpassList.length >= 10 || Date.now() > deadline - 4000) return overpassList;
+    try { // 太少就備援補齊，失敗保留先前結果
+      const extra = await findViaNominatim(lat, lng);
+      const merged = dedupeStores([...overpassList, ...extra]).slice(0, 10);
+      merged.meta = { source: "overpass+nominatim", radiusUsed: overpassList.meta?.radiusUsed, supplemented: true };
+      return enrichMissingRoads(merged);
+    } catch { return overpassList; }
   } catch (e) {
     console.error("convenience overpass failed, fallback nominatim", e.message);
-    return findViaNominatim(lat, lng);
+    const list = await findViaNominatim(lat, lng);
+    if (!list.length) { const err = new Error("convenience no results"); err.code = "not_found"; throw err; }
+    return list;
   }
 }
 export function convenienceFlex(list) {
