@@ -6,7 +6,7 @@
 // 絕不 throw——Netlify 對失敗的 background function 會自動重試，throw 會造成重複生圖、重複扣費。
 import crypto from "node:crypto";
 import { getClient } from "./lib/coupon.mjs";
-import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage, photoSafeSubject, getState, setState, assertStyleForMode, assertSubjectPresent } from "./lib/sticker.mjs";
+import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage, photoSafeSubject, getState, setState, assertStyleForMode, assertSubjectPresent, assertSceneMode } from "./lib/sticker.mjs";
 
 function keyOk(given) {
   // 三密碼分開：背景生成只認 INTERNAL_KEY，不再兼用 ADMIN_PASSWORD；
@@ -71,12 +71,14 @@ export default async (req) => {
     // 搶到後 assert 失敗由 catch 以 claim 條件標 failed，明示不降級生成。
     if (!["set", "single", "animate"].includes(mode || "single"))
       throw new Error(`未知生成模式（${mode}），已停止生成`);
+    // 舊觸發無 sceneMode 預設純白；未知值停止標 failed，不降級
+    const sceneMode = assertSceneMode(body.sceneMode);
     assertSubjectPresent(body.subject);
     const finalStyle = assertStyleForMode(style, body.photoUrl || null);
     const subject = body.photoUrl ? photoSafeSubject(body.subject) : body.subject;
     if (!subject) throw new Error("主角遺失，已停止生成");
 
-    console.log("[sticker-bg] start", setId, style, mode || "single", "photoMode=", !!body.photoUrl);
+    console.log("[sticker-bg] start", setId, style, mode || "single", "photoMode=", !!body.photoUrl, "sceneMode=", sceneMode);
     let urls;
     if (mode === "animate") {
       // 洗歌規則：做貼圖不用 MiniMax；動態暫停，舊卡觸發也明示失敗，不默默生成。
@@ -87,7 +89,7 @@ export default async (req) => {
       const recentPoses = prevState?.data?.recentPoseIds || [];
       const recentFingerprints = prevState?.data?.recentCellFingerprints || [];
       let usedTexts = [], usedPoses = [], usedFingerprints = [];
-      const sheet = await generateStickerSheet({ style: finalStyle, subject, photoUrl: body.photoUrl || null,
+      const sheet = await generateStickerSheet({ style: finalStyle, subject, photoUrl: body.photoUrl || null, sceneMode,
         recentTexts, onTexts: (t) => { usedTexts = t; }, recentPoses, onPoses: (x) => { usedPoses = x; },
         recentFingerprints, onFingerprints: (x) => { usedFingerprints = x; } });
       // 跨組避重：梗話最近 120 個（約 10 組）、動作最近 48 個（約 4 組）、
@@ -107,10 +109,10 @@ export default async (req) => {
           curState).catch((e) => console.error("[sticker-bg] recent merge skipped", e.message));
       } else console.error("[sticker-bg] recent merge skipped: state read failed");
       console.log("[sticker-bg] sheet generated, slicing 12");
-      const cells = await sliceStickerSheet(sheet);
+      const cells = await sliceStickerSheet(sheet, fetch, sceneMode);
       urls = cells.map((c) => `data:image/png;base64,${c.toString("base64")}`);
     } else {
-      urls = await generateStickers({ style: finalStyle, subject, photoUrl: body.photoUrl || null });
+      urls = await generateStickers({ style: finalStyle, subject, photoUrl: body.photoUrl || null, sceneMode });
     }
     console.log("[sticker-bg] generated", urls.length);
     const expected = mode === "set" ? 12 : urls.length;
@@ -123,7 +125,7 @@ export default async (req) => {
       // 確定性路徑（setId+序號）+ x-upsert：claim 接手重跑覆蓋同一檔，不產生重複圖
       const path = `${userId}/${setId}-${i}.png`;
       try {
-        await storeStickerImage(u, path, mode === "animate");
+        await storeStickerImage(u, path, mode === "animate", fetch, sceneMode);
         storedPaths.push({ idx: i, storage_path: path });
       } catch (e) {
         console.error("[sticker-bg] store failed", i, e.message);

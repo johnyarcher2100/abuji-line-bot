@@ -29,12 +29,42 @@
 //    動作表情由貼圖文字與角色需求決定；裝飾不遮擋臉部/身體/手勢/文字；
 //    真人照片、照片卡通化與 AI 原創卡通共用同一套場景規則；每張裝飾依文字
 //    情緒適度調整但不改變人物設定；自訂場景只能增加周圍裝飾。
+// 12) 情境小景模式（2026-12-27 P1 洗歌同意）：場景步可切換「🌄 情境小景模式」，
+//    每格一座水彩 vignette 小場景、四周留白、邊緣水彩暈開不規則形狀；
+//    預設仍是純白貼圖模式（現況不變）。狀態欄位 sceneMode=white|vignette，
+//    舊狀態/舊卡無此欄位一律預設 white 不卡死；未知值生成閘門停止不降級。
+//    去背 vignette 版 flood-fill 只吃外圍純白（門檻更嚴），保留小景輪廓
+//    當貼圖輪廓、角色與小景內部白色不挖。
 
 // 場景強制規則：真人照片、照片卡通化人物與 AI 原創卡通人物共用同一套，
 // 整組與單張 prompt 都必須帶入（見 generateStickerSheet / generateStickers）。
 export const SCENE_RULES = "SCENE RULES (mandatory, identical for every character): every sticker background is pure white #FFFFFF only. The selected scene provides only small decorations, light effects, atmosphere and visual accents around the character; the background itself stays empty pure white #FFFFFF, with no complete indoor room, outdoor place, street, forest or any realistic scenery, horizon or walls. The scene never decides the facial expression, body action, pose or gesture; expression, action and emotion come only from the assigned sticker text and the character requirements. Decorations stay around the character and never cover the face, body, gestures or sticker text. Adapt each sticker's scene decorations moderately to its text and emotion without changing the character design. A custom scene may only add surrounding decorations and must keep the pure white #FFFFFF background and the character as the sole subject.";
 // 道具優先規則：該格 ACTION 的手持道具是唯一手持道具，裝扮/場景裝飾不得另外塞競爭手持道具
 // （例：暖心療癒場景的咖啡杯只能是周圍小裝飾，不能變成主角捧著的東西，除非梗字本身是咖啡）。
+// 情境小景模式規則（P1）：與 SCENE_RULES 二選一，依 sceneMode 帶入整組/單張 prompt。
+// 文字刻意避開照片 prompt 審計禁字（零動物字眼、無媒材洩漏字），真人/卡通共用。
+export const VIGNETTE_SCENE_RULES = "VIGNETTE SCENE RULES (mandatory, identical for every character): each sticker sits inside its own small watercolor vignette scene island centered in its cell, surrounded on all four sides by generous empty pure white #FFFFFF margin (at least about one fifth of the cell width on every side); the vignette never touches any cell edge and never merges with a neighboring cell, leaving clean white gutters between cells for cropping. The vignette edge is an irregular organic shape where soft watercolor washes bleed and feather out into the white, with visible watercolor granulation and soft color pooling near the edge; there is no rectangular frame, no straight border line and no hard cropped rectangle anywhere. Inside the vignette is one small coherent setting that fits the selected scene atmosphere and that sticker's text emotion: a simple ground or floor wash, a soft sky or backdrop wash, and two to four small setting elements around the character. The character stays the clear main subject inside the vignette, larger than every setting element. The vignette setting never decides the facial expression, body action, pose or gesture; expression, action and emotion come only from the assigned sticker text and the character requirements. Setting elements stay around the character and never cover the face, body, gestures or sticker text. The sticker text sits inside the vignette area in very large bold letters and never covers the face. Adapt each sticker's small setting moderately to its text and emotion without changing the character design. A custom scene only changes the small setting inside the vignette and must keep the white margin, the irregular bleeding watercolor edge and the character as the sole main subject.";
+export const SCENE_MODES = {
+  white: { label: "🤍 純白貼圖模式" },
+  vignette: { label: "🌄 情境小景模式" },
+};
+// 舊狀態/舊卡無 sceneMode（undefined/null/空字串）預設純白，不卡死；
+// 非空未知值回 null，生成閘門 assertSceneMode 停止，絕不靜默降級成別的模式。
+export function normalizeSceneMode(sceneMode) {
+  if (sceneMode === undefined || sceneMode === null || sceneMode === "") return "white";
+  return SCENE_MODES[sceneMode] ? sceneMode : null;
+}
+export function assertSceneMode(sceneMode) {
+  const m = normalizeSceneMode(sceneMode);
+  if (!m) throw new Error(`場景模式未知（${sceneMode}），已停止生成，請重新選場景模式`);
+  return m;
+}
+export function sceneModeLabel(sceneMode) {
+  return SCENE_MODES[normalizeSceneMode(sceneMode) || "white"].label;
+}
+export function sceneRulesFor(sceneMode) {
+  return assertSceneMode(sceneMode) === "vignette" ? VIGNETTE_SCENE_RULES : SCENE_RULES;
+}
 export const PROP_PRIORITY_RULE = "PROP PRIORITY (mandatory): the only handheld prop(s) in each sticker are the one(s) named in that sticker's assigned action. Outfit items and scene decorations are clothing or small surrounding decorations only; never turn them into an extra handheld prop competing with the action prop (for example a coffee cup from the scene decoration stays a tiny decoration around the character and is never held in the hands, unless the assigned action or text itself is about coffee). If the assigned action names no handheld prop, the hands stay empty and show only the assigned gesture.";
 
 // ── 風格雙組架構（2026-12-21 洗歌定版）──
@@ -560,7 +590,8 @@ async function relayEditImage(base, apiKey, prompt, size, photoUrl, fetchImpl) {
   return parseImageResponse(res, { expectReference: true });
 }
 
-export async function generateStickers({ style, subject, photoUrl = null, fetchImpl = fetch }) {
+export async function generateStickers({ style, subject, photoUrl = null, sceneMode = null, fetchImpl = fetch }) {
+  const mode = assertSceneMode(sceneMode);
   assertSubjectPresent(subject);
   let companion = null;
   if (photoUrl) subject = photoSafeSubject(subject);
@@ -588,7 +619,9 @@ export async function generateStickers({ style, subject, photoUrl = null, fetchI
     photoUrl
       ? `The person's face shape, hairstyle and key facial features stay recognizable as in the reference photo within the selected dedicated photo style; the outfit, expression, action and situation change freely. Expression is exaggerated and instantly recognizable while the underlying facial features remain that person's. Framing follows the action: close-up or peeking may crop the body, full-body shows the whole body; face, text and key prop always fully inside the frame with safe margins (LINE maximum 370x320). Unless the action already specifies framing, use a varied angle instead of always front-centered.`
       : `Identity and base outfit stay fixed; expression is exaggerated and instantly recognizable. Framing follows the action: close-up or peeking may crop the body, full-body shows the whole body; face, text and key prop always fully inside the frame with safe margins (LINE maximum 370x320). Unless the action already specifies framing, use a varied angle instead of always front-centered.`,
-    SCENE_RULES + ` No frame; only the small props the action needs and the decorative effects above.`,
+    sceneRulesFor(mode) + (mode === "vignette"
+      ? ` No rectangular frame; the irregular bleeding watercolor edge of the vignette is the only scene boundary.`
+      : ` No frame; only the small props the action needs and the decorative effects above.`),
     ...(photoUrl && styleKey === "photo_korean" ? [`PHOTOGRAPHIC REALISM (mandatory for this selected style): a photorealistic photograph of that exact same real person, natural adult proportions, real skin texture, individual real hair strands, realistic fabric and natural photographic lighting.`] : []),
     ...(photoUrl ? [`FINAL REMINDER: this sticker shows the same real human person from the attached reference photo, redrawn in the selected dedicated photo style, with that person's recognizable face shape, hairstyle, eyebrows, eyes, nose, mouth and ears; the outfit, expression, action and situation are new.`] : []),
   ].join(" ");
@@ -661,7 +694,8 @@ export function extractImage(content) {
 }
 
 // 下載生成圖並存進 Supabase private bucket sticker-images，回傳 signed URL（7 天）
-export async function storeStickerImage(url, path, raw = false, fetchImpl = fetch) {
+export async function storeStickerImage(url, path, raw = false, fetchImpl = fetch, sceneMode = null) {
+  const mode = assertSceneMode(sceneMode);
   const base = String(process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
   const isJwt = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(key.trim());
@@ -674,7 +708,7 @@ export async function storeStickerImage(url, path, raw = false, fetchImpl = fetc
     if (!img.ok) throw new Error(`download sticker ${img.status}`);
     buf = Buffer.from(await img.arrayBuffer());
   }
-  if (!raw) buf = await toLineStickerSpec(buf);
+  if (!raw) buf = await toLineStickerSpec(buf, mode);
   const up = await fetchImpl(`${base}/storage/v1/object/sticker-images/${path}`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "image/png", "x-upsert": "true" },
@@ -708,13 +742,22 @@ export const GUIDED_STEPS = [
     options: ["📸 用照片當主角", "厭世打工人", "傲嬌喵星人", "戲精柴犬", "軟爛水獺", "暴走小恐龍", "百變小幽靈", "珍奶小萌物", "天使惡魔雙面人"] },
   { key: "outfit", question: "選裝扮風格：",
     options: ["韓系日常穿搭", "社畜職場求生", "軟萌居家療癒", "青春學院偶像", "運動元氣明星", "奇幻魔法冒險", "街頭潮流玩家", "節慶派對變裝", "不加裝扮"] },
-  { key: "scene", question: "最後選場景氛圍：",
+  { key: "scene", question: "最後選場景氛圍（預設🤍純白貼圖；想要水彩小場景，先點「🌄 情境小景模式」再選場景）：",
     options: ["心動夢幻系", "搞怪爆擊系", "暖心療癒系", "酷炫潮流系", "清新活力系", "厭世崩潰系", "歡樂慶祝系", "極簡質感系", "純白背景"] },
 ];
-export function guidedQuickReply(stepIdx, flowId = null) {
+export function guidedQuickReply(stepIdx, flowId = null, sceneMode = null) {
   const step = GUIDED_STEPS[stepIdx];
   const suffix = flowId ? `:${flowId}` : "";
+  // P1：場景步併入模式切換（不加引導步數）：預設純白直接選場景即可；
+  // 想做情境小景先點切換、留在場景步再選氛圍。未知/舊狀態顯示預設純白。
+  const mode = normalizeSceneMode(sceneMode) || "white";
+  const toggle = step.key === "scene" ? [{ type: "action", action: {
+    type: "postback",
+    label: mode === "vignette" ? SCENE_MODES.white.label : SCENE_MODES.vignette.label,
+    data: `sticker:scenemode:${mode === "vignette" ? "white" : "vignette"}${suffix}`,
+    displayText: mode === "vignette" ? SCENE_MODES.white.label : SCENE_MODES.vignette.label } }] : [];
   return { items: [
+    ...toggle,
     ...step.options.map((o) => ({ type: "action", action: {
       type: "postback", label: o.slice(0, 20),
       data: `sticker:pick:${stepIdx}:${encodeURIComponent(o)}${suffix}`, displayText: o } })),
@@ -774,11 +817,15 @@ export const SCENES = {
   "極簡留白系": "極簡質感系：手繪線條、小型符號、簡單光點、低彩度色塊",
 };
 export function buildSubject(data) {
+  const mode = assertSceneMode(data.sceneMode);
   if (data.scene && SCENES[data.scene]) data = { ...data, scene: SCENES[data.scene] };
   if (data.outfit && OUTFITS[data.outfit]) data = { ...data, outfit: OUTFITS[data.outfit] };
   if (data.subject && PROTAGONISTS[data.subject]) data = { ...data, subject: PROTAGONISTS[data.subject] };
-  return [data.subject, data.outfit && data.outfit !== "不加裝扮" ? data.outfit : "",
-          data.scene ? `場景裝飾：${data.scene}（背景一律純白 #FFFFFF，場景只做人物周圍的裝飾、光效、氣氛及視覺點綴，不畫完整實景背景；場景不決定人物表情、動作、姿勢或手勢，動作表情情緒由貼圖文字與角色需求決定；裝飾不可遮擋人物臉部、身體、手勢及貼圖文字；每張裝飾依貼圖文字與情緒適度調整但不改變人物設定；自訂場景只能增加周圍裝飾）` : ""]
+  // 情境小景段落逐段避開照片過濾禁字（零動物/換臉字眼），照片模式整段保留。
+  const sceneSeg = !data.scene ? "" : mode === "vignette"
+    ? `情境小景：${data.scene}（每張一座水彩小場景在畫面中央，四周留白，場景邊緣水彩暈開成不規則形狀，不畫方形框線；小場景只做人物周圍的小佈景與氣氛，場景不決定人物表情、動作、姿勢或手勢，動作表情情緒由貼圖文字與角色需求決定；佈景不可遮擋人物臉部、身體、手勢及貼圖文字，文字大字放在小場景裡；每張小場景依貼圖文字與情緒適度調整但不改變人物設定；自訂場景只能換小場景裡的佈景）`
+    : `場景裝飾：${data.scene}（背景一律純白 #FFFFFF，場景只做人物周圍的裝飾、光效、氣氛及視覺點綴，不畫完整實景背景；場景不決定人物表情、動作、姿勢或手勢，動作表情情緒由貼圖文字與角色需求決定；裝飾不可遮擋人物臉部、身體、手勢及貼圖文字；每張裝飾依貼圖文字與情緒適度調整但不改變人物設定；自訂場景只能增加周圍裝飾）`;
+  return [data.subject, data.outfit && data.outfit !== "不加裝扮" ? data.outfit : "", sceneSeg]
     .filter(Boolean).join("，");
 }
 
@@ -860,18 +907,23 @@ export async function scanStickerStorage(userId, fetchImpl = fetch) {
 const MARGIN = 10;
 const OUTLINE = 5;
 
-function isNearWhite(data, i) {
+function isNearWhite(data, i, sceneMode = "white") {
   const r = data[i], g = data[i + 1], b = data[i + 2];
+  // 情境小景：門檻更嚴，只吃外圍純白，淡水彩暈染（微帶色）保留成小景輪廓；
+  // 純白模式維持原門檻（現況不變）。
+  if (sceneMode === "vignette")
+    return Math.min(r, g, b) >= 250 && Math.max(r, g, b) - Math.min(r, g, b) <= 8;
   return Math.min(r, g, b) > 238 && Math.max(r, g, b) - Math.min(r, g, b) < 14;
 }
 
-// 只移除與圖片邊緣連通的近白色背景；角色內部的白色保留。
-function removeConnectedWhiteBackground(data, width, height) {
+// 只移除與圖片邊緣連通的近白色背景；角色/小景內部的白色保留（不與邊緣連通不挖）。
+export function removeConnectedWhiteBackground(data, width, height, sceneMode = "white") {
+  const mode = assertSceneMode(sceneMode);
   const seen = new Uint8Array(width * height);
   const stack = [];
   const push = (x, y) => {
     const p = y * width + x;
-    if (!seen[p] && isNearWhite(data, p * 4)) { seen[p] = 1; stack.push(p); }
+    if (!seen[p] && isNearWhite(data, p * 4, mode)) { seen[p] = 1; stack.push(p); }
   };
   for (let x = 0; x < width; x++) { push(x, 0); push(x, height - 1); }
   for (let y = 0; y < height; y++) { push(0, y); push(width - 1, y); }
@@ -907,14 +959,15 @@ function dilateAlpha(data, width, height, radius) {
 
 const even = (n) => Math.ceil(n / 2) * 2;
 
-export async function toLineStickerSpec(buf) {
+export async function toLineStickerSpec(buf, sceneMode = null) {
+  const mode = assertSceneMode(sceneMode); // 未知模式在 try 外停止，不默默回原圖
   try {
     const sharp = (await import("sharp")).default;
     // 先縮到上限內再做像素處理，控制 flood fill 成本
     const { data, info } = await sharp(buf)
       .resize(1024, 1024, { fit: "inside", withoutEnlargement: true })
       .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-    removeConnectedWhiteBackground(data, info.width, info.height);
+    removeConnectedWhiteBackground(data, info.width, info.height, mode);
 
     // 裁掉透明邊（用 alpha bbox，不用 trim，避免裁掉描邊判斷）
     let minX = info.width, minY = info.height, maxX = -1, maxY = -1;
@@ -931,23 +984,25 @@ export async function toLineStickerSpec(buf) {
       .extract({ left: minX, top: minY, width: maxX - minX + 1, height: maxY - minY + 1 })
       .png().toBuffer();
 
-    // 角色本體縮進「370×320 扣掉邊距與描邊」的範圍
-    const fitW = 370 - 2 * (MARGIN + OUTLINE);
-    const fitH = 320 - 2 * (MARGIN + OUTLINE);
+    // 角色本體縮進「370×320 扣掉邊距與描邊」的範圍；
+    // 情境小景描邊較薄（3px），保留水彩暈開的不規則輪廓不被白邊吃平。
+    const outline = mode === "vignette" ? 3 : OUTLINE;
+    const fitW = 370 - 2 * (MARGIN + outline);
+    const fitH = 320 - 2 * (MARGIN + outline);
     const { data: cData, info: cInfo } = await sharp(cropped)
       .resize(fitW, fitH, { fit: "inside" })
       .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 
     // 補白色描邊：先把角色放進留了描邊空間的畫布再膨脹，
     // 不然角色貼著裁切邊緣時描邊會被畫布切掉。膨脹遮罩畫白，角色疊在上面。
-    const pad = OUTLINE;
+    const pad = outline;
     const pW = cInfo.width + 2 * pad, pH = cInfo.height + 2 * pad;
     const padded = Buffer.alloc(pW * pH * 4, 0);
     for (let y = 0; y < cInfo.height; y++) {
       cData.copy(padded, ((y + pad) * pW + pad) * 4,
         y * cInfo.width * 4, (y + 1) * cInfo.width * 4);
     }
-    const mask = dilateAlpha(padded, pW, pH, OUTLINE);
+    const mask = dilateAlpha(padded, pW, pH, outline);
     const outW = even(pW + 2 * MARGIN);
     const outH = even(pH + 2 * MARGIN);
     const out = Buffer.alloc(outW * outH * 4, 0);
@@ -2045,7 +2100,8 @@ export function defixSubjectAction(subject) {
 
 // ── 一組 12 張：生成一張 4×3 素材圖再裁切 ──
 export const SET_EXPRESSIONS = ["開心笑","大笑","比讚OK","謝謝鞠躬","驚訝","想睡","加油歡呼","愛心眼","哭哭","生氣","害羞","揮手掰掰"];
-export async function generateStickerSheet({ style, subject, photoUrl = null, recentTexts = [], onTexts = null, recentPoses = [], onPoses = null, recentFingerprints = [], onFingerprints = null, fetchImpl = fetch }) {
+export async function generateStickerSheet({ style, subject, photoUrl = null, sceneMode = null, recentTexts = [], onTexts = null, recentPoses = [], onPoses = null, recentFingerprints = [], onFingerprints = null, fetchImpl = fetch }) {
+  const mode = assertSceneMode(sceneMode);
   assertSubjectPresent(subject);
   let companion = null;
   if (photoUrl) subject = photoSafeSubject(subject);
@@ -2076,7 +2132,7 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, re
     `Exactly one protagonist per cell, never crossing into neighboring cells` +
     (companion ? `; the one exception is the companion or prop "${companion}", which appears in at most 3 cells, each time in a different position (beside, behind, peeking in), secondary to the protagonist, while the other cells show the protagonist alone` : "") +
     `. Peeking and close-up cells may crop the body at the cell edge by design; every other cell keeps the character fully inside its own cell. ` +
-    `${SCENE_RULES} No grid lines, no cell borders and no cast shadows; the only extras are one or two small props the assigned action needs plus the assigned deco, and a text bubble, badge, banner or letter shadow only where the assigned text design says so. Outfit and scene elements never decide the expression, pose, gesture or composition. ${PROP_PRIORITY_RULE} ` +
+    `${sceneRulesFor(mode)} No grid lines and no cast shadows; ${mode === "vignette" ? "each cell's only scene boundary is its own irregular bleeding watercolor vignette edge, never a rectangular cell border; the extras inside the vignette are the small setting elements plus one or two small props the assigned action needs and the assigned deco" : "no cell borders; the only extras are one or two small props the assigned action needs plus the assigned deco"}, and a text bubble, badge, banner or letter shadow only where the assigned text design says so. Outfit and scene elements never decide the expression, pose, gesture or composition. ${PROP_PRIORITY_RULE} ` +
     `Every cell has exactly its assigned text, in very large bold rounded Traditional Chinese letters that never cover the face, and no other text anywhere: no numbers, captions, scene descriptions or small text, no quote marks around the text. ` +
     `UNIQUE CELL PLAN (mandatory): each action was chosen from the meaning of its cell text, so ${photoUrl ? "perform that text with a clear readable expression and natural facial muscles" : "act that text out like a mime with a huge readable expression"}; never use a generic standing pose, never swap actions between cells, and no two cells share the same action, framing, text position, text color, letter effect or deco, so neighboring cells look clearly different at a glance. This plan overrides any pose implied by outfit, scene or companion. ${cellPlan}. ` +
     `Texts in cell order, exactly these 12 and nothing else: ${sheetTexts.join(" / ")}. ` +
@@ -2085,10 +2141,10 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, re
     (photoUrl ? ` FINAL REMINDER: all 12 cells show the same real human person from the attached reference photo, redrawn in the selected dedicated photo style, with that person's recognizable face shape, hairstyle, eyebrows, eyes, nose, mouth and ears in every cell; the outfit, expression, action and situation change.` : "");
   if (photoUrl) {
     assertPhotoPrompt(prompt, styleKey);
-    console.log(`[sticker] photo mode sheet: relay edits only style=${styleKey}`);
+    console.log(`[sticker] photo mode sheet: relay edits only style=${styleKey} sceneMode=${mode}`);
     return relayEditImage(base, apiKey, prompt, "1536x1024", photoUrl, fetchImpl);
   }
-  console.log(`[sticker] sheet relay gpt-image-2 generations style=${styleKey}`);
+  console.log(`[sticker] sheet relay gpt-image-2 generations style=${styleKey} sceneMode=${mode}`);
   const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({ model: "gpt-image-2", prompt, size: "1536x1024", n: 1 }) });
@@ -2096,7 +2152,8 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, re
 }
 
 // 把素材圖裁成 12 張並逐張處理成 LINE 規格，回傳 Buffer 陣列
-export async function sliceStickerSheet(sheetUrl, fetchImpl = fetch) {
+export async function sliceStickerSheet(sheetUrl, fetchImpl = fetch, sceneMode = null) {
+  const mode = assertSceneMode(sceneMode);
   let buf;
   if (sheetUrl.startsWith("data:")) buf = Buffer.from(sheetUrl.split(",")[1], "base64");
   else { const r = await fetchImpl(sheetUrl); buf = Buffer.from(await r.arrayBuffer()); }
@@ -2106,7 +2163,7 @@ export async function sliceStickerSheet(sheetUrl, fetchImpl = fetch) {
   const out = [];
   for (let row = 0; row < 3; row++) for (let col = 0; col < 4; col++) {
     const cell = await sharp(buf).extract({ left: col * cw, top: row * ch, width: cw, height: ch }).png().toBuffer();
-    out.push(await toLineStickerSpec(cell));
+    out.push(await toLineStickerSpec(cell, mode));
   }
   return out;
 }
