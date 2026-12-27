@@ -42,6 +42,7 @@ export const PROP_PRIORITY_RULE = "PROP PRIORITY (mandatory): the only handheld 
 export const PHOTO_STYLES = {
   photo_korean: { label: "📸 100%真實五官・輕美顏", prompt: "dedicated real-person photo style: photorealistic rendering of the exact same person from the reference photo with 100% faithful real facial features, natural adult proportions, real hair strands and realistic clothing fabric; preserve that exact person's face shape, hairstyle, eyebrows, eye shape and spacing, nose, mouth, lips, ears, cheekbones, chin and jawline exactly as in the reference photo; subtle beauty retouching limited to skin quality only: smoother and more even skin tone, soft healthy glow, gently softened blemishes, redness and dark circles, while keeping natural visible skin texture and pores; the person's identity, facial proportions and appearance stay exactly the same" },
   photo_japanese_q: { label: "📸 日系Q版真人風", prompt: "dedicated real-person photo style: redraw the person from the reference photo in Japanese chibi proportions with a big head and small body, cute rounded rendering, keeping that exact person's recognizable face shape, hairstyle and facial features clearly identifiable" },
+  photo_watercolor_q: { label: "📸 水彩似顏繪Q版", prompt: "dedicated real-person photo style: redraw the person from the reference photo as a watercolor portrait caricature in chibi proportions, head-to-body ratio about 1:1.2, big head and small body, large expressive eyes, delicate fine linework, soft watercolor washes with gentle bleeding edges, visible paper texture, clean soft colors and warm storybook mood, keeping that exact person's recognizable face shape, hairstyle, hair color, hair length, parting and facial features clearly identifiable in every sticker" },
   photo_american: { label: "📸 美式漫畫真人風", prompt: "dedicated real-person photo style: redraw the person from the reference photo as an American comic character, bold thick outlines, high contrast colors, dynamic comic expression, keeping that exact person's recognizable face shape, hairstyle and facial features" },
   photo_clay: { label: "📸 3D黏土真人公仔", prompt: "dedicated real-person photo style: redraw the whole person from the reference photo as a handmade 3D clay figure with sculpted clay texture and soft studio lighting, keeping that exact person's recognizable face shape, hairstyle and facial features clearly identifiable in clay form" },
   photo_watercolor: { label: "📸 水彩插畫真人風", prompt: "dedicated real-person photo style: redraw the person from the reference photo as a gentle watercolor picture-book character, soft washes, visible paper texture, warm storybook mood, keeping that exact person's recognizable face shape, hairstyle and facial features" },
@@ -192,6 +193,27 @@ const PHOTO_BIBLE = "CRITICAL PHOTO IDENTITY: the protagonist in every sticker i
   "Preserve that person's exact recognizable appearance within that style's rendering: the same face shape and facial proportions; the same eyebrows, eye shape, eye size and spacing; the same nose shape, mouth shape, lips, ears, cheekbones, chin and jawline; the same hairstyle, hair color, hair length, hairline and parting; the same age impression, skin tone, and any distinctive facial features visible in the reference photo, so the person is instantly recognizable as themselves. " +
   "The selected dedicated photo style decides the rendering medium and any proportions it explicitly specifies, while the identity anchors above never change. The outfit, facial expression, body action and pose, and the situation, scene atmosphere, props and decorative effects around the person may change; the chosen outfit may replace the clothing in the reference photo. Even a very exaggerated expression only moves the facial muscles; the underlying eyebrows, eyes, nose, mouth, ears, face shape and hairstyle remain that exact person's. " +
   "Changing the outfit never changes the person's apparent age: keep exactly the age impression shown in the reference photo in every sticker; clothing is only clothing worn by that same person at that same age, and only the clothing changes, never the age.";
+
+// ── CHARACTER_BIBLE 四錨點（2026-12-27 P0，學似顏繪一致性）──
+// 每格重申同一組錨點：髮型、招牌服裝、主色、品牌道具，換情境不換人。
+export function characterAnchors({ subject = "", photoUrl = null } = {}) {
+  const outfit = String(subject || "").split("，").find((x) => /穿搭|職場|居家|學院|運動|奇幻|街頭|節慶|穿上|換上|搭配/.test(x)) || "";
+  return {
+    hair_anchor: photoUrl
+      ? "the exact hairstyle, hair color, hair length, hairline and parting shown in the reference photo, identical in every sticker"
+      : "the protagonist's fixed hair or surface design from its character description, identical in every sticker",
+    signature_outfit: outfit
+      ? `the chosen outfit as the signature outfit (${outfit}), worn consistently as the base outfit in every sticker; only small action props change`
+      : "one signature base outfit invented for this protagonist and worn consistently in every sticker; only small action props change",
+    palette: "one fixed palette of 2-3 main colors for outfit, accessories and decorations, identical in every sticker",
+    brand_props: "one or two small signature props or accessories from the character design recurring as surrounding decoration in at least half the stickers, never covering the face or text and never replacing the assigned action prop",
+  };
+}
+export function characterAnchorText(opts = {}) {
+  const a = characterAnchors(opts);
+  return `CHARACTER ANCHORS (identical in every sticker, repeat exactly): hair_anchor: ${a.hair_anchor}. signature_outfit: ${a.signature_outfit}. palette: ${a.palette}. brand_props: ${a.brand_props}.`;
+}
+
 const CHARACTER_BIBLE = "CRITICAL: the protagonist is EXACTLY what the user subject says and nothing else. Never substitute a different character, species or body plan for the one the subject names. The body must clearly be that exact protagonist with its own defining features. Outfit and accessories are worn BY that protagonist, they never change its identity or species. Invent one complete consistent design for THAT protagonist (face, hair or surface texture, signature accessory, outfit, main colors, proportions) and keep that identity and base outfit identical in every sticker; only the assigned action, expression, framing, props and text design vary. Style changes rendering and mood only, never the species or body plan.";
 
 // ── Supabase（沿用 coupon 的 client 介面：select/insert/upsert/update）──
@@ -487,7 +509,7 @@ export function photoPromptLeaks(prompt, styleKey) {
     if (new RegExp(`\\b${w}\\b`).test(lower)) leaks.push(w);
   const allowed = { photo_japanese_q: ["chibi", "Q版", "大頭"], photo_clay: ["clay", "figure", "黏土", "公仔"],
     photo_plush: ["plush", "doll", "布偶", "毛絨", "玩偶"], photo_american: ["comic", "漫畫"], photo_retro: ["comic", "漫畫"],
-    photo_doodle: ["塗鴉", "illustration"], photo_watercolor: ["illustration"], photo_korean: [] }[styleKey] || [];
+    photo_doodle: ["塗鴉", "illustration"], photo_watercolor: ["illustration"], photo_watercolor_q: ["chibi", "Q版", "大頭", "illustration"], photo_korean: [] }[styleKey] || [];
   for (const w of ["chibi", "clay", "plush", "doll", "toy", "figurine", "kawaii", "anime", "manga",
       "Q版", "大頭", "黏土", "公仔", "布偶", "毛絨", "玩偶", "漫畫", "塗鴉", "illustration"])
     if (!allowed.includes(w) && lower.includes(w.toLowerCase())) leaks.push(w);
@@ -557,6 +579,7 @@ export async function generateStickers({ style, subject, photoUrl = null, fetchI
     `Create one LINE sticker, humorous and instantly readable at small size.`,
     ...(photoUrl ? [] : [CHARACTER_BIBLE]),
     `PROTAGONIST (must be exactly this): ${subject}. Style: ${s.prompt}. ${photoUrl ? "This dedicated real-person photo style redraws that exact person; identity anchors in the first paragraph override every style word." : "Style changes rendering and mood only, never the protagonist species or body plan."}`,
+    characterAnchorText({ subject, photoUrl }),
     `Scenario: ${photoUrl ? photoSafeExpressionText(e.scene) : e.scene}. Emotion: ${e.emotion}. Facial expression: ${photoUrl ? photoSafeExpressionText(e.face) : e.face}. Body action: ${photoUrl ? photoSafeExpressionText(e.body) : e.body}. This action decides the expression, pose and gesture; outfit, scene and companion never override it.` +
       (companion ? ` The companion or prop "${companion}" may appear once as a secondary element; the protagonist stays the only main character.` : ` Exactly one protagonist, no other main character.`),
     `Small decorative effects only: ${photoUrl ? photoSafeExpressionText(e.effect) : e.effect}.`,
@@ -2045,6 +2068,7 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, re
     (photoUrl && styleKey === "photo_korean"
       ? `PHOTOGRAPHIC REALISM (mandatory for this selected style): every cell is a photorealistic photograph of that exact same real person, natural adult head and body proportions, real skin texture, individual real hair strands, realistic clothing fabric and natural photographic lighting, exactly as a real camera photo of that person would look. `
       : "") +
+    `${characterAnchorText({ subject, photoUrl })} ` +
     (photoUrl
       ? `Identity is fixed in every cell: the same real person's recognizable face shape, hairstyle, eyebrows, eyes, nose, mouth, ears and skin tone as the reference photo, rendered consistently in the selected dedicated photo style. The chosen outfit may replace the reference clothing and stays consistent across the set. `
       : `Identity is fixed in every cell: same face outline, eye and mouth style, body proportions, base outfit, accessories, main colors and line style. `) +
