@@ -1,0 +1,153 @@
+// LinSeek MiniMax H3 圖生影片測試端點（2026-12-27）
+// 防公開濫用：必須帶 header x-internal-key 等於 env INTERNAL_KEY 才執行。
+// 用法：
+//   ?action=submit            上傳本站 /test-huifuwo.png 素材，fl2v 首尾同圖提交，回 request_id
+//   ?action=status&id=<id>    輪詢狀態與 video_url（相對路徑，下載需帶 Bearer 金鑰）
+// 金鑰只讀 env LINSEEK_API_KEY / INTERNAL_KEY，不寫入程式碼、不回傳、不 log 值。
+
+import { timingSafeEqual } from "node:crypto";
+
+const LINSEEK_BASE = "https://www.linseekai.com/v1";
+
+// 抽卡 A（抬頭揮手）：workspace/proactivity/2026-12-27-afternoon/README.md
+const PROMPT_A =
+  "圖生影片，固定鏡頭不運鏡。女孩保持蹲姿與位置大小完全不變，臉型髮型服裝一致；她抬頭看向鏡頭，露出大笑容，右手大幅度向鏡頭揮手三下（預備—揮動—回彈，動作誇張有慣性），左手仍扶著鞋子，身體只輕微晃動。左邊黃色對話框與「回覆我」三個字、右上粉紅裝飾線全程固定不變形不移動。純白背景。最後回到起始姿勢，方便循環。";
+
+function json(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+function keyMatches(given, expected) {
+  if (!given || !expected) return false;
+  const a = Buffer.from(String(given));
+  const b = Buffer.from(String(expected));
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+async function readJsonSafe(res) {
+  const text = await res.text();
+  try {
+    return { data: JSON.parse(text), text };
+  } catch {
+    return { data: null, text };
+  }
+}
+
+function pick(obj, paths) {
+  for (const p of paths) {
+    let cur = obj;
+    for (const k of p.split(".")) cur = cur?.[k];
+    if (cur !== undefined && cur !== null && cur !== "") return cur;
+  }
+  return null;
+}
+
+export default async (req) => {
+  const internalKey = process.env.INTERNAL_KEY;
+  if (!internalKey) return json({ ok: false, error: "INTERNAL_KEY not set" }, 500);
+  if (!keyMatches(req.headers.get("x-internal-key"), internalKey)) {
+    return json({ ok: false, error: "unauthorized" }, 401);
+  }
+
+  const apiKey = process.env.LINSEEK_API_KEY;
+  if (!apiKey) return json({ ok: false, error: "LINSEEK_API_KEY not set" }, 500);
+  const auth = { authorization: `Bearer ${apiKey}` };
+
+  const url = new URL(req.url);
+  const action = url.searchParams.get("action");
+
+  try {
+    if (action === "submit") {
+      // 1) 抓本站基準圖
+      const imgUrl = new URL("/test-huifuwo.png", url.origin);
+      const imgRes = await fetch(imgUrl);
+      if (!imgRes.ok) {
+        return json({ ok: false, stage: "fetch-image", status: imgRes.status }, 502);
+      }
+      const imgBuf = await imgRes.arrayBuffer();
+      console.log(`[linseek-test] image fetched bytes=${imgBuf.byteLength}`);
+
+      // 2) 上傳素材
+      const form = new FormData();
+      form.append("file", new Blob([imgBuf], { type: "image/png" }), "test-huifuwo.png");
+      const assetRes = await fetch(`${LINSEEK_BASE}/assets?kind=image&profile=h3`, {
+        method: "POST",
+        headers: auth,
+        body: form,
+      });
+      const asset = await readJsonSafe(assetRes);
+      const assetId = pick(asset.data, ["asset_id", "id", "data.asset_id", "data.id"]);
+      console.log(`[linseek-test] asset upload status=${assetRes.status} asset_id=${assetId ? "ok" : "missing"}`);
+      if (!assetRes.ok || !assetId) {
+        return json(
+          { ok: false, stage: "upload-asset", status: assetRes.status, detail: asset.data ?? asset.text.slice(0, 500) },
+          502,
+        );
+      }
+
+      // 3) 提交 fl2v 首尾同圖
+      const submitRes = await fetch(`${LINSEEK_BASE}/queue/minimax-h3`, {
+        method: "POST",
+        headers: {
+          ...auth,
+          "content-type": "application/json",
+          "idempotency-key": crypto.randomUUID(),
+        },
+        body: JSON.stringify({
+          billing_mode: "monthly",
+          monthly_plan_id: "entry",
+          input: {
+            mode: "fl2v",
+            prompt: PROMPT_A,
+            first_frame: assetId,
+            last_frame: assetId,
+            resolution: "480p",
+            duration: 5,
+            aspect_ratio: "1:1",
+          },
+        }),
+      });
+      const submit = await readJsonSafe(submitRes);
+      const requestId = pick(submit.data, ["request_id", "id", "data.request_id", "data.id"]);
+      console.log(`[linseek-test] submit status=${submitRes.status} request_id=${requestId ?? "missing"}`);
+      if (!submitRes.ok || !requestId) {
+        return json(
+          { ok: false, stage: "submit", status: submitRes.status, asset_id: assetId, detail: submit.data ?? submit.text.slice(0, 500) },
+          502,
+        );
+      }
+      return json({ ok: true, request_id: requestId, asset_id: assetId, raw: submit.data });
+    }
+
+    if (action === "status") {
+      const id = url.searchParams.get("id");
+      if (!id) return json({ ok: false, error: "missing id" }, 400);
+      const res = await fetch(`${LINSEEK_BASE}/requests/${encodeURIComponent(id)}`, {
+        headers: auth,
+      });
+      const body = await readJsonSafe(res);
+      const status = pick(body.data, ["status", "data.status", "state", "data.state"]);
+      const videoUrl = pick(body.data, [
+        "output.video_url",
+        "data.output.video_url",
+        "video_url",
+        "data.video_url",
+        "output.url",
+      ]);
+      console.log(`[linseek-test] status poll http=${res.status} status=${status ?? "?"} video=${videoUrl ? "yes" : "no"}`);
+      return json(
+        { ok: res.ok, request_id: id, status, video_url: videoUrl, raw: body.data ?? body.text.slice(0, 500) },
+        res.ok ? 200 : 502,
+      );
+    }
+
+    return json({ ok: false, error: "action must be submit or status" }, 400);
+  } catch (err) {
+    console.log(`[linseek-test] error ${err?.message ?? err}`);
+    return json({ ok: false, error: String(err?.message ?? err) }, 500);
+  }
+};
