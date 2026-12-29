@@ -4,6 +4,9 @@
 // 用法：
 //   ?action=submit            上傳本站 /test-huifuwo.png 素材，fl2v 首尾同圖提交，回 request_id（需 x-internal-key）
 //   ?action=submit2&image_url=<本站圖片網址>&prompt=<提示詞>  通用佇列提交（免 x-internal-key；image_url 只允許 abuji-line-bot.netlify.app 網域防濫用；亦可 POST JSON {image_url,prompt}）
+//   ?action=upload-seed&filename=ip-asu-01.png  POST 圖片本體（raw 或 multipart file），驗 internal key＋檔名白名單＋magic bytes＋≤5MB，直接轉交 LinSeek assets，回 asset_id（需 x-internal-key）
+//   ?action=submit-seed&filename=ip-asu-01.png&prompt=<提示詞>  同上傳並立刻 fl2v 首尾同圖提交，回 request_id＋asset_id（需 x-internal-key）
+//   ?action=submit-asset  POST JSON {asset_id,prompt} 用已上傳種子再提交（需 x-internal-key）
 //   ?action=status&id=<id>    輪詢狀態與 video_url（免 x-internal-key）
 //   ?action=video&id=<id>     代理下載 mp4（server 帶 Bearer 金鑰抓上游；免 x-internal-key）
 // 金鑰只讀 env LINSEEK_API_KEY / INTERNAL_KEY，不寫入程式碼、不回傳、不 log 值。
@@ -49,6 +52,65 @@ function pick(obj, paths) {
   return null;
 }
 
+const SEED_MAX_BYTES = 5 * 1024 * 1024;
+const SEED_NAME_RE = /^ip-[a-z0-9][a-z0-9-]*\.(png|jpe?g)$/;
+
+function sniffImage(buf) {
+  const b = new Uint8Array(buf);
+  if (b.length >= 8 && b[0]===0x89 && b[1]===0x50 && b[2]===0x4e && b[3]===0x47 && b[4]===0x0d && b[5]===0x0a && b[6]===0x1a && b[7]===0x0a) return "image/png";
+  if (b.length >= 3 && b[0]===0xff && b[1]===0xd8 && b[2]===0xff) return "image/jpeg";
+  return null;
+}
+
+async function readSeed(req, url) {
+  const ctype = (req.headers.get("content-type") || "").toLowerCase();
+  let buf, fileName, prompt;
+  if (ctype.startsWith("multipart/form-data")) {
+    const form = await req.formData().catch(() => null);
+    const file = form?.get("file");
+    if (!file || typeof file.arrayBuffer !== "function") return { error: "missing file field" };
+    buf = await file.arrayBuffer();
+    fileName = String(form.get("filename") || file.name || "");
+    prompt = form.get("prompt") ? String(form.get("prompt")) : null;
+  } else {
+    buf = await req.arrayBuffer();
+    fileName = url.searchParams.get("filename") || req.headers.get("x-file-name") || "";
+    prompt = url.searchParams.get("prompt");
+  }
+  fileName = String(fileName).trim().toLowerCase();
+  if (!SEED_NAME_RE.test(fileName)) return { error: "filename must match ip-<name>.png/.jpg" };
+  if (!buf || buf.byteLength === 0) return { error: "empty image body" };
+  if (buf.byteLength > SEED_MAX_BYTES) return { error: "image too large (max 5MB)", status: 413 };
+  const mime = sniffImage(buf);
+  if (!mime) return { error: "only PNG/JPEG images allowed" };
+  const extJpeg = /\.jpe?g$/.test(fileName);
+  if ((mime === "image/jpeg") !== extJpeg) return { error: "filename extension does not match image type" };
+  return { buf, fileName, mime, prompt: prompt ? String(prompt).slice(0, 2000) : null };
+}
+
+async function uploadAsset(auth, buf, mime, fileName) {
+  const form = new FormData();
+  form.append("file", new Blob([buf], { type: mime }), fileName);
+  const res = await fetch(`${LINSEEK_BASE}/assets?kind=image&profile=h3`, { method: "POST", headers: auth, body: form });
+  const body = await readJsonSafe(res);
+  const assetId = pick(body.data, ["asset.id","asset.asset_id","asset_id","id","data.asset_id","data.id","data.asset.id"]);
+  console.log(`[linseek-test] asset upload status=${res.status} asset_id=${assetId ? "ok" : "missing"}`);
+  return { res, body, assetId };
+}
+
+async function submitFl2v(auth, assetId, prompt) {
+  const res = await fetch(`${LINSEEK_BASE}/queue/minimax-h3`, {
+    method: "POST",
+    headers: { ...auth, "content-type": "application/json", "idempotency-key": crypto.randomUUID() },
+    body: JSON.stringify({ billing_mode: "monthly", monthly_plan_id: "entry",
+      input: { mode: "fl2v", prompt, first_frame: assetId, last_frame: assetId, resolution: "480p", duration: 5, aspect_ratio: "1:1" } }),
+  });
+  const body = await readJsonSafe(res);
+  const requestId = pick(body.data, ["request.id","request.request_id","request_id","id","data.request_id","data.id","data.request.id"]);
+  console.log(`[linseek-test] submit status=${res.status} request_id=${requestId ?? "missing"}`);
+  return { res, body, requestId };
+}
+
 export default async (req) => {
   const url = new URL(req.url);
   const action = url.searchParams.get("action");
@@ -67,6 +129,35 @@ export default async (req) => {
   const auth = { authorization: `Bearer ${apiKey}` };
 
   try {
+    if (action === "upload-seed" || action === "submit-seed") {
+      if (req.method !== "POST") return json({ ok: false, error: "POST required" }, 405);
+      const seed = await readSeed(req, url);
+      if (seed.error) return json({ ok: false, error: seed.error }, seed.status || 400);
+      console.log(`[linseek-test] seed received bytes=${seed.buf.byteLength} file=${seed.fileName}`);
+      const up = await uploadAsset(auth, seed.buf, seed.mime, seed.fileName);
+      if (!up.res.ok || !up.assetId) {
+        return json({ ok: false, stage: "upload-asset", status: up.res.status, detail: up.body.data ?? up.body.text.slice(0, 500) }, 502);
+      }
+      if (action === "upload-seed") return json({ ok: true, asset_id: up.assetId, filename: seed.fileName, bytes: seed.buf.byteLength });
+      const sub = await submitFl2v(auth, up.assetId, seed.prompt || PROMPT_A);
+      if (!sub.res.ok || !sub.requestId) {
+        return json({ ok: false, stage: "submit", status: sub.res.status, asset_id: up.assetId, detail: sub.body.data ?? sub.body.text.slice(0, 500) }, 502);
+      }
+      return json({ ok: true, request_id: sub.requestId, asset_id: up.assetId, filename: seed.fileName, raw: sub.body.data });
+    }
+
+    if (action === "submit-asset") {
+      if (req.method !== "POST") return json({ ok: false, error: "POST required" }, 405);
+      const body = await req.json().catch(() => null);
+      const assetId = body?.asset_id ? String(body.asset_id) : "";
+      if (!/^[A-Za-z0-9_-]+$/.test(assetId)) return json({ ok: false, error: "missing or invalid asset_id" }, 400);
+      const prompt = body?.prompt ? String(body.prompt).slice(0, 2000) : PROMPT_A;
+      const sub = await submitFl2v(auth, assetId, prompt);
+      if (!sub.res.ok || !sub.requestId) {
+        return json({ ok: false, stage: "submit", status: sub.res.status, asset_id: assetId, detail: sub.body.data ?? sub.body.text.slice(0, 500) }, 502);
+      }
+      return json({ ok: true, request_id: sub.requestId, asset_id: assetId, raw: sub.body.data });
+    }
     if (action === "submit" || action === "submit2") {
       // submit：本站 /test-huifuwo.png + 抽卡 A；submit2：參數 image_url（限本站網域）+ prompt
       let imgUrl = new URL("/test-huifuwo.png", url.origin);
@@ -203,7 +294,7 @@ export default async (req) => {
       return new Response(res.body, { status: 200, headers });
     }
 
-    return json({ ok: false, error: "action must be submit, submit2, status or video" }, 400);
+    return json({ ok: false, error: "action must be submit, submit2, upload-seed, submit-seed, submit-asset, status or video" }, 400);
   } catch (err) {
     console.log(`[linseek-test] error ${err?.message ?? err}`);
     return json({ ok: false, error: String(err?.message ?? err) }, 500);
