@@ -1290,7 +1290,7 @@ async function handlePackDownload(replyToken, userId, st, pack) {
       submitNameFlow: { stage: "zh", packHash: hash, selected: pack.selected,
         main: pack.main, tab: pack.tab, createdAt: now, expiresAt: now + SUBMIT_FLOW_TTL_MS } }, st);
   await reply(replyToken,
-    "🎉 40 張都齊了！上架前先幫這組取正式名稱，阿布吉會優先排入上架排程、依序自動送審，你不用自己上架。\n\n請輸入中文正式名稱（1–40 字，例：阿布吉日常），英文名稱我會用 AI 自動翻譯代入，你確認時可修改。\n（不想上架打「取消」，zip 之後打「打包下載」再取）", "sticker");
+    "🎉 40 張都齊了！上架前先幫這組取正式名稱，阿布吉會優先排入上架排程、依序自動送審，你不用自己上架。\n\n請輸入中文正式名稱（1–40 字，例：阿布吉日常），英文名稱我會用 AI 自動翻譯代入，你確認時可修改。\n（不想上架打「取消」，zip 之後打「打包下載」再取）", false);
 }
 // 命名流程文字處理；回 true 表示已處理。選單指令/取消在更前面已清流程，不進這裡。
 async function handleSubmitNameText(replyToken, userId, rawText, originalText, cachedState, context) {
@@ -1318,7 +1318,7 @@ async function handleSubmitNameText(replyToken, userId, rawText, originalText, c
   if (cur.stage === "zh") {
     const zh = validateZhTitle(originalText);
     if (!zh) {
-      await reply(replyToken, "✏️ 中文名稱要 1–40 字、不能是選單指令或網址喔。請重新輸入中文正式名稱（例：阿布吉日常），或打「取消」：", "sticker");
+      await reply(replyToken, "✏️ 中文名稱要 1–40 字、不能是選單指令或網址喔。請重新輸入中文正式名稱（例：阿布吉日常），或打「取消」：", false);
       return true;
     }
     const enAi = cleanEnTitleCandidate(await translateStickerTitle(zh).catch(() => null));
@@ -1326,7 +1326,7 @@ async function handleSubmitNameText(replyToken, userId, rawText, originalText, c
       await setState(db, userId, st?.step || "idle",
         { ...(st?.data || {}), submitNameFlow: { ...cur, stage: "en", zhTitle: zh } }, st);
       await reply(replyToken,
-        `中文名稱「${zh}」收到 ✅\nAI 翻譯英文名這次沒成功，請你自己補英文正式名稱（1–40 字，英文字母/數字/空格，例：Abuji Daily）：`, "sticker");
+        `中文名稱「${zh}」收到 ✅\nAI 翻譯英文名這次沒成功，請你自己補英文正式名稱（1–40 字，英文字母/數字/空格，例：Abuji Daily）：`, false);
       return true;
     }
     await setState(db, userId, st?.step || "idle",
@@ -1337,7 +1337,7 @@ async function handleSubmitNameText(replyToken, userId, rawText, originalText, c
   if (cur.stage === "en") {
     const en = validateEnTitle(originalText);
     if (!en) {
-      await reply(replyToken, "✏️ 英文名稱要 1–40 字、只能英文字母數字空格與 ' - & . 且要含字母喔。請重新輸入英文正式名稱（例：Abuji Daily），或打「取消」：", "sticker");
+      await reply(replyToken, "✏️ 英文名稱要 1–40 字、只能英文字母數字空格與 ' - & . 且要含字母喔。請重新輸入英文正式名稱（例：Abuji Daily），或打「取消」：", false);
       return true;
     }
     await setState(db, userId, st?.step || "idle",
@@ -1350,7 +1350,7 @@ async function handleSubmitNameText(replyToken, userId, rawText, originalText, c
       await setState(db, userId, st?.step || "idle",
         { ...(st?.data || {}), submitNameFlow: { ...cur, stage: "en" } }, st);
       await reply(replyToken,
-        `✏️ 目前英文名「${cur.enTitle}」，請輸入新的英文正式名稱（1–40 字，英文字母/數字/空格與 ' - & .）：`, "sticker");
+        `✏️ 目前英文名「${cur.enTitle}」，請輸入新的英文正式名稱（1–40 字，英文字母/數字/空格與 ' - & .）：`, false);
       return true;
     }
     if (SUBMIT_DECLINE_TEXTS.includes(rawText)) {
