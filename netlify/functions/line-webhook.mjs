@@ -35,7 +35,8 @@ import {
 import {
   STYLES, ensureStickerUser, getState, setState, clearState,
   checkQuota, consumeQuota, generateStickers, storeStickerImage, signStickerImage, signStickerImages, scanStickerStorage, styleQuickReply, resolveStyleKey, styleLabel, styleFamilyOf,
-  GUIDED_STEPS, guidedQuickReply, buildSubject, buildPackZip,
+  GUIDED_STEPS, guidedQuickReply, buildSubject, buildPackZip, buildPackZipInfo,
+  packHashOf, validateZhTitle, validateEnTitle, cleanEnTitleCandidate, submitQueueFileName, writeSubmitQueue, notifyPabblySubmit,
   GEN_MODES, normalizeGenMode, genModeQuickReply,
   VIGNETTE_SCENE_LABELS, isVignetteScene, assertPhotoVignetteGeneration,
 } from "./lib/sticker.mjs";
@@ -43,7 +44,7 @@ import { findParking, parkingFlex } from "./lib/parking.mjs";
 import { findFood, foodFlex } from "./lib/food.mjs";
 import { findScenic, scenicFlex } from "./lib/scenic.mjs";
 import { findConvenience, convenienceFlex } from "./lib/convenience.mjs";
-import { askAi, transcribeAudio } from "./lib/ai.mjs";
+import { askAi, transcribeAudio, translateStickerTitle } from "./lib/ai.mjs";
 import { geocodeAddress, garbageReport } from "./lib/garbage.mjs";
 import { fetchBoxOfficeTop10, boxOfficeFlex, findCinemas, cinemaFlex, fetchHotMovies } from "./lib/movie.mjs";
 import { auctionReport, upcomingFlex, soldFlex, JUDICIAL_URL } from "./lib/foreclosure.mjs";
@@ -598,6 +599,7 @@ async function clearWaits(userId, keepZone) {
     const data = { ...(st.data || {}), locIntent: null, locIntentUntil: null,
       garbageAwait: false, garbageAwaitUntil: null, gachaAdminAwait: null,
       gachaAdminUntil: null, vipAwaitUntil: null, stockAwaitUntil: null };
+    delete data.submitNameFlow; // 選單指令/取消一律取消命名流程（已入列紀錄 submitQueue 保留）
     let step = st.step || "idle";
     if (keepZone !== "sticker" && GUIDED_WAIT_STEPS.includes(step)) {
       step = "idle";
@@ -1233,6 +1235,183 @@ async function reconcilePack(db, userId, rawPack, st = null, opts = {}) {
   return { pack, removed, rescued, verified: unverified === 0, unverified };
 }
 // [pack-reconcile:end]
+
+// ── 打包下載命名＋自動上架佇列（2026-12-30 洗歌定版：所有用戶開放）──
+// 滿 40＋主圖標籤合法時按「打包下載」先命名（中文→英文→同意確認），
+// 同意後優先進送審佇列依序送、約 3 天可上架（預估）；拒絕只給 zip。
+const SUBMIT_FLOW_TTL_MS = 30 * 60 * 1000;
+const SUBMIT_AGREE_TEXTS = ["✅同意自動上架", "同意自動上架"];
+const SUBMIT_DECLINE_TEXTS = ["❌先不要，只下載", "❌先不要只下載", "先不要，只下載", "先不要只下載", "只下載"];
+const SUBMIT_EDIT_EN_TEXTS = ["✏️修改英文名", "修改英文名"];
+function submitConfirmMessage(zhTitle, enTitle) {
+  return { type: "text",
+    text: `🚀 最後確認自動上架\n正式名稱：${zhTitle}／${enTitle}\n（英文名由 AI 翻譯代入，想改按「✏️ 修改英文名」）\n\n按下「✅ 同意自動上架」代表你同意：\n・由阿布吉以其 LINE Creators 帳號協助送審上架，上架帳號與收益歸阿布吉\n・照片為你本人或已取得使用同意\n・使用 AI 如實申報、最便宜價格 NT$42、審核通過自動開售\n・優先排入上架排程依序送審，約 3 天後可上架為預估（審核/退件時間不保證，退件會修正重送）\n・zip 照常可下載\n\n不想上架就按「❌ 先不要，只下載」。`,
+    quickReply: { items: [
+      { type: "action", action: { type: "message", label: "✅ 同意自動上架", text: "✅ 同意自動上架" } },
+      { type: "action", action: { type: "message", label: "✏️ 修改英文名", text: "✏️ 修改英文名" } },
+      { type: "action", action: { type: "message", label: "❌ 先不要，只下載", text: "❌ 先不要，只下載" } },
+    ] } };
+}
+function submitEtaText(queuedAt) {
+  const d = new Date(new Date(queuedAt).getTime() + 3 * 24 * 3600 * 1000);
+  const s = d.toLocaleDateString("zh-TW", { timeZone: "Asia/Taipei", month: "numeric", day: "numeric" });
+  return `約 3 天後（${s} 前後）可上架（預估，審核/退件時間不保證，退件會修正重送）`;
+}
+async function submitZipInfo(userId, st, pack) {
+  const cached = st?.data?.autoPack;
+  if (cached?.url && cached?.path && Date.now() < (cached.expiresAt || 0)
+      && JSON.stringify(cached.selected) === JSON.stringify(pack.selected)
+      && cached.main === pack.main && cached.tab === pack.tab)
+    return { url: cached.url, path: cached.path };
+  return buildPackZipInfo(userId, pack.selected, pack.main, pack.tab);
+}
+async function clearSubmitFlow(db, userId, st) {
+  const { submitNameFlow, ...rest } = st?.data || {};
+  await setState(db, userId, st?.step || "idle", rest, st);
+}
+// 「打包下載」滿 40 合法時入口：已入列回狀態＋zip；未入列進命名流程
+async function handlePackDownload(replyToken, userId, st, pack) {
+  const db = getClient();
+  const hash = await packHashOf(pack.selected, pack.main, pack.tab);
+  const queued = st?.data?.submitQueue?.[hash];
+  if (queued) {
+    let url = null;
+    if (queued.zipPath) url = await signStickerImage(queued.zipPath).catch(() => null);
+    if (!url) url = (await submitZipInfo(userId, st, pack)).url;
+    const dateStr = new Date(queued.queuedAt).toLocaleDateString("zh-TW",
+      { timeZone: "Asia/Taipei", month: "numeric", day: "numeric" });
+    await reply(replyToken,
+      `🚀 這組已優先排入自動上架佇列，不用重複命名喔！\n正式名稱：${queued.zhTitle}／${queued.enTitle}\n排入日期：${dateStr}，${submitEtaText(queued.queuedAt)}。\n\n下載 zip（7 天有效）：${url}`, "sticker");
+    return;
+  }
+  const now = Date.now();
+  await setState(db, userId, st?.step || "idle",
+    { ...(st?.data || {}), pack,
+      submitNameFlow: { stage: "zh", packHash: hash, selected: pack.selected,
+        main: pack.main, tab: pack.tab, createdAt: now, expiresAt: now + SUBMIT_FLOW_TTL_MS } }, st);
+  await reply(replyToken,
+    "🎉 40 張都齊了！上架前先幫這組取正式名稱，阿布吉會優先排入上架排程、依序自動送審，你不用自己上架。\n\n請輸入中文正式名稱（1–40 字，例：阿布吉日常），英文名稱我會用 AI 自動翻譯代入，你確認時可修改。\n（不想上架打「取消」，zip 之後打「打包下載」再取）", "sticker");
+}
+// 命名流程文字處理；回 true 表示已處理。選單指令/取消在更前面已清流程，不進這裡。
+async function handleSubmitNameText(replyToken, userId, rawText, originalText, cachedState, context) {
+  const flow = cachedState?.data?.submitNameFlow;
+  if (!flow) return false;
+  const db = getClient();
+  const st = await getState(db, userId);
+  const cur = st?.data?.submitNameFlow;
+  if (!cur) return false;
+  if (!cur.expiresAt || Date.now() > cur.expiresAt) {
+    await clearSubmitFlow(db, userId, st).catch(() => {});
+    await reply(replyToken, "⏰ 命名流程已過期（30 分鐘），這組沒有排入上架。請重新打「打包下載」再命名一次。", "sticker");
+    return true;
+  }
+  // pack 已變（順序/主圖/標籤不同）不入列，重新開始
+  const { pack } = await reconcilePack(db, userId,
+    st?.data?.pack || { selected: [], main: null, tab: null }, st, { rescue: false });
+  const curHash = pack.selected.length === 40 && pack.main && pack.tab
+    ? await packHashOf(pack.selected, pack.main, pack.tab) : null;
+  if (curHash !== cur.packHash) {
+    await clearSubmitFlow(db, userId, st).catch(() => {});
+    await reply(replyToken, "📦 打包區內容已變更，這組沒有排入上架。確認 40 張與主圖標籤後，請重新打「打包下載」命名。", "sticker");
+    return true;
+  }
+  if (cur.stage === "zh") {
+    const zh = validateZhTitle(originalText);
+    if (!zh) {
+      await reply(replyToken, "✏️ 中文名稱要 1–40 字、不能是選單指令或網址喔。請重新輸入中文正式名稱（例：阿布吉日常），或打「取消」：", "sticker");
+      return true;
+    }
+    const enAi = cleanEnTitleCandidate(await translateStickerTitle(zh).catch(() => null));
+    if (!enAi) {
+      await setState(db, userId, st?.step || "idle",
+        { ...(st?.data || {}), submitNameFlow: { ...cur, stage: "en", zhTitle: zh } }, st);
+      await reply(replyToken,
+        `中文名稱「${zh}」收到 ✅\nAI 翻譯英文名這次沒成功，請你自己補英文正式名稱（1–40 字，英文字母/數字/空格，例：Abuji Daily）：`, "sticker");
+      return true;
+    }
+    await setState(db, userId, st?.step || "idle",
+      { ...(st?.data || {}), submitNameFlow: { ...cur, stage: "confirm", zhTitle: zh, enTitle: enAi } }, st);
+    await replyMessages(replyToken, [submitConfirmMessage(zh, enAi)], false);
+    return true;
+  }
+  if (cur.stage === "en") {
+    const en = validateEnTitle(originalText);
+    if (!en) {
+      await reply(replyToken, "✏️ 英文名稱要 1–40 字、只能英文字母數字空格與 ' - & . 且要含字母喔。請重新輸入英文正式名稱（例：Abuji Daily），或打「取消」：", "sticker");
+      return true;
+    }
+    await setState(db, userId, st?.step || "idle",
+      { ...(st?.data || {}), submitNameFlow: { ...cur, stage: "confirm", enTitle: en } }, st);
+    await replyMessages(replyToken, [submitConfirmMessage(cur.zhTitle, en)], false);
+    return true;
+  }
+  if (cur.stage === "confirm") {
+    if (SUBMIT_EDIT_EN_TEXTS.includes(rawText)) {
+      await setState(db, userId, st?.step || "idle",
+        { ...(st?.data || {}), submitNameFlow: { ...cur, stage: "en" } }, st);
+      await reply(replyToken,
+        `✏️ 目前英文名「${cur.enTitle}」，請輸入新的英文正式名稱（1–40 字，英文字母/數字/空格與 ' - & .）：`, "sticker");
+      return true;
+    }
+    if (SUBMIT_DECLINE_TEXTS.includes(rawText)) {
+      await clearSubmitFlow(db, userId, st).catch(() => {});
+      try {
+        const { url } = await submitZipInfo(userId, st, pack);
+        await reply(replyToken,
+          `📦 好，這組先不上架。下載 zip（7 天有效）：${url}\n\n之後想自動上架，再打「打包下載」命名同意即可，阿布吉會優先排入上架排程。`, "sticker");
+      } catch (err) {
+        console.error("pack failed", err.message);
+        await reply(replyToken, "📦 打包失敗，請稍後再打「打包下載」試一次。", "sticker");
+      }
+      return true;
+    }
+    if (!SUBMIT_AGREE_TEXTS.includes(rawText)) {
+      await replyMessages(replyToken, [submitConfirmMessage(cur.zhTitle, cur.enTitle)], false);
+      return true;
+    }
+    // 同意：重送/連點先查已入列紀錄，不重複入列
+    const already = st?.data?.submitQueue?.[cur.packHash];
+    if (already) {
+      await clearSubmitFlow(db, userId, st).catch(() => {});
+      await handlePackDownload(replyToken, userId, { ...st, data: { ...(st?.data || {}), submitNameFlow: undefined } }, pack);
+      return true;
+    }
+    let zip;
+    try { zip = await submitZipInfo(userId, st, pack); }
+    catch (err) {
+      console.error("pack failed", err.message);
+      await reply(replyToken, "📦 打包失敗，這組還沒排入上架。請再按一次「✅ 同意自動上架」重試，或打「取消」。", "sticker");
+      return true;
+    }
+    const queuedAt = new Date().toISOString();
+    const record = { zhTitle: cur.zhTitle, enTitle: cur.enTitle, lineUserId: userId,
+      selected: pack.selected, main: pack.main, tab: pack.tab, zipPath: zip.path,
+      queuedAt, status: "queued", priority: "pack40-auto", priceTwd: 42, aiDeclared: true };
+    const fileName = submitQueueFileName(cur.createdAt, cur.packHash);
+    try {
+      await writeSubmitQueue(record, fileName);
+    } catch (err) {
+      console.error("submit queue write failed", err.message);
+      await clearSubmitFlow(db, userId, st).catch(() => {});
+      await reply(replyToken,
+        `📦 zip 已打包好，但上架佇列寫入失敗，這組還沒有排入上架。\n下載 zip（7 天有效）：${zip.url}\n\n請稍後再打「打包下載」重新命名排上架。`, "sticker");
+      return true;
+    }
+    const prevQueue = st?.data?.submitQueue || {};
+    const entries = Object.entries({ ...prevQueue,
+      [cur.packHash]: { zhTitle: cur.zhTitle, enTitle: cur.enTitle, queuedAt, file: fileName, zipPath: zip.path } })
+      .sort((a, b) => String(a[1].queuedAt).localeCompare(String(b[1].queuedAt))).slice(-20);
+    const { submitNameFlow, ...rest } = st?.data || {};
+    await setState(db, userId, st?.step || "idle",
+      { ...rest, submitQueue: Object.fromEntries(entries) }, st);
+    const notify = notifyPabblySubmit(record).catch(() => false);
+    if (context && typeof context.waitUntil === "function") context.waitUntil(notify);
+    await reply(replyToken,
+      `🚀 已優先排入自動上架佇列！\n正式名稱：${cur.zhTitle}／${cur.enTitle}\n阿布吉會依序自動送審，你不用自己上架，${submitEtaText(queuedAt)}。\n\n下載 zip（7 天有效）：${zip.url}`, "sticker");
+    return true;
+  }
+  return false;
+}
 
 // 打包輕量回應：移除/排序後只回確認+數量+Quick Reply，不重送整列 Flex、不重簽全部圖。
 // 舊預覽卡還在聊天裡，移除鈕帶 path、排序鈕帶 path，可直接連續點下一張。
@@ -2293,9 +2472,13 @@ export default async (req, context) => {
         }
         // 取消：清掉所有等待狀態，不當成密碼/住址/自訂輸入
         if (isCancelText(rawText) && userId) {
+          let wasNaming = false;
+          try { wasNaming = !!(await getState(getClient(), userId))?.data?.submitNameFlow; } catch {}
           try { await clearWaits(userId, null); }
           catch (e) { console.error("cancel clear waits failed", e.message); }
-          await reply(event.replyToken, "好的，已取消目前的操作。需要什麼再點下方按鈕，或直接打字問我喔！", true);
+          await reply(event.replyToken, wasNaming
+            ? "好的，已取消命名，這組沒有排入上架。之後想自動上架，再打「打包下載」命名同意即可。"
+            : "好的，已取消目前的操作。需要什麼再點下方按鈕，或直接打字問我喔！", wasNaming ? "sticker" : true);
           return;
         }
         // 分享好友：給加好友連結 + 一鍵分享
@@ -2473,6 +2656,13 @@ export default async (req, context) => {
         const passwordWaiting = !!userId && (isAwaitingAdmin(cachedUser) || isAwaiting(cachedUser)
           || !!cachedState?.data?.gachaAdminAwait
           || (cachedState?.data?.vipAwaitUntil || 0) > Date.now());
+        // 打包命名流程優先於貼圖引導自訂輸入（密碼等待除外，上面已優先）
+        if (userId && !isMenuCommand && !passwordWaiting && cachedState?.data?.submitNameFlow) {
+          try {
+            if (await handleSubmitNameText(event.replyToken, userId, rawText,
+                event.message.text.trim(), cachedState, context)) return;
+          } catch (err) { await replyGateError(event.replyToken, userId, err); return; }
+        }
         if (userId && !isMenuCommand && !passwordWaiting && cachedState
             && ["guided","awaiting_custom","awaiting_photo","awaiting_style","awaiting_photo_style"].includes(cachedState.step)) {
           try {
@@ -2708,13 +2898,7 @@ export default async (req, context) => {
               await handlePackPreview(event.replyToken, userId, !pack.main ? "main" : "tab", pack);
             } else {
               try {
-                const cached = st?.data?.autoPack;
-                const url = (cached?.url && Date.now() < (cached.expiresAt || 0)
-                  && JSON.stringify(cached.selected) === JSON.stringify(pack.selected)
-                  && cached.main === pack.main && cached.tab === pack.tab)
-                  ? cached.url : await buildPackZip(userId, pack.selected, pack.main, pack.tab);
-                await reply(event.replyToken,
-                  `📦 打包完成！40 張貼圖（370×320）＋ main.png 主圖（240×240）＋ tab.png 標籤圖（96×74），全部 PNG 去背 1MB 以下，可直接上傳 LINE Creators Market。\n下載 zip（7 天有效）：${url}\n\n不會自行下載/上架嗎？把這個網址傳給 LINE ID: johnyarcher，由 johnyarcher 協助上架，之後就能在 LINE Store 購買自己做的貼圖～`, "sticker");
+                await handlePackDownload(event.replyToken, userId, st, pack);
               } catch (err) {
                 console.error("pack failed", err.message);
                 await reply(event.replyToken, "📦 打包失敗，請稍後再輸入「打包下載」試一次。", "sticker");
@@ -2941,7 +3125,7 @@ export default async (req, context) => {
             else {
               const url = await buildPackZip(uidN, packN.selected, packN.main, packN.tab);
               await reply(event.replyToken,
-                `📦 打包完成！40 張貼圖＋ main.png 主圖＋ tab.png 標籤圖，可直接上傳 LINE Creators Market。\n下載 zip（7 天有效）：${url}\n\n不會自行下載/上架嗎？把這個網址傳給 LINE ID: johnyarcher，由 johnyarcher 協助上架，之後就能在 LINE Store 購買自己做的貼圖～`, "sticker");
+                `📦 打包完成！40 張貼圖＋ main.png 主圖＋ tab.png 標籤圖，可直接上傳 LINE Creators Market。\n下載 zip（7 天有效）：${url}\n\n想自動上架不用自己來：打「打包下載」寫下正式名稱並同意，阿布吉就會優先排入上架排程依序送審，約 3 天後可上架（預估）。`, "sticker");
             }
           } catch (err) {
             console.error("packnext failed", err.message);
@@ -3376,7 +3560,7 @@ export default async (req, context) => {
             try {
               const url = await buildPackZip(event.source?.userId || "", pack.selected, pack.main, pack.tab);
               await reply(event.replyToken,
-                `🏷️ 標籤圖確定！主圖＋標籤＋40 張都齊了，已自動打包完成 📦\n40 張貼圖（370×320）＋ main.png 主圖（240×240）＋ tab.png 標籤圖（96×74），全部 PNG 去背 1MB 以下，可直接上傳 LINE Creators Market 申請自製貼圖。\n下載 zip（7 天有效）：${url}\n\n不會自行下載/上架嗎？把這個網址傳給 LINE ID: johnyarcher，由 johnyarcher 協助上架，之後就能在 LINE Store 購買自己做的貼圖～`, "sticker");
+                `🏷️ 標籤圖確定！主圖＋標籤＋40 張都齊了，已自動打包完成 📦\n40 張貼圖（370×320）＋ main.png 主圖（240×240）＋ tab.png 標籤圖（96×74），全部 PNG 去背 1MB 以下，可直接上傳 LINE Creators Market 申請自製貼圖。\n下載 zip（7 天有效）：${url}\n\n想自動上架不用自己來：打「打包下載」寫下正式名稱並同意，阿布吉就會優先排入上架排程依序送審，約 3 天後可上架（預估）。`, "sticker");
             } catch (err) {
               console.error("auto pack failed", err.message);
               await reply(event.replyToken, "🏷️ 標籤圖確定！但自動打包失敗，請點「📦 打包區」再試一次。", "sticker");

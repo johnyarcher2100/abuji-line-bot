@@ -340,7 +340,7 @@ export async function getState(db, userId) {
 // 否則刪掉的貼圖會整批復活（2026-12-20 實測 bug：setState 只保留 pack/photos/garbage）。
 // data 沒帶的保留欄位一律從 prev 補回；data 帶了舊 trash（併發/舊卡 spread）則與最新 trash 取聯集，
 // 只有清舊回收區/入選清原圖才帶 __trashReplace:true。
-const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack", "recentMemeTexts", "memeCycle", "recentPoseIds", "recentCellFingerprints", "stockWatch", "seenEventIds", "seenGlobalIds", "lastGen", "authGuard", "gachaDonatedSources", "pendingPhotoPath", "autoPack", "autoPackProgress"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
+const PRESERVE_KEYS = ["pack", "photos", "garbage", "trash", "batchDel", "batchPack", "recentMemeTexts", "memeCycle", "recentPoseIds", "recentCellFingerprints", "stockWatch", "seenEventIds", "seenGlobalIds", "lastGen", "authGuard", "gachaDonatedSources", "pendingPhotoPath", "autoPack", "autoPackProgress", "submitNameFlow", "submitQueue"]; // trash 只為清舊版回收區留存，新刪除一律真刪不進 trash
 // 2026-12-26 洗歌截圖：選完風格倒退問主角、裝扮步判過期。真因是舊快照整列覆蓋，
 // setState 無版本檢查。修法：同 flowId 單調性閘門（拒絕 step 倒退/subject 遺失，
 // 明確 __restart/__allowSubjectClear 除外）＋ updated_at CAS，衝突重讀合併重試。
@@ -2404,7 +2404,7 @@ export function makeZip(files) { // files: [{name, data:Buffer}] store 模式
   end.writeUInt32LE(offset, 16);
   return Buffer.concat([...chunks, cenBuf, end]);
 }
-export async function buildPackZip(userId, selected, mainPath, tabPath) {
+export async function buildPackZipInfo(userId, selected, mainPath, tabPath) {
   // 打包閘門：剛好 40 張、主圖/標籤必須在清單內、路徑必須是自己的打包/原圖路徑
   if (!Array.isArray(selected) || selected.length !== 40)
     throw new Error(`pack zip requires exactly 40 stickers, got ${selected?.length ?? 0}`);
@@ -2451,5 +2451,100 @@ export async function buildPackZip(userId, selected, mainPath, tabPath) {
   if (!sign.ok) throw new Error(`zip sign failed ${sign.status}`);
   const signed = (await sign.json()).signedURL;
   if (!signed) throw new Error("zip sign failed: empty signedURL");
-  return signed.startsWith("http") ? signed : `${base}/storage/v1${signed}`;
+  return { url: signed.startsWith("http") ? signed : `${base}/storage/v1${signed}`, path };
+}
+export async function buildPackZip(userId, selected, mainPath, tabPath) {
+  return (await buildPackZipInfo(userId, selected, mainPath, tabPath)).url;
+}
+
+// ── 自動上架佇列（2026-12-30 洗歌定版：所有用戶開放）──
+// 打包下載命名＋同意後，佇列 JSON 寫進 sticker-images bucket 的 submit-queue/，
+// 不新增 SQL/付費服務；球球排程經 submit-queue 管理端點讀取依序送審。
+export async function packHashOf(selected, main, tab) {
+  const raw = JSON.stringify({ selected, main, tab });
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+const SUBMIT_NAME_BLOCKED = new Set(["功能", "選單", "做貼圖", "貼圖", "貼圖大亨", "我的貼圖",
+  "打包", "打包區", "打包下載", "打包狀態", "貼圖教學", "教學", "取消", "取消了", "不用了",
+  "不要了", "算了", "先不用", "先不要", "同意自動上架", "✅同意自動上架", "❌先不要，只下載",
+  "扭蛋機", "扭蛋", "管理者", "coupon", "貴賓", "分享好友"]);
+export function validateZhTitle(raw) {
+  const t = String(raw || "").trim().replace(/\s+/g, " ");
+  if (!t || [...t].length > 40) return null;
+  if (/[\r\n<>]/.test(t)) return null;
+  if (SUBMIT_NAME_BLOCKED.has(t.replace(/\s+/g, ""))) return null;
+  if (/https?:|www\.|\.(com|net|org|tw|me|io)\b/i.test(t)) return null; // URL 不可當名稱
+  if (!/[\p{L}\p{N}]/u.test(t)) return null; // 純符號不行
+  return t;
+}
+export function validateEnTitle(raw) {
+  const t = String(raw || "").trim().replace(/\s+/g, " ");
+  if (!t || [...t].length > 40) return null;
+  if (!/^[A-Za-z0-9 '&.-]+$/.test(t) || !/[A-Za-z]/.test(t)) return null;
+  return t;
+}
+// AI 翻譯結果清理：去 think/引號/標籤前綴/多行說明，只取第一行候選再嚴格驗證；
+// 不合法回 null（呼叫端明示請用戶手動補，不默默亂填）
+export function cleanEnTitleCandidate(raw) {
+  let t = String(raw || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+  if (!t) return null;
+  t = t.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)[0] || "";
+  t = t.replace(/^(english\s*)?(title|translation)\s*[:：]\s*/i, "");
+  t = t.replace(/^["'“”‘’「『]+|["'“”‘’」』]+$/g, "").trim();
+  t = t.replace(/\.+$/, "").trim();
+  const valid = validateEnTitle(t);
+  if (!valid) return null;
+  // 全小寫/全大寫時轉 Title Case；已有大小寫混排保留原樣
+  if (valid === valid.toLowerCase() || valid === valid.toUpperCase())
+    return valid.toLowerCase().replace(/(^|[\s'-])([a-z])/g, (_, p, c) => p + c.toUpperCase());
+  return valid;
+}
+function supabaseStorageBase() {
+  const base = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const headers = key.startsWith("sb_") ? { apikey: key } : { apikey: key, Authorization: `Bearer ${key}` };
+  return { base, headers };
+}
+// 佇列檔名由命名流程建立時間＋packHash 決定：webhook 重送/連點同意重算出同一檔名，
+// x-upsert:false 讓第二次寫入 409，視為已入列，不重複排。
+export function submitQueueFileName(flowCreatedAt, packHash) {
+  const iso = new Date(flowCreatedAt).toISOString().replace(/[:.]/g, "-");
+  return `submit-queue/${iso}-${String(packHash).slice(0, 12)}.json`;
+}
+export async function writeSubmitQueue(record, fileName, fetchImpl = fetch) {
+  const { base, headers } = supabaseStorageBase();
+  const res = await fetchImpl(`${base}/storage/v1/object/sticker-images/${fileName}`, {
+    signal: AbortSignal.timeout(10000),
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json", "x-upsert": "false" },
+    body: JSON.stringify(record),
+  });
+  if (res.ok) return { file: fileName, existed: false };
+  if (res.status === 409) return { file: fileName, existed: true };
+  throw new Error(`submit queue write failed ${res.status}`);
+}
+// Pabbly 上架通知：env 未設跳過；短 timeout、失敗只 log，絕不擋入列流程（比照扭蛋通知）
+export async function notifyPabblySubmit(record, fetchImpl = fetch) {
+  const url = (process.env.PABBLY_SUBMIT_WEBHOOK_URL || "").trim();
+  if (!url) return false;
+  try {
+    const res = await fetchImpl(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        time: new Date().toLocaleString("sv-SE", { timeZone: "Asia/Taipei" }),
+        event: "submit_queued",
+        zhTitle: record.zhTitle, enTitle: record.enTitle,
+        queuedAt: record.queuedAt, priority: record.priority,
+        priceTwd: record.priceTwd,
+      }),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) { console.error("[submit] pabbly notify failed", res.status); return false; }
+    return true;
+  } catch (e) {
+    console.error("[submit] pabbly notify failed", e?.message || e);
+    return false;
+  }
 }

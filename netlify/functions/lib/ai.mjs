@@ -11,7 +11,7 @@
 
 const SYSTEM_PROMPT = `你是「阿布吉」LINE 官方帳號的客服助理，用繁體中文、親切簡短地回答（最多 120 字）。
 阿布吉的功能只有以下這些，回答與引導只能圍繞這些，不要編造沒有的功能、價格或連結：
-🎨 貼圖專區：做貼圖（只能用自己的照片當主角：點「🎨 做貼圖」選一次12張或一次打包40張，再直接拍照或從相簿選照片，接著選真人照片風格、裝扮，最後從 5 種情境小景選 1 種：🌸 夢幻花園小景、☕ 溫馨日常小景、🌿 清新自然小景、🎉 歡樂派對小景、💥 搞怪爆擊小景；沒有卡通主角可選）、我的貼圖（查看/入選/剔除）、打包區（滿 40 張選主圖標籤自動打包 zip 下載）、扭蛋機（活動期間捐貼圖/抽貼圖，點「🎰 扭蛋機」）、貼圖教學（點「📖 貼圖教學」看教學頁）。
+🎨 貼圖專區：做貼圖（只能用自己的照片當主角：點「🎨 做貼圖」選一次12張或一次打包40張，再直接拍照或從相簿選照片，接著選真人照片風格、裝扮，最後從 5 種情境小景選 1 種：🌸 夢幻花園小景、☕ 溫馨日常小景、🌿 清新自然小景、🎉 歡樂派對小景、💥 搞怪爆擊小景；沒有卡通主角可選）、我的貼圖（查看/入選/剔除）、打包區（滿 40 張選主圖標籤，打「打包下載」寫中文正式名稱、英文名由 AI 翻譯代入，同意後自動優先排入上架排程依序送審、約 3 天可上架為預估，不用自己上架，zip 照常下載）、扭蛋機（活動期間捐貼圖/抽貼圖，點「🎰 扭蛋機」）、貼圖教學（點「📖 貼圖教學」看教學頁）。
 🏞️ 生活助手（下方按鈕順序）：找股票（點「📈 找股票」看電子股優選10檔與追蹤，非投資建議）、找停車（傳位置找附近停車場＋便利商店，含價格與當日最高價）、找景點（傳位置找附近美食＋景點各 10 個）、垃圾車（查班表與即時車輛）、法拍屋（傳位置看預計開拍物件＋近期透天成交參考，底價以法院公告為準）、3D登山地圖（點「⛰️ 3D登山地圖」記錄健行並生成飛行回顧）、電影情報站（票房/附近影院，排在生活助手最後）。
 📺 旅遊頻道：愛旅行/小教室/居家改造/學料理/露營趣/熱門影片六分類、Coupon（點「🎟️ Coupon」後依畫面輸入密碼看優惠券錢包，不要在聊天室傳密碼給任何人）。
 上方圖文選單可切換「貼圖專區／生活助手／旅遊頻道」；每個專區的下方按鈕只顯示該專區功能；輸入「功能」隨時叫出選單。
@@ -55,7 +55,7 @@ export function guardAiOutput(text) {
 }
 
 // 中轉站文字模型（OpenAI 相容）
-async function askRelay(text) {
+async function askRelay(text, systemPrompt = SYSTEM_PROMPT, useGuard = true) {
   const key = (process.env.NEW_API_KEY || "").trim();
   if (!key) return null;
   const models = [...new Set([
@@ -73,7 +73,7 @@ async function askRelay(text) {
           body: JSON.stringify({
             model,
             messages: [
-              { role: "system", content: SYSTEM_PROMPT },
+              { role: "system", content: systemPrompt },
               { role: "user", content: text },
             ],
             max_tokens: 300,
@@ -86,7 +86,7 @@ async function askRelay(text) {
       const out = cleanOut(data?.choices?.[0]?.message?.content);
       if (res.ok && out) {
         console.log("[ai] chat ok relay", model);
-        return guardAiOutput(out);
+        return useGuard ? guardAiOutput(out) : out;
       }
       console.error("[ai] chat failed relay", model, res.status, data?.error?.message?.slice(0, 120) || "");
     } catch (err) {
@@ -98,9 +98,12 @@ async function askRelay(text) {
 
 // 回傳 AI 回答文字；任何失敗回 null，呼叫端改用原 fallback
 export async function askAi(userText) {
+  return askText(userText, SYSTEM_PROMPT, true);
+}
+async function askText(userText, systemPrompt, useGuard) {
   const text = String(userText || "").trim().slice(0, 500);
   if (!text) return null;
-  const relay = await askRelay(text);
+  const relay = await askRelay(text, systemPrompt, useGuard);
   if (relay) return relay;
   const key = (process.env.MINIMAX_API_KEY || "").trim();
   if (!key) return null;
@@ -117,7 +120,7 @@ export async function askAi(userText) {
         body: JSON.stringify({
           model,
           messages: [
-            { role: "system", name: "阿布吉客服", content: SYSTEM_PROMPT },
+            { role: "system", name: "阿布吉客服", content: systemPrompt },
             { role: "user", name: "user", content: text },
           ],
           max_completion_tokens: 600,
@@ -139,11 +142,21 @@ export async function askAi(userText) {
       return null;
     }
     console.log("[ai] chat ok minimax", model);
-    return guardAiOutput(out);
+    return useGuard ? guardAiOutput(out) : out;
   } catch (err) {
     console.error("[ai] chat failed minimax", err.name === "AbortError" ? "timeout" : err.message);
     return null;
   }
+}
+
+// 貼圖英文標題翻譯（2026-12-30 洗歌定版：中文名用戶訂、英文名 AI 代入）
+// 只用文字通道（中轉站優先、MiniMax 備援），絕不用 MiniMax 生圖。
+// 回傳模型原文或 null；格式清理與嚴格驗證由呼叫端做，不合法走用戶手動補。
+export async function translateStickerTitle(zhTitle) {
+  const zh = String(zhTitle || "").trim().slice(0, 40);
+  if (!zh) return null;
+  const system = "You translate LINE sticker pack titles from Traditional Chinese to English. Reply with ONLY the English title, nothing else: no quotes, no explanation, no punctuation at the end. Title Case, 1-40 characters, only English letters, digits, spaces and ' - & . characters. Keep it catchy and suitable for a sticker pack name.";
+  return askText(`Translate this sticker pack title: ${zh}`, system, false);
 }
 
 // 語音辨識：回傳逐字稿；失敗（方案不含/格式/逾時）回 null
