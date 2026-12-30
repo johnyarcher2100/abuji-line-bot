@@ -29,12 +29,17 @@
 //    動作表情由貼圖文字與角色需求決定；裝飾不遮擋臉部/身體/手勢/文字；
 //    真人照片、照片卡通化與 AI 原創卡通共用同一套場景規則；每張裝飾依文字
 //    情緒適度調整但不改變人物設定；自訂場景只能增加周圍裝飾。
-// 12) 情境小景模式（2026-12-27 P1 洗歌同意）：場景步可切換「🌄 情境小景模式」，
-//    每格一座水彩 vignette 小場景、四周留白、邊緣水彩暈開不規則形狀；
-//    預設仍是純白貼圖模式（現況不變）。狀態欄位 sceneMode=white|vignette，
-//    舊狀態/舊卡無此欄位一律預設 white 不卡死；未知值生成閘門停止不降級。
-//    去背 vignette 版 flood-fill 只吃外圍純白（門檻更嚴），保留小景輪廓
-//    當貼圖輪廓、角色與小景內部白色不挖。
+// 12) 情境小景模式（2026-12-27 P1 洗歌同意）：每格一座水彩 vignette 小場景、
+//    四周留白、邊緣水彩暈開不規則形狀；去背 vignette 版 flood-fill 只吃
+//    外圍純白（門檻更嚴），保留小景輪廓當貼圖輪廓、角色與小景內部白色不挖。
+// 13) 照片-only＋5 小景（2026-12-30 洗歌定版，取代第 9/11 條的選項面）：
+//    主角只能用照片（拍照/相簿/最近 5 張），固定主角與自訂主角全部消失；
+//    照片後只出 9 種真人照片風格，再裝扮，場景只有情境小景恰好 5 種
+//    （夢幻花園/溫馨日常/清新自然/歡樂派對/搞怪爆擊），無純白切換、
+//    無純白背景、無自訂場景、無舊 8 種。sceneMode 新流程強制 vignette；
+//    生成前與 background 端都 assert 有照片＋真人風格＋場景屬於 5 種之一，
+//    缺任一停止請重來，不降級不轉換。舊卡點固定主角/卡通風格/舊場景
+//    一律拒絕並導回照片步驟、真人風格或 5 小景重問，絕不生成。
 
 // 場景強制規則：真人照片、照片卡通化人物與 AI 原創卡通人物共用同一套，
 // 整組與單張 prompt 都必須帶入（見 generateStickerSheet / generateStickers）。
@@ -43,7 +48,7 @@ export const SCENE_RULES = "SCENE RULES (mandatory, identical for every characte
 // （例：暖心療癒場景的咖啡杯只能是周圍小裝飾，不能變成主角捧著的東西，除非梗字本身是咖啡）。
 // 情境小景模式規則（P1）：與 SCENE_RULES 二選一，依 sceneMode 帶入整組/單張 prompt。
 // 文字刻意避開照片 prompt 審計禁字（零動物字眼、無媒材洩漏字），真人/卡通共用。
-export const VIGNETTE_SCENE_RULES = "VIGNETTE SCENE RULES (mandatory, identical for every character): each sticker sits inside its own small watercolor vignette scene island centered in its cell, surrounded on all four sides by generous empty pure white #FFFFFF margin (at least about one fifth of the cell width on every side); the vignette never touches any cell edge and never merges with a neighboring cell, leaving clean white gutters between cells for cropping. The vignette edge is an irregular organic shape where soft watercolor washes bleed and feather out into the white, with visible watercolor granulation and soft color pooling near the edge; there is no rectangular frame, no straight border line and no hard cropped rectangle anywhere. Inside the vignette is one small coherent setting that fits the selected scene atmosphere and that sticker's text emotion: a simple ground or floor wash, a soft sky or backdrop wash, and two to four small setting elements around the character. The character stays the clear main subject inside the vignette, larger than every setting element. The vignette setting never decides the facial expression, body action, pose or gesture; expression, action and emotion come only from the assigned sticker text and the character requirements. Setting elements stay around the character and never cover the face, body, gestures or sticker text. The sticker text sits inside the vignette area in very large bold letters and never covers the face. Adapt each sticker's small setting moderately to its text and emotion without changing the character design. A custom scene only changes the small setting inside the vignette and must keep the white margin, the irregular bleeding watercolor edge and the character as the sole main subject.";
+export const VIGNETTE_SCENE_RULES = "VIGNETTE SCENE RULES (mandatory, identical for every character): each sticker sits inside its own small watercolor vignette scene island centered in its cell, surrounded on all four sides by generous empty pure white #FFFFFF margin (at least about one fifth of the cell width on every side); the vignette never touches any cell edge and never merges with a neighboring cell, leaving clean white gutters between cells for cropping. The vignette edge is an irregular organic shape where soft watercolor washes bleed and feather out into the white, with visible watercolor granulation and soft color pooling near the edge; there is no rectangular frame, no straight border line and no hard cropped rectangle anywhere. Inside the vignette is one small coherent setting that fits the selected scene atmosphere and that sticker's text emotion: a simple ground or floor wash, a soft sky or backdrop wash, and two to four small setting elements around the character. The character stays the clear main subject inside the vignette, larger than every setting element. The vignette setting never decides the facial expression, body action, pose or gesture; expression, action and emotion come only from the assigned sticker text and the character requirements. Setting elements stay around the character and never cover the face, body, gestures or sticker text. The sticker text sits inside the vignette area in very large bold letters and never covers the face. Adapt each sticker's small setting moderately to its text and emotion without changing the character design. The selected vignette scene keeps the white margin, the irregular bleeding watercolor edge and the character as the sole main subject.";
 export const SCENE_MODES = {
   white: { label: "🤍 純白貼圖模式" },
   vignette: { label: "🌄 情境小景模式" },
@@ -142,14 +147,11 @@ export function styleFamilyOf(style) {
 // 照片主角遇到舊版/卡通 key 必須回真人風格選單重選，不轉換。
 export function assertStyleForMode(style, photoUrl) {
   const fam = styleFamilyOf(style);
-  if (photoUrl) {
-    if (fam !== "photo") throw new Error(`照片主角風格不符（${style || "缺失"} 不是真人專屬風格），已停止生成，請重新選真人照片風格`);
-    return style;
-  }
-  if (fam === "photo") throw new Error(`真人照片風格缺少參考照片（${style}），已停止生成以免生出卡通主角`);
-  if (fam === "cartoon") return style;
-  if (fam === "legacy") return resolveStyleKey(style, false);
-  throw new Error(`風格遺失或未知（${style || "缺失"}），已停止生成，請重新選風格`);
+  if (!photoUrl)
+    throw new Error("做貼圖只能用照片當主角，缺少參考照片，已停止生成，請重新拍照或從相簿選照片");
+  if (fam !== "photo")
+    throw new Error(`照片主角風格不符（${style || "缺失"} 不是真人專屬風格），已停止生成，請重新選真人照片風格`);
+  return style;
 }
 export function assertSubjectPresent(subject) {
   const t = String(subject || "").trim();
@@ -716,8 +718,9 @@ async function relayEditImage(base, apiKey, prompt, size, photoUrl, fetchImpl) {
   return parseImageResponse(res, { expectReference: true });
 }
 
-export async function generateStickers({ style, subject, photoUrl = null, sceneMode = null, fetchImpl = fetch }) {
-  const mode = assertSceneMode(sceneMode);
+export async function generateStickers({ style, subject, photoUrl = null, scene = null, sceneMode = null, fetchImpl = fetch }) {
+  assertPhotoVignetteGeneration({ photoUrl, style, scene, sceneMode });
+  const mode = "vignette";
   assertSubjectPresent(subject);
   let companion = null;
   if (photoUrl) subject = photoSafeSubject(subject);
@@ -852,9 +855,10 @@ export async function storeStickerImage(url, path, raw = false, fetchImpl = fetc
   return signed.startsWith("http") ? signed : `${base}/storage/v1${signed}`;
 }
 
-export function styleQuickReply(isPhoto = false, flowId = null) {
+export function styleQuickReply(isPhoto = true, flowId = null) {
+  // 2026-12-30 照片-only：任何 picker 都只出真人照片風格，卡通風格永不顯示
   return {
-    items: Object.entries(isPhoto ? PHOTO_STYLES : CARTOON_STYLES).map(([key, s]) => ({
+    items: Object.entries(PHOTO_STYLES).map(([key, s]) => ({
       type: "action",
       action: { type: "postback", label: s.label,
         data: `sticker:style:${key}${flowId ? `:${flowId}` : ""}`, displayText: s.label },
@@ -862,34 +866,55 @@ export function styleQuickReply(isPhoto = false, flowId = null) {
   };
 }
 
-// ── 引導式選擇（少打字）：主角 → 裝扮 → 場景 ──
+// ── 引導式選擇（2026-12-30 照片-only）：照片 → 真人風格 → 裝扮 → 5 小景 ──
+// step 0 是照片步驟（拍照/相簿/最近 5 張），沒有主角清單、沒有自訂主角；
+// step 2 場景恰好 5 種情境小景，沒有純白切換、沒有自訂場景。
+export const VIGNETTE_SCENE_LABELS = [
+  "🌸 夢幻花園小景", "☕ 溫馨日常小景", "🌿 清新自然小景",
+  "🎉 歡樂派對小景", "💥 搞怪爆擊小景",
+];
+export function isVignetteScene(scene) {
+  return VIGNETTE_SCENE_LABELS.includes(String(scene || ""));
+}
+// 生成閘門（webhook 與 background 共用）：有照片＋真人風格＋5 小景之一＋
+// sceneMode=vignette，缺任一 throw 停止，絕不降級、絕不轉換成舊選項。
+export function assertPhotoVignetteGeneration({ photoUrl = null, style = null, scene = null, sceneMode = null } = {}) {
+  if (!photoUrl)
+    throw new Error("做貼圖只能用照片當主角，缺少參考照片，已停止生成，請重新拍照或從相簿選照片");
+  assertStyleForMode(style, photoUrl);
+  if (!isVignetteScene(scene))
+    throw new Error(`場景不是 5 種情境小景之一（${scene || "缺失"}），已停止生成，請重新選情境小景`);
+  if (sceneMode !== "vignette")
+    throw new Error(`場景模式不是情境小景（${sceneMode || "缺失"}），已停止生成，請重新選情境小景`);
+  return { style, scene, sceneMode };
+}
 export const GUIDED_STEPS = [
-  { key: "subject", question: "選一個主角（也可以自己打字輸入）：",
-    options: ["📸 用照片當主角", "暴走小恐龍・升級版", "傲嬌喵星人", "戲精柴犬", "軟爛水獺", "百變小幽靈", "珍奶小萌物", "天使惡魔雙面人"] },
+  { key: "subject", question: "📸 用你的照片當主角：直接拍照，或從相簿選一張照片（也可以挑最近上傳的照片）。會保留本人臉型、髮型與五官。",
+    options: [] },
   { key: "outfit", question: "選裝扮風格：",
     options: ["韓系日常穿搭", "社畜職場求生", "軟萌居家療癒", "青春學院偶像", "運動元氣明星", "奇幻魔法冒險", "街頭潮流玩家", "節慶派對變裝", "不加裝扮"] },
-  { key: "scene", question: "最後選場景氛圍（預設🤍純白貼圖；想要水彩小場景，先點「🌄 情境小景模式」再選場景）：",
-    options: ["心動夢幻系", "搞怪爆擊系", "暖心療癒系", "酷炫潮流系", "清新活力系", "厭世崩潰系", "歡樂慶祝系", "極簡質感系", "純白背景"] },
+  { key: "scene", question: "最後選情境小景（5 種選 1 種，每張會有一座水彩小場景、四周純白留白）：",
+    options: [...VIGNETTE_SCENE_LABELS] },
 ];
 export function guidedQuickReply(stepIdx, flowId = null, sceneMode = null) {
   const step = GUIDED_STEPS[stepIdx];
   const suffix = flowId ? `:${flowId}` : "";
-  // P1：場景步併入模式切換（不加引導步數）：預設純白直接選場景即可；
-  // 想做情境小景先點切換、留在場景步再選氛圍。未知/舊狀態顯示預設純白。
-  const mode = normalizeSceneMode(sceneMode) || "white";
-  const toggle = step.key === "scene" ? [{ type: "action", action: {
-    type: "postback",
-    label: mode === "vignette" ? SCENE_MODES.white.label : SCENE_MODES.vignette.label,
-    data: `sticker:scenemode:${mode === "vignette" ? "white" : "vignette"}${suffix}`,
-    displayText: mode === "vignette" ? SCENE_MODES.white.label : SCENE_MODES.vignette.label } }] : [];
-  return { items: [
-    ...toggle,
-    ...step.options.map((o) => ({ type: "action", action: {
-      type: "postback", label: o.slice(0, 20),
-      data: `sticker:pick:${stepIdx}:${encodeURIComponent(o)}${suffix}`, displayText: o } })),
-    { type: "action", action: { type: "postback", label: "✏️ 自己輸入",
-      data: `sticker:custom:${stepIdx}${suffix}`, displayText: "自己輸入" } },
-  ]};
+  if (!step) return { items: [] };
+  if (step.key === "subject") {
+    // 照片步驟：只有拍照/相簿/取消，任何主角 picker 都不出現
+    return { items: [
+      { type: "action", action: { type: "camera", label: "📷 直接拍照" } },
+      { type: "action", action: { type: "cameraRoll", label: "🖼️ 從相簿選" } },
+      { type: "action", action: { type: "postback", label: "❌ 取消", data: "sticker:cancel", displayText: "取消" } },
+    ]};
+  }
+  const items = step.options.map((o) => ({ type: "action", action: {
+    type: "postback", label: o.slice(0, 20),
+    data: `sticker:pick:${stepIdx}:${encodeURIComponent(o)}${suffix}`, displayText: o } }));
+  // 自訂輸入只留裝扮步；場景步恰好 5 種小景，不加自訂、不加模式切換
+  if (step.key === "outfit") items.push({ type: "action", action: { type: "postback", label: "✏️ 自己輸入",
+    data: `sticker:custom:${stepIdx}${suffix}`, displayText: "自己輸入" } });
+  return { items };
 }
 export const PROTAGONISTS = {
   "厭世打工人": "厭世打工人：一個頂著凌亂頭髮、濃厚黑眼圈與無精打采表情的上班族，穿著隨性的上班服，擅長用死魚眼、無奈嘴角和誇張肢體動作表達職場崩潰、生活無力與內心吐槽",
@@ -928,37 +953,28 @@ export const OUTFITS = {
   "潮流街頭裝": "街頭潮流玩家：搭配嘻哈服飾、墨鏡與潮流配件，展現酷帥、有態度的個性魅力（Oversize衣服、墨鏡金項鍊、帽子潮鞋）",
   "節慶限定裝": "節慶派對變裝：穿梭新年、聖誕、萬聖節與生日派對，打造歡樂又吸睛的限定造型（節慶服飾、節慶帽、禮物燈籠彩帶）",
 };
-// 2026-12-21 洗歌定版 8 種場景：只負責人物周圍裝飾/光效/氣氛/視覺點綴，
-// 背景一律純白 #FFFFFF（強制規則見 SCENE_RULES）；真人與卡通共用同一組。
+// 2026-12-30 洗歌定版：場景只有情境小景恰好 5 種（舊 8 種/純白/自訂全部移除，
+// 舊 key 不再展開、生成閘門直接拒絕重問）。每種只做人物周圍裝飾，中央
+// vignette、四周純白留白暈開無框、不畫完整實景、不遮臉身手勢文字、
+// 不決定表情動作（強制規則見 VIGNETTE_SCENE_RULES 與 buildSubject 場景段）。
 export const SCENES = {
-  "心動夢幻系": "心動夢幻系：粉嫩愛心、閃亮星光、柔和光暈、漂浮花瓣",
-  "搞怪爆擊系": "搞怪爆擊系：漫畫爆炸框、放射速度線、震驚符號、汗滴、問號及驚嘆號",
-  "暖心療癒系": "暖心療癒系：溫暖光圈、柔軟雲朵、小花、咖啡杯、溫柔光點",
-  "酷炫潮流系": "酷炫潮流系：霓虹描邊、電光、塗鴉筆觸、幾何色塊、潮流圖形",
-  "清新活力系": "清新活力系：小草、花朵、陽光、彩虹、蝴蝶、清新色彩",
-  "厭世崩潰系": "厭世崩潰系：烏雲、閃電、黑色氣場、碎裂線條、冷汗、灰暗陰影",
-  "歡樂慶祝系": "歡樂慶祝系：彩帶、氣球、紙花、金色星星、煙火、亮片",
-  "極簡質感系": "極簡質感系：手繪線條、小型符號、簡單光點、低彩度色塊",
-  // 舊場景名稱相容（舊卡/舊狀態）：展開成對應新版場景，不再顯示給用戶選
-  "夢幻療癒系": "心動夢幻系：粉嫩愛心、閃亮星光、柔和光暈、漂浮花瓣",
-  "爆笑漫畫系": "搞怪爆擊系：漫畫爆炸框、放射速度線、震驚符號、汗滴、問號及驚嘆號",
-  "溫馨生活系": "暖心療癒系：溫暖光圈、柔軟雲朵、小花、咖啡杯、溫柔光點",
-  "霓虹潮流系": "酷炫潮流系：霓虹描邊、電光、塗鴉筆觸、幾何色塊、潮流圖形",
-  "自然清新系": "清新活力系：小草、花朵、陽光、彩虹、蝴蝶、清新色彩",
-  "厭世戲劇系": "厭世崩潰系：烏雲、閃電、黑色氣場、碎裂線條、冷汗、灰暗陰影",
-  "熱鬧節慶系": "歡樂慶祝系：彩帶、氣球、紙花、金色星星、煙火、亮片",
-  "極簡留白系": "極簡質感系：手繪線條、小型符號、簡單光點、低彩度色塊",
+  "🌸 夢幻花園小景": "🌸 夢幻花園小景：人物周圍粉色與白色小花、漂浮花瓣、柔和粉紫水彩光暈、小星光與愛心泡泡，腳邊一小片柔和花草色塊",
+  "☕ 溫馨日常小景": "☕ 溫馨日常小景：人物周圍暖黃燈光光圈、柔軟雲朵、小花、咖啡杯與書本小裝飾、溫柔光點，腳邊一小片暖色地面色塊",
+  "🌿 清新自然小景": "🌿 清新自然小景：人物周圍嫩綠草地色塊、小花、陽光光暈、彩虹弧光與清新水彩色塊，空氣感明亮通透",
+  "🎉 歡樂派對小景": "🎉 歡樂派對小景：人物周圍彩帶、氣球、紙花、金色星星、煙火光點與亮片，熱鬧慶祝氣氛",
+  "💥 搞怪爆擊小景": "💥 搞怪爆擊小景：人物周圍爆炸框、放射速度線、震驚符號、汗滴、問號與驚嘆號，誇張爆笑衝擊感",
 };
 export function buildSubject(data) {
-  const mode = assertSceneMode(data.sceneMode);
-  if (data.scene && SCENES[data.scene]) data = { ...data, scene: SCENES[data.scene] };
-  if (data.outfit && OUTFITS[data.outfit]) data = { ...data, outfit: OUTFITS[data.outfit] };
-  if (data.subject && PROTAGONISTS[data.subject]) data = { ...data, subject: PROTAGONISTS[data.subject] };
-  // 情境小景段落逐段避開照片過濾禁字（零動物/換臉字眼），照片模式整段保留。
-  const sceneSeg = !data.scene ? "" : mode === "vignette"
-    ? `情境小景：${data.scene}（每張一座水彩小場景在畫面中央，四周留白，場景邊緣水彩暈開成不規則形狀，不畫方形框線；小場景只做人物周圍的小佈景與氣氛，場景不決定人物表情、動作、姿勢或手勢，動作表情情緒由貼圖文字與角色需求決定；佈景不可遮擋人物臉部、身體、手勢及貼圖文字，文字大字放在小場景裡；每張小場景依貼圖文字與情緒適度調整但不改變人物設定；自訂場景只能換小場景裡的佈景）`
-    : `場景裝飾：${data.scene}（背景一律純白 #FFFFFF，場景只做人物周圍的裝飾、光效、氣氛及視覺點綴，不畫完整實景背景；場景不決定人物表情、動作、姿勢或手勢，動作表情情緒由貼圖文字與角色需求決定；裝飾不可遮擋人物臉部、身體、手勢及貼圖文字；每張裝飾依貼圖文字與情緒適度調整但不改變人物設定；自訂場景只能增加周圍裝飾）`;
-  return [data.subject, data.outfit && data.outfit !== "不加裝扮" ? data.outfit : "", sceneSeg]
+  // 照片-only 閘門：主角必須是照片主角、場景必須是 5 小景之一、模式強制 vignette
+  if (data.sceneMode && data.sceneMode !== "vignette")
+    throw new Error(`場景模式不是情境小景（${data.sceneMode}），已停止生成，請重新選情境小景`);
+  if (!isVignetteScene(data.scene))
+    throw new Error(`場景不是 5 種情境小景之一（${data.scene || "缺失"}），已停止生成，請重新選情境小景`);
+  if (!String(data.subject || "").startsWith("照片裡的主角"))
+    throw new Error("做貼圖只能用照片當主角，已停止生成，請重新拍照或從相簿選照片");
+  const outfit = data.outfit && OUTFITS[data.outfit] ? OUTFITS[data.outfit] : data.outfit;
+  const sceneSeg = `情境小景：${SCENES[data.scene]}（每張一座水彩小場景在畫面中央，四周純白留白、邊緣水彩暈開成不規則形狀，不畫方形框線，不畫完整實景；小場景只做人物周圍的裝飾與氣氛，場景不決定人物表情、動作、姿勢或手勢，動作表情情緒由貼圖文字與角色需求決定；裝飾不可遮擋人物臉部、身體、手勢及貼圖文字，文字大字放在小場景裡；每張小場景依貼圖文字與情緒適度調整但不改變人物設定）`;
+  return [data.subject, outfit && outfit !== "不加裝扮" ? outfit : "", sceneSeg]
     .filter(Boolean).join("，");
 }
 
@@ -2233,8 +2249,9 @@ export function defixSubjectAction(subject) {
 
 // ── 一組 12 張：生成一張 4×3 素材圖再裁切 ──
 export const SET_EXPRESSIONS = ["開心笑","大笑","比讚OK","謝謝鞠躬","驚訝","想睡","加油歡呼","愛心眼","哭哭","生氣","害羞","揮手掰掰"];
-export async function generateStickerSheet({ style, subject, photoUrl = null, sceneMode = null, recentTexts = [], onTexts = null, memeCycle = null, onMemeCycle = null, recentPoses = [], onPoses = null, recentFingerprints = [], onFingerprints = null, fetchImpl = fetch }) {
-  const mode = assertSceneMode(sceneMode);
+export async function generateStickerSheet({ style, subject, photoUrl = null, scene = null, sceneMode = null, recentTexts = [], onTexts = null, memeCycle = null, onMemeCycle = null, recentPoses = [], onPoses = null, recentFingerprints = [], onFingerprints = null, fetchImpl = fetch }) {
+  assertPhotoVignetteGeneration({ photoUrl, style, scene, sceneMode });
+  const mode = "vignette";
   assertSubjectPresent(subject);
   let companion = null;
   if (photoUrl) subject = photoSafeSubject(subject);

@@ -36,7 +36,8 @@ import {
   STYLES, ensureStickerUser, getState, setState, clearState,
   checkQuota, consumeQuota, generateStickers, storeStickerImage, signStickerImage, signStickerImages, scanStickerStorage, styleQuickReply, resolveStyleKey, styleLabel, styleFamilyOf,
   GUIDED_STEPS, guidedQuickReply, buildSubject, buildPackZip,
-  normalizeSceneMode, sceneModeLabel, GEN_MODES, normalizeGenMode, genModeQuickReply,
+  GEN_MODES, normalizeGenMode, genModeQuickReply,
+  VIGNETTE_SCENE_LABELS, isVignetteScene, assertPhotoVignetteGeneration,
 } from "./lib/sticker.mjs";
 import { findParking, parkingFlex } from "./lib/parking.mjs";
 import { findFood, foodFlex } from "./lib/food.mjs";
@@ -405,6 +406,15 @@ function flowHeal(data, flowId, stepOk, tag) {
   console.log("[sticker] flowId rejected", tag, "btnFlow=", flowId || null, "stateFlow=", data?.flowId || null, "stepOk=", !!stepOk);
   return false;
 }
+// 舊卡/狀態遺失導回照片步時，狀態同步切 awaiting_photo，下一步傳照片才接得上
+async function forcePhotoStep(st) {
+  if (!st?.line_user_id || st.step === "awaiting_photo") return;
+  try {
+    const { style: _fs, outfit: _fo, scene: _fc, subject: _fj, photoPath: _fp, photoUrl: _fu, ...rest } = st.data || {};
+    await setState(getClient(), st.line_user_id, "awaiting_photo",
+      { ...rest, step: 0, sceneMode: "vignette", __allowSubjectClear: true, __allowRegression: true }, st);
+  } catch (e) { console.error("[sticker] forcePhotoStep failed", e.message); }
+}
 // 2026-12-26 恢復入口：任何不符/例外先依目前 step 重發該步按鈕，只在真無狀態/逾時才叫重來
 async function resumeFlow(replyToken, st, prefix = "先接著目前這一步選喔：", depth = 0) {
   const data = st?.data || {};
@@ -418,19 +428,26 @@ async function resumeFlow(replyToken, st, prefix = "先接著目前這一步選�
     const rawStep = Number.isInteger(data.step) ? data.step : 0;
     const cur = Math.min(Math.max(rawStep, 0), GUIDED_STEPS.length - 1);
     if (!GUIDED_STEPS[cur]) return false;
+    // 照片-only：舊狀態停在主角步/缺照片，一律導回照片步驟，不出主角清單
+    if (cur === 0 || !data.photoPath || data.subject !== PHOTO_SUBJECT) {
+      await forcePhotoStep(st);
+      await replyPhotoStep(replyToken, data, prefix); return true;
+    }
     await replyMessages(replyToken, [{ type: "text",
-      text: `${prefix}\n\n${cur === 2 ? `目前模式：${sceneModeLabel(data.sceneMode)}\n` : ""}${GUIDED_STEPS[cur].question}`,
-      quickReply: guidedQuickReply(cur, data.flowId, data.sceneMode) }], false); return true;
+      text: `${prefix}\n\n${GUIDED_STEPS[cur].question}`,
+      quickReply: guidedQuickReply(cur, data.flowId, "vignette") }], false); return true;
   }
   if (st.step === "awaiting_style" || st.step === "awaiting_photo_style") {
-    const photo = st.step === "awaiting_photo_style";
+    if (!data.photoPath || data.subject !== PHOTO_SUBJECT) {
+      await forcePhotoStep(st);
+      await replyPhotoStep(replyToken, data, prefix); return true;
+    }
     await replyMessages(replyToken, [{ type: "text",
-      text: `${prefix}\n\n${photo ? "📸 選一個真人照片專屬風格：" : "🎨 再選一個卡通專屬風格："}`,
-      quickReply: styleQuickReply(photo, data.flowId) }], false); return true;
+      text: `${prefix}\n\n📸 選一個真人照片專屬風格：`,
+      quickReply: styleQuickReply(true, data.flowId) }], false); return true;
   }
   if (st.step === "awaiting_photo") {
-    await replyMessages(replyToken, [{ type: "text", text: `${prefix}\n\n📸 直接傳一張照片給我當主角吧！`,
-      quickReply: photoQuickReply() }], false); return true;
+    await replyPhotoStep(replyToken, data, prefix); return true;
   }
   if (data.pendingPhotoPath) {
     await replyMessages(replyToken, [{ type: "text", text: "📸 你剛傳了一張新照片，要用這張做貼圖嗎？",
@@ -463,6 +480,35 @@ function photoQuickReply() {
     { type: "action", action: { type: "camera", label: "📷 直接拍照" } },
     { type: "action", action: { type: "postback", label: "❌ 取消", data: "sticker:cancel", displayText: "取消" } },
   ]};
+}
+// 照片步驟回覆（2026-12-30 照片-only）：拍照/相簿 QR＋最近 5 張可挑，
+// 入口、舊主角卡、狀態遺失恢復都走這裡，永遠不出現主角清單。
+async function replyPhotoStep(replyToken, data = {}, prefix = "") {
+  const photos = (Array.isArray(data.photos) ? data.photos : []).slice(0, 5);
+  const head = `${prefix ? prefix + "\n\n" : ""}📸 用你的照片當主角：直接拍照，或從相簿選一張照片（會保留本人臉型、髮型與五官）。`;
+  if (photos.length) {
+    const urls = await signStickerImages(photos.map((ph) => ph.path)).catch(() => []);
+    const bubbles = photos.map((ph, i) => urls[i] ? {
+      type: "bubble", size: "kilo",
+      hero: { type: "image", url: urls[i], size: "full", aspectRatio: "1:1", aspectMode: "cover",
+        action: { type: "uri", label: "看大圖", uri: urls[i] } },
+      body: { type: "box", layout: "vertical", contents: [
+        { type: "text", text: i === 0 ? "最近上傳" : `之前上傳 ${i + 1}`, weight: "bold", size: "sm" } ]},
+      footer: { type: "box", layout: "vertical", contents: [
+        { type: "button", style: "primary", height: "sm",
+          action: { type: "postback", label: "✅ 用這張",
+            data: `sticker:usephoto:${encodeURIComponent(ph.path)}${data.flowId ? `:${data.flowId}` : ""}`,
+            displayText: "用這張照片" } } ]},
+    } : null).filter(Boolean);
+    if (bubbles.length) {
+      await replyMessages(replyToken, [
+        { type: "text", text: `${head}\n也可以挑一張之前上傳的照片：`, quickReply: photoQuickReply() },
+        { type: "flex", altText: "挑一張照片當主角", contents: { type: "carousel", contents: bubbles } },
+      ], false);
+      return;
+    }
+  }
+  await replyMessages(replyToken, [{ type: "text", text: head, quickReply: photoQuickReply() }], false);
 }
 function keptStateData(data = {}) {
   const kept = {};
@@ -556,7 +602,7 @@ async function clearWaits(userId, keepZone) {
     if (keepZone !== "sticker" && GUIDED_WAIT_STEPS.includes(step)) {
       step = "idle";
       for (const k of ["subject", "style", "outfit", "scene", "sceneMode", "flowId", "flowExpiresAt",
-        "pendingPhotoPath", "photoPath", "photoUrl", "photoMessageId", "step", "mode"])
+        "pendingPhotoPath", "photoPath", "photoUrl", "photoMessageId", "step", "mode", "genMode"])
         delete data[k];
     }
     if (keepZone !== "sticker") delete data.pendingPhotoPath;
@@ -768,10 +814,10 @@ async function handleStickerEntry(replyToken, userId, webhookEventId = null) {
     if (eventSeen(prev?.data, webhookEventId)) { await resumeFlow(replyToken, prev); return; }
     const flowId = newFlowId();
     await setState(db, userId, "guided",
-      withSeen({ step: -1, mode: "set", genMode: null, flowId, flowExpiresAt: Date.now() + FLOW_TTL_MS, __restart: true }, webhookEventId), prev);
+      withSeen({ ...keptStateData(prev?.data || {}), step: -1, mode: "set", genMode: null, flowId, flowExpiresAt: Date.now() + FLOW_TTL_MS, __restart: true }, webhookEventId), prev);
     await replyMessages(replyToken, [{
       type: "text",
-      text: `🎨 歡迎來到貼圖大亨！免費生成專屬貼圖，先選方式：\n\n🎨 一次12張：${GEN_MODES.set12.desc}。\n📦 一次打包輸出：${GEN_MODES.pack40.desc}。`,
+      text: `🎨 歡迎來到貼圖大亨！用你的照片當主角（拍照或從相簿選），免費生成專屬貼圖。先選方式：\n\n🎨 一次12張：${GEN_MODES.set12.desc}。\n📦 一次打包輸出：${GEN_MODES.pack40.desc}。`,
       quickReply: genModeQuickReply(flowId),
     }], false);
   } catch (err) {
@@ -794,12 +840,12 @@ async function handleGenMode(replyToken, userId, genMode, flowId = undefined, we
       return;
     }
     if (eventSeen(data, webhookEventId)) { await resumeFlow(replyToken, st); return; }
-    await setState(db, userId, "guided",
-      withSeen({ ...data, genMode: gm, step: 0, mode: gm === "pack40" ? "pack40" : "set",
-        flowExpiresAt: Date.now() + FLOW_TTL_MS }, webhookEventId), st);
-    await replyMessages(replyToken, [{ type: "text",
-      text: `${GEN_MODES[gm].label} 好選擇！\n\n${GUIDED_STEPS[0].question}`,
-      quickReply: guidedQuickReply(0, data.flowId) }], false);
+    const { style: _gs, outfit: _go, scene: _gc, subject: _gj, photoPath: _gp, photoUrl: _gu, ...genRest } = data;
+    const photoData = withSeen({ ...genRest, genMode: gm, step: 0, sceneMode: "vignette",
+      mode: gm === "pack40" ? "pack40" : "set", flowExpiresAt: Date.now() + FLOW_TTL_MS }, webhookEventId);
+    await setState(db, userId, "awaiting_photo",
+      { ...photoData, __allowSubjectClear: true, __allowRegression: true }, st);
+    await replyPhotoStep(replyToken, photoData, `${GEN_MODES[gm].label} 好選擇！`);
   } catch (err) { console.error("genmode failed", err.message); await replyGateError(replyToken, userId, err); }
 }
 async function handleStickerStyle(replyToken, userId, style, flowId = undefined, webhookEventId = null) {
@@ -811,69 +857,34 @@ async function handleStickerStyle(replyToken, userId, style, flowId = undefined,
     if (eventSeen(prev?.data, webhookEventId)) { await resumeFlow(replyToken, prev); return; }
     const data = withSeen(prev?.data || {}, webhookEventId);
     const fam = styleFamilyOf(style);
-    const rejectExpired = async () => {
-      if (await resumeFlow(replyToken, prev)) return;
+    const hasPhoto = !!data.photoPath && data.subject === PHOTO_SUBJECT;
+    const inFlow = ["awaiting_photo_style", "awaiting_style", "guided", "awaiting_photo"].includes(prev?.step);
+    if (!prev || !inFlow || !flowHeal(data, flowId, inFlow && hasPhoto, "style") || flowExpired(data)) {
+      if (!(await resumeFlow(replyToken, prev)))
+        await replyMessages(replyToken, [{ type: "text",
+          text: "🎨 這顆風格按鈕已經過期了（上一輪的舊卡），請點「🎨 做貼圖」重新開始。" }], "sticker");
+      return;
+    }
+    // 照片-only：缺照片先回照片步驟；卡通/舊版風格一律重問真人風格，絕不轉換
+    if (!hasPhoto) { await forcePhotoStep(prev); await replyPhotoStep(replyToken, data, "📸 先用照片當主角喔："); return; }
+    if (fam !== "photo") {
+      console.log("[sticker] style family mismatch rejected", style, "step=", prev.step);
       await replyMessages(replyToken, [{ type: "text",
-        text: "🎨 這顆風格按鈕已經過期了（上一輪的舊卡），請點「🎨 做貼圖」重新開始。" }], "sticker");
-    };
-    const photoIntent = prev?.step === "awaiting_photo_style" || !!data.photoPath
-      || data.subject === PHOTO_SUBJECT;
-    const inFlow = ["awaiting_photo_style", "awaiting_style", "guided"].includes(prev?.step);
-    const styleStepOk = inFlow && !!data.subject;
-    if (!prev || !flowHeal(data, flowId, styleStepOk, "style") || flowExpired(data)) { await rejectExpired(); return; }
-    if (!inFlow) { await rejectExpired(); return; }
-    // 家族不符/舊版 key：不自動轉換成用戶沒選的卡通化風格，回正確家族選單重選
-    const familyOk = photoIntent ? fam === "photo"
-      : (data.subject ? (fam === "cartoon" || fam === "legacy") : (fam === "photo" || fam === "cartoon"));
-    if (!familyOk) {
-      console.log("[sticker] style family mismatch rejected", style, "photoIntent=", photoIntent, "step=", prev.step);
-      if (prev.step === "awaiting_photo_style" || prev.step === "awaiting_style") {
-        await replyMessages(replyToken, [{ type: "text",
-          text: photoIntent
-            ? "📸 照片主角只能選真人照片專屬風格喔，請從下面選一個（保留本人臉型髮型五官）："
-            : "🎨 卡通主角只能選卡通專屬風格喔，請從下面選一個：",
-          quickReply: styleQuickReply(photoIntent, data.flowId) }], false);
-      } else {
-        const cur = Math.min(Math.max(data.step || 0, 0), GUIDED_STEPS.length - 1);
-        await replyMessages(replyToken, [{ type: "text",
-          text: `這個風格跟目前主角不合喔，主角不變，請接著選：\n\n${GUIDED_STEPS[cur].question}`,
-          quickReply: guidedQuickReply(cur, data.flowId, data.sceneMode) }], false);
-      }
+        text: "📸 照片主角只能選真人照片專屬風格喔，請從下面選一個（保留本人臉型髮型五官）：",
+        quickReply: styleQuickReply(true, data.flowId) }], false);
       return;
     }
-    const finalStyle = fam === "legacy" ? resolveStyleKey(style, false) : style;
     const flowExpiresAt = Date.now() + FLOW_TTL_MS;
-    if ((prev.step === "awaiting_photo_style" || prev.step === "awaiting_style") && data.subject) {
-      await setState(db, userId, "guided",
-        { ...data, style: finalStyle, step: 1, mode: "set", flowExpiresAt }, prev);
-      await replyMessages(replyToken, [{
-        type: "text",
-        text: `${styleLabel(finalStyle, photoIntent)} 好選擇！\n\n${GUIDED_STEPS[1].question}`,
-        quickReply: guidedQuickReply(1, data.flowId),
-      }], false);
-      return;
-    }
-    if (prev.step === "guided" && Number.isInteger(data.step) && data.step >= 1 && data.subject) {
-      const cur = Math.min(data.step, GUIDED_STEPS.length - 1);
-      await setState(db, userId, "guided", { ...data, style: finalStyle, step: cur, flowExpiresAt }, prev);
-      await replyMessages(replyToken, [{
-        type: "text",
-        text: `${photoIntent ? "📸 風格換好了，照片主角不變。" : "風格換好了，主角不變。"}\n\n${GUIDED_STEPS[cur].question}`,
-        quickReply: guidedQuickReply(cur, data.flowId, data.sceneMode),
-      }], false);
-      return;
-    }
-    if (prev.step === "guided" && (data.step || 0) === 0 && !data.subject) {
-      // 先選風格再選主角：只記下現行家族風格；主角家族不合時在選主角那步丟棄重選
-      await setState(db, userId, "guided", { ...data, style: finalStyle, step: 0, mode: "set", flowExpiresAt }, prev);
-      await replyMessages(replyToken, [{
-        type: "text",
-        text: `${styleLabel(finalStyle, fam === "photo")} 好選擇！\n\n${GUIDED_STEPS[0].question}`,
-        quickReply: guidedQuickReply(0, data.flowId),
-      }], false);
-      return;
-    }
-    await rejectExpired();
+    const mode = data.genMode === "pack40" ? "pack40" : "set";
+    await setState(db, userId, "guided",
+      { ...data, style, step: 1, mode, sceneMode: "vignette", flowExpiresAt }, prev);
+    await replyMessages(replyToken, [{
+      type: "text",
+      text: `${styleLabel(style, true)} 好選擇！
+
+${GUIDED_STEPS[1].question}`,
+      quickReply: guidedQuickReply(1, data.flowId),
+    }], false);
   } catch (err) {
     console.error("sticker style failed", err.message);
     await replyGateError(replyToken, userId, err);
@@ -892,6 +903,7 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context, we
       await replyMessages(replyToken, [{ type: "text",
         text: "🎨 這顆按鈕已經過期了（上一輪的舊卡或流程已中斷），請點「🎨 做貼圖」重新開始，我不會用殘缺的選擇生成喔。" }], "sticker");
     };
+    if (![0, 1, 2].includes(stepIdx)) { if (!(await resumeFlow(replyToken, st))) await restart(); return; }
     const stepOk = (st?.step === "guided" || st?.step === "awaiting_custom") && data.step === stepIdx;
     if (!stepOk || !flowHeal(data, flowId, stepOk, "pick") || flowExpired(data)) {
       // 舊卡/狀態遺失/不同輪/過期：絕不帶著殘缺資料往下走
@@ -901,132 +913,71 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context, we
     const cleanValue = String(value || "").trim().slice(0, 80);
     if (!cleanValue) { await restart(); return; }
     value = cleanValue;
-    // P1 模式切換（場景步按鈕/手打模式名）：只換 sceneMode、留在場景步，
-    // 不增加引導步數；flowId/step/去重已在上方同一套閘門驗過。
-    const modePick = stepIdx === 2
-      ? { "🌄 情境小景模式": "vignette", "情境小景模式": "vignette",
-          "🤍 純白貼圖模式": "white", "純白貼圖模式": "white" }[value] : null;
-    if (modePick) {
-      await setState(db, userId, "guided",
-        { ...data, sceneMode: modePick, step: 2, mode: "set", flowExpiresAt: Date.now() + FLOW_TTL_MS }, st);
-      await replyMessages(replyToken, [{ type: "text",
-        text: modePick === "vignette"
-          ? "🌄 情境小景模式：每張會有一座水彩小場景、四周留白。接著選場景氛圍："
-          : "🤍 純白貼圖模式：純白背景、人物周圍小裝飾。接著選場景氛圍：",
-        quickReply: guidedQuickReply(2, data.flowId, modePick) }], false);
-      return;
-    }
     const flowExpiresAt = Date.now() + FLOW_TTL_MS;
-    if (stepIdx === 0 && value === "📸 用照片當主角") {
-      // 照片主角：清掉所有舊選擇（風格/裝扮/場景），照片確定後必須明確選真人風格
-      const { style: _s, outfit: _o, scene: _c, sceneMode: _sm, subject: _j, photoPath: _p, photoUrl: _u, ...rest } = data;
-      const photos = (Array.isArray(data.photos) ? data.photos : []).slice(0, 5);
-      await setState(db, userId, "awaiting_photo",
-        { ...rest, mode: "set", step: 0, flowExpiresAt, __allowSubjectClear: true, __allowRegression: true }, st);
-      if (photos.length) {
-        const urls = await signStickerImages(photos.map((ph) => ph.path)).catch(() => []);
-        const bubbles = photos.map((ph, i) => urls[i] ? {
-          type: "bubble", size: "kilo",
-          hero: { type: "image", url: urls[i], size: "full", aspectRatio: "1:1", aspectMode: "cover",
-            action: { type: "uri", label: "看大圖", uri: urls[i] } },
-          body: { type: "box", layout: "vertical", contents: [
-            { type: "text", text: i === 0 ? "最近上傳" : `之前上傳 ${i + 1}`, weight: "bold", size: "sm" } ]},
-          footer: { type: "box", layout: "vertical", contents: [
-            { type: "button", style: "primary", height: "sm",
-              action: { type: "postback", label: "✅ 用這張",
-                data: `sticker:usephoto:${encodeURIComponent(ph.path)}${data.flowId ? `:${data.flowId}` : ""}`,
-                displayText: "用這張照片" } } ]},
-        } : null).filter(Boolean);
-        if (bubbles.length) {
-          await replyMessages(replyToken, [
-            { type: "text", text: "📸 選一張之前的照片，或直接傳一張新的給我（會保留本人臉型、髮型、五官）：",
-              quickReply: photoQuickReply() },
-            { type: "flex", altText: "挑一張照片當主角",
-              contents: { type: "carousel", contents: bubbles } },
-          ], false);
-          return;
-        }
-      }
-      await replyMessages(replyToken, [{ type: "text",
-        text: "📸 直接傳一張照片給我當主角吧！（會保留本人臉型、髮型、五官，不會變成卡通或動物）",
-        quickReply: photoQuickReply() }], false);
-      return;
-    }
-    const key = GUIDED_STEPS[stepIdx].key;
-    const nextData = { ...data, [key]: value, mode: "set", flowExpiresAt };
+    const mode = data.genMode === "pack40" ? "pack40" : "set";
+    const hasPhoto = !!data.photoPath && data.subject === PHOTO_SUBJECT;
+    // step 0 舊主角卡/自訂主角/「用照片當主角」舊卡：一律導回照片步驟，絕不生成
     if (stepIdx === 0) {
-      // 卡通/自訂主角：照片欄位清掉；預選的真人風格不適用丟棄重選，卡通/舊版風格保留
-      delete nextData.photoPath; delete nextData.photoUrl;
-      const fam = styleFamilyOf(nextData.style);
-      if (fam === "photo" || !fam) delete nextData.style;
-      else if (fam === "legacy") nextData.style = resolveStyleKey(nextData.style, false);
-      if (!nextData.style) {
-        await setState(db, userId, "awaiting_style", { ...nextData, step: 0 }, st);
-        await replyMessages(replyToken, [{ type: "text",
-          text: `${value} 好選擇！\n\n🎨 再選一個卡通專屬風格：`,
-          quickReply: styleQuickReply(false, data.flowId) }], false);
-        return;
-      }
-      nextData.step = 1;
-      await setState(db, userId, "guided", nextData, st);
-      await replyMessages(replyToken, [{ type: "text",
-        text: `${value} 好選擇！\n\n${GUIDED_STEPS[1].question}`,
-        quickReply: guidedQuickReply(1, data.flowId) }], false);
+      const { style: _s, outfit: _o, scene: _c, subject: _j, photoPath: _p, photoUrl: _u, ...rest } = data;
+      const photoData = { ...rest, mode, step: 0, sceneMode: "vignette", flowExpiresAt };
+      await setState(db, userId, "awaiting_photo",
+        { ...photoData, __allowSubjectClear: true, __allowRegression: true }, st);
+      await replyPhotoStep(replyToken, photoData, "📸 現在做貼圖只能用照片當主角喔：");
       return;
     }
-    if (stepIdx < GUIDED_STEPS.length - 1) {
-      const next = stepIdx + 1;
-      nextData.step = next;
-      await setState(db, userId, "guided", nextData, st);
-      await replyMessages(replyToken, [{ type: "text",
-        text: `${value} 好選擇！\n\n${GUIDED_STEPS[next].question}`,
-        quickReply: guidedQuickReply(next, data.flowId, nextData.sceneMode) }], false);
+    // 裝扮/場景步缺照片或真人風格：跳回缺的那步，不生成、不降級
+    if (!hasPhoto) {
+      const { style: _s, outfit: _o, scene: _c, subject: _j, photoPath: _p, photoUrl: _u, ...rest } = data;
+      const photoData = { ...rest, mode, step: 0, sceneMode: "vignette", flowExpiresAt };
+      await setState(db, userId, "awaiting_photo",
+        { ...photoData, __allowSubjectClear: true, __allowRegression: true }, st);
+      await replyPhotoStep(replyToken, photoData, "📸 還差主角照片喔，先拍照或從相簿選：");
       return;
     }
-    // 最後一步（場景）：完整性閘門，缺主角/風格/裝扮/場景或家族不符都不生成
-    const photoIntent = nextData.subject === PHOTO_SUBJECT || !!nextData.photoPath;
-    const missing = !nextData.subject || !nextData.style || !nextData.outfit || !nextData.scene;
-    if (missing) {
-      console.error("[sticker] guided final incomplete, refused", JSON.stringify({
-        hasSubject: !!nextData.subject, style: nextData.style || null,
-        hasOutfit: !!nextData.outfit, hasScene: !!nextData.scene, photoIntent }));
-      // 缺哪步跳回哪步、保留已選，不叫人重來（2026-12-26）
-      if (!nextData.subject) {
-        await setState(db, userId, "guided", { ...nextData, step: 0, __allowRegression: true }, st);
-        await replyMessages(replyToken, [{ type: "text", text: `還差主角喔，先選主角：\n\n${GUIDED_STEPS[0].question}`,
-          quickReply: guidedQuickReply(0, data.flowId) }], false);
-      } else if (!nextData.style) {
-        const photo = nextData.subject === PHOTO_SUBJECT || !!nextData.photoPath;
-        await setState(db, userId, photo ? "awaiting_photo_style" : "awaiting_style",
-          { ...nextData, step: photo ? 1 : 0, __allowRegression: true }, st);
-        await replyMessages(replyToken, [{ type: "text", text: "還差風格喔，先選風格：",
-          quickReply: styleQuickReply(photo, data.flowId) }], false);
-      } else if (!nextData.outfit) {
-        await setState(db, userId, "guided", { ...nextData, step: 1, __allowRegression: true }, st);
-        await replyMessages(replyToken, [{ type: "text", text: `還差裝扮喔，先選裝扮：\n\n${GUIDED_STEPS[1].question}`,
-          quickReply: guidedQuickReply(1, data.flowId) }], false);
-      } else await restart();
-      return;
-    }
-    const fam = styleFamilyOf(nextData.style);
-    if (photoIntent && fam !== "photo") {
-      // 照片主角卻是卡通/舊版風格：回真人風格選單重選，絕不自動轉換卡通化
-      await setState(db, userId, "awaiting_photo_style", { ...nextData, step: 1 }, st);
+    if (styleFamilyOf(data.style) !== "photo") {
+      await setState(db, userId, "awaiting_photo_style",
+        { ...data, mode, step: 1, sceneMode: "vignette", flowExpiresAt, __allowRegression: true }, st);
       await replyMessages(replyToken, [{ type: "text",
-        text: "📸 照片主角需要選真人照片專屬風格喔（保留本人長相），請選一個，選完接著選裝扮：",
+        text: "📸 還差真人照片風格喔，請選一個（保留本人臉型髮型五官）：",
         quickReply: styleQuickReply(true, data.flowId) }], false);
       return;
     }
-    if (!photoIntent && fam !== "cartoon" && fam !== "legacy") {
-      await setState(db, userId, "awaiting_style", { ...nextData, step: 0 }, st);
+    if (stepIdx === 1) {
+      // 裝扮步（自訂裝扮保留）；選完進 5 小景
+      const nextData = { ...data, outfit: value, mode, step: 2, sceneMode: "vignette", flowExpiresAt };
+      await setState(db, userId, "guided", nextData, st);
       await replyMessages(replyToken, [{ type: "text",
-        text: "🎨 卡通主角需要選卡通專屬風格喔，請選一個，選完接著選裝扮：",
-        quickReply: styleQuickReply(false, data.flowId) }], false);
+        text: `${value} 好選擇！
+
+${GUIDED_STEPS[2].question}`,
+        quickReply: guidedQuickReply(2, data.flowId, "vignette") }], false);
       return;
     }
-    // 新照待確認（pendingPhotoPath）且與本輪綁定不同：絕不拿舊照生成，
-    // 先請用戶確認要用哪張（2026-12-25 洗歌實測串照的最後閘門）。
-    if (photoIntent && nextData.pendingPhotoPath && nextData.pendingPhotoPath !== nextData.photoPath) {
+    // step 2 場景：恰好 5 種情境小景；舊場景/純白/自訂/模式切換一律重問 5 種
+    if (!isVignetteScene(value)) {
+      console.log("[sticker] scene rejected (not vignette5)", value);
+      await setState(db, userId, "guided",
+        { ...data, mode, step: 2, sceneMode: "vignette", flowExpiresAt }, st);
+      await replyMessages(replyToken, [{ type: "text",
+        text: `🌄 場景只有情境小景 5 種喔，請選一種：
+
+${GUIDED_STEPS[2].question}`,
+        quickReply: guidedQuickReply(2, data.flowId, "vignette") }], false);
+      return;
+    }
+    if (!data.outfit) {
+      await setState(db, userId, "guided",
+        { ...data, mode, step: 1, sceneMode: "vignette", flowExpiresAt, __allowRegression: true }, st);
+      await replyMessages(replyToken, [{ type: "text",
+        text: `還差裝扮喔，先選裝扮：
+
+${GUIDED_STEPS[1].question}`,
+        quickReply: guidedQuickReply(1, data.flowId) }], false);
+      return;
+    }
+    const nextData = { ...data, scene: value, mode, step: 2, sceneMode: "vignette", flowExpiresAt };
+    // 新照待確認且與本輪綁定不同：絕不拿舊照生成
+    if (nextData.pendingPhotoPath && nextData.pendingPhotoPath !== nextData.photoPath) {
       console.log("[sticker] final refused: pending photo differs", nextData.pendingPhotoPath,
         "bound=", nextData.photoPath || null);
       await replyMessages(replyToken, [{ type: "text",
@@ -1038,49 +989,40 @@ async function handleStickerPick(replyToken, userId, stepIdx, value, context, we
         ] } }], false);
       return;
     }
-    let photoUrl = null;
-    if (photoIntent) {
-      if (nextData.photoPath) photoUrl = await signStickerImage(nextData.photoPath).catch(() => null);
-      // 簽名 URL 必須指向本輪 photoPath；對不上就不用，寧可明示失敗不串照
-      if (photoUrl && nextData.photoPath
-          && !decodeURIComponent(photoUrl).includes(nextData.photoPath)) {
-        console.error("[sticker] signed url path mismatch", nextData.photoPath);
-        photoUrl = null;
-      }
-      if (!photoUrl && nextData.photoUrl
-          && (!nextData.photoPath || decodeURIComponent(nextData.photoUrl).includes(nextData.photoPath)))
-        photoUrl = nextData.photoUrl;
-      if (!photoUrl) {
-        await setState(db, userId, "awaiting_photo",
-          { ...nextData, subject: PHOTO_SUBJECT, step: 0, photoPath: null, photoUrl: null }, st);
-        await replyMessages(replyToken, [{ type: "text",
-          text: "📸 找不到你剛才的照片了，請再傳一次照片給我，我不會用卡通主角代替喔。",
-          quickReply: photoQuickReply() }], false);
-        return;
-      }
+    let photoUrl = await signStickerImage(nextData.photoPath).catch(() => null);
+    if (photoUrl && !decodeURIComponent(photoUrl).includes(nextData.photoPath)) {
+      console.error("[sticker] signed url path mismatch", nextData.photoPath);
+      photoUrl = null;
     }
-    const finalStyle = fam === "legacy" ? resolveStyleKey(nextData.style, false) : nextData.style;
-    // 舊狀態無 sceneMode 預設純白；未知值停在場景步重選，絕不靜默降級生成
-    const sceneMode = normalizeSceneMode(nextData.sceneMode);
-    if (!sceneMode) {
-      console.error("[sticker] guided final unknown sceneMode, refused", nextData.sceneMode);
-      const { sceneMode: _bad, ...cleanData } = nextData;
-      await setState(db, userId, "guided", { ...cleanData, step: 2 }, st);
-      await replyMessages(replyToken, [{ type: "text",
-        text: `場景模式看不懂了，先確認模式再選場景：\n\n${GUIDED_STEPS[2].question}`,
-        quickReply: guidedQuickReply(2, data.flowId, "white") }], false);
+    if (!photoUrl && nextData.photoUrl
+        && decodeURIComponent(nextData.photoUrl).includes(nextData.photoPath))
+      photoUrl = nextData.photoUrl;
+    if (!photoUrl) {
+      const { photoPath: _p, photoUrl: _u, ...rest } = nextData;
+      const photoData = { ...rest, step: 0, sceneMode: "vignette" };
+      await setState(db, userId, "awaiting_photo",
+        { ...photoData, __allowSubjectClear: true, __allowRegression: true }, st);
+      await replyPhotoStep(replyToken, photoData, "📸 找不到你剛才的照片了，請再傳一次：");
       return;
     }
-    console.log("[sticker] guided final subject=", nextData.subject, "style=", finalStyle,
-      "outfit=", nextData.outfit, "scene=", nextData.scene, "sceneMode=", sceneMode,
-      "photoMode=", !!photoUrl, "photoPath=", nextData.photoPath || null);
-    const displayName = [photoIntent ? "📸 照片主角" : nextData.subject,
-      styleLabel(finalStyle, photoIntent), nextData.outfit, nextData.scene,
-      sceneModeLabel(sceneMode)].join("・");
+    // 生成前 assert：照片＋真人風格＋5 小景＋vignette，缺任一停止
+    try {
+      assertPhotoVignetteGeneration({ photoUrl, style: nextData.style, scene: value, sceneMode: "vignette" });
+    } catch (e) {
+      console.error("[sticker] guided final assert refused", e.message);
+      await replyMessages(replyToken, [{ type: "text",
+        text: `🎨 ${e.message}。請點「🎨 做貼圖」重新開始。` }], "sticker");
+      return;
+    }
+    console.log("[sticker] guided final photo style=", nextData.style,
+      "outfit=", nextData.outfit, "scene=", value, "sceneMode=vignette photoPath=", nextData.photoPath);
+    const displayName = ["📸 照片主角", styleLabel(nextData.style, true),
+      nextData.outfit, value].join("・");
     const genMode = normalizeGenMode(nextData.genMode) || "set12";
-    await handleStickerSubject(replyToken, userId, buildSubject({ ...nextData, sceneMode }),
-      finalStyle, context, genMode === "pack40" ? "pack40" : "set", photoUrl, webhookEventId,
-      genMode === "pack40" ? `${displayName}・📦一次打包40張` : displayName, sceneMode);
+    await handleStickerSubject(replyToken, userId,
+      buildSubject({ ...nextData, sceneMode: "vignette" }),
+      nextData.style, context, genMode === "pack40" ? "pack40" : "set", photoUrl, webhookEventId,
+      genMode === "pack40" ? `${displayName}・📦一次打包40張` : displayName, "vignette", value);
   } catch (err) {
     console.error("sticker pick failed", err.message);
     await replyGateError(replyToken, userId, err);
@@ -1737,34 +1679,21 @@ function setIdFromEvent(webhookEventId) {
   const h = crypto.createHash("sha256").update(`sticker-set:${webhookEventId}`).digest("hex");
   return `${h.slice(0,8)}-${h.slice(8,12)}-4${h.slice(13,16)}-${((parseInt(h[16],16)&3)|8).toString(16)}${h.slice(17,20)}-${h.slice(20,32)}`;
 }
-async function handleStickerSubject(replyToken, userId, subject, style, context, mode = "single", photoUrl = null, webhookEventId = null, displayName = null, sceneMode = null) {
-  sceneMode = normalizeSceneMode(sceneMode);
-  if (!sceneMode) {
-    console.log("[sticker] refuse generate: unknown sceneMode");
-    await reply(replyToken, "🎨 場景模式看不懂了，我先不生成。請點「🎨 做貼圖」重新選一次。", "sticker").catch(() => {});
+async function handleStickerSubject(replyToken, userId, subject, style, context, mode = "single", photoUrl = null, webhookEventId = null, displayName = null, sceneMode = null, scene = null) {
+  // 生成前 assert（2026-12-30 照片-only＋5 小景）：缺照片/真人風格/5 小景/
+  // vignette 任一就停止請重來，舊 lastGen/舊卡/自訂主角都不生成、不降級。
+  try {
+    assertPhotoVignetteGeneration({ photoUrl, style, scene, sceneMode });
+  } catch (e) {
+    console.log("[sticker] refuse generate:", e.message);
+    await reply(replyToken, `🎨 ${e.message}。請點「🎨 做貼圖」重新開始。`, "sticker").catch(() => {});
     return;
   }
   if (!String(subject || "").trim() || String(subject).trim().startsWith("場景裝飾")) {
     console.log("[sticker] refuse generate: subject missing/scene-only", String(subject || "").slice(0, 60));
-    await reply(replyToken, "🎨 主角選擇遺失了，我先不生成以免做錯主角。請點「🎨 做貼圖」重新選一次。", "sticker").catch(() => {});
+    await reply(replyToken, "📸 主角照片遺失了，我先不生成。請點「🎨 做貼圖」重新拍照或從相簿選照片。", "sticker").catch(() => {});
     return;
   }
-  const fam = styleFamilyOf(style);
-  if (photoUrl && fam !== "photo") {
-    // 照片主角配卡通/舊版/未知風格：停止，絕不自動轉換成未選的卡通化
-    console.log("[sticker] refuse generate: photo with non-photo style", style);
-    await reply(replyToken, "📸 照片主角需要真人照片專屬風格，這次先不生成以免變卡通。請點「🎨 做貼圖」重新選一次。", "sticker").catch(() => {});
-    return;
-  }
-  if (!photoUrl && fam === "photo") {
-    await reply(replyToken, "📸 照片不見了，請重新上傳一張主角照片，我再接著做，不會用卡通主角代替。", "sticker").catch(() => {});
-    return;
-  }
-  if (!photoUrl && !fam) {
-    await reply(replyToken, "🎨 風格選擇遺失了，我先不生成以免做錯。請點「🎨 做貼圖」重新選一次。", "sticker").catch(() => {});
-    return;
-  }
-  if (fam === "legacy") style = resolveStyleKey(style, false);
   if (!process.env.INTERNAL_KEY) {
     console.error("[sticker] INTERNAL_KEY not set, generation refused (fail-closed)");
     await reply(replyToken, "🎨 貼圖生成暫時無法啟動，你的選擇還在，請稍後再按一次場景。", "sticker").catch(() => {});
@@ -1835,7 +1764,7 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
       const cur = await getState(db, userId);
       if (!cur?.data?.flowId || cur.data.flowId === prev?.data?.flowId)
         await setState(db, userId, "idle", { __restart: true,
-          lastGen: { subject, style, mode, displayName, sceneMode, photoPath: prev?.data?.photoPath || null,
+          lastGen: { subject, style, mode, displayName, sceneMode, scene, photoPath: prev?.data?.photoPath || null,
             at: Date.now(), expiresAt: Date.now() + LAST_GEN_TTL_MS } }, cur);
     } catch (e) { console.error("clear guided after insert failed", e.message); }
   } catch (err) {
@@ -1847,8 +1776,8 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
     type: "text",
     // 確認訊息只顯示用戶選的名稱，絕不把 prompt/場景規則等內部文字顯示給用戶
     text: mode === "pack40"
-      ? `📦 收到！正在幫你一次打包輸出「${displayName || "自訂主角"}」40 張：自動分 4 批生成（12+12+12+4），完成後自動入打包區、選好主圖標籤並產出 zip。約 4–8 分鐘，期間點「📦 打包區」可看進度，完成後點「打包下載」取得 zip。注意：完成時會用這 40 張取代打包區現有清單。`
-      : `🎨 收到！正在幫你生成「${displayName || "自訂主角"}」貼圖（${mode === "set" ? "一組 12 張" : "2 張"}），約 1–2 分鐘後點「🖼️ 我的貼圖」就能取得。\n提醒：「我的貼圖」只留最新 12 張，這組完成會換掉還沒入選的舊圖；已入選打包區的會保留。`,
+      ? `📦 收到！正在幫你一次打包輸出「${displayName || "📸 照片主角"}」40 張：自動分 4 批生成（12+12+12+4），完成後自動入打包區、選好主圖標籤並產出 zip。約 4–8 分鐘，期間點「📦 打包區」可看進度，完成後點「打包下載」取得 zip。注意：完成時會用這 40 張取代打包區現有清單。`
+      : `🎨 收到！正在幫你生成「${displayName || "📸 照片主角"}」貼圖（${mode === "set" ? "一組 12 張" : "2 張"}），約 1–2 分鐘後點「🖼️ 我的貼圖」就能取得。\n提醒：「我的貼圖」只留最新 12 張，這組完成會換掉還沒入選的舊圖；已入選打包區的會保留。`,
   }], "sticker").catch(() => {});
   if (!setId) return;
   try {
@@ -1858,7 +1787,7 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
       method: "POST",
       headers: { "Content-Type": "application/json",
                  "x-internal-key": process.env.INTERNAL_KEY },
-      body: JSON.stringify({ setId, userId, style, subject, mode, photoUrl, sceneMode }),
+      body: JSON.stringify({ setId, userId, style, subject, mode, photoUrl, sceneMode, scene }),
     }, 10000);
     if (res.status !== 202 && !res.ok) throw new Error(`background trigger ${res.status}`);
   } catch (err) {
@@ -2178,8 +2107,7 @@ export default async (req, context) => {
           // 狀態裡仍綁著上一張 photoPath，之後按場景就拿舊照生成、新照被忽略。
           // 只要目前是照片流程（等照片/等風格/引導中且主角是照片），新照片一律
           // 直接取代本輪照片並重選風格，絕不讓舊照殘留在生成路徑上。
-          const inPhotoFlow = st?.step === "awaiting_photo" || st?.step === "awaiting_photo_style"
-            || (st?.step === "guided" && prevData.subject === PHOTO_SUBJECT);
+          const inPhotoFlow = ["awaiting_photo", "awaiting_photo_style", "awaiting_style", "guided", "awaiting_custom"].includes(st?.step);
           if (inPhotoFlow) {
             // 照片一律重新明確選真人專屬風格：舊的卡通風格預選不得跳過這步，
             // 否則用戶沒選 Q版/黏土也會被轉成對應真人卡通化風格（2026-12-23 洗歌回報）。
@@ -2187,10 +2115,11 @@ export default async (req, context) => {
             const { style: _os, outfit: _oo, scene: _oc, sceneMode: _osm, ...photoBase } = baseData;
             const upFlowId = prevData.flowId || newFlowId();
             await setState(db, uid, "awaiting_photo_style",
-              { ...photoBase, mode: "set", step: 0, flowId: upFlowId, __allowRegression: true,
+              { ...photoBase, mode: prevData.genMode === "pack40" ? "pack40" : "set",
+                step: 0, sceneMode: "vignette", flowId: upFlowId, __allowRegression: true,
                 flowExpiresAt: Date.now() + FLOW_TTL_MS }, st);
             await replyMessages(event.replyToken, [{
-              type: "text", text: "📸 收到照片！先選一個真人照片專屬風格（一組 12 張，保留本人長相）：",
+              type: "text", text: "📸 收到照片！先選一個真人照片專屬風格（保留本人臉型、髮型與五官）：",
               quickReply: styleQuickReply(true, upFlowId),
             }], false);
           } else {
@@ -2574,7 +2503,7 @@ export default async (req, context) => {
               return;
             }
             if (stG.step === "guided" && !isQuestionLike(rawText) && rawText.length <= 80) {
-              // 引導中直接打字＝自訂這一格（主角/裝扮/場景），文案本來就說可以自己打字
+              // 引導中直接打字：裝扮步＝自訂裝扮；主角/場景步打字由 pick 閘門導回照片/重問 5 小景
               await handleStickerPick(event.replyToken, userId, stG.data.step,
                 event.message.text.trim(), context, event.webhookEventId || null);
               return;
@@ -2801,7 +2730,7 @@ export default async (req, context) => {
           return;
         }
         if (["貼圖教學", "教學"].includes(rawText)) {
-          await reply(event.replyToken, `📖 阿布吉做貼圖教學（手機/電腦都可看）：\n${TUTORIAL_URL}\n\n照著做：做貼圖 → 入選集中 40 張 → 打包區選主圖標籤 → 自動下載 zip。`, "sticker");
+          await reply(event.replyToken, `📖 阿布吉做貼圖教學（手機/電腦都可看）：\n${TUTORIAL_URL}\n\n照著做：做貼圖 → 拍照或從相簿選照片 → 真人風格 → 裝扮 → 5 種情境小景選 1 種 → 入選集中 40 張 → 打包區選主圖標籤 → 自動下載 zip。`, "sticker");
           return;
         }
         if (rawText === "重生貼圖" && userId) {
@@ -2811,7 +2740,7 @@ export default async (req, context) => {
           else {
             let pu2 = null;
             if (lg2.photoPath) pu2 = await signStickerImage(lg2.photoPath).catch(() => null);
-            await handleStickerSubject(event.replyToken, userId, lg2.subject, lg2.style, context, lg2.mode || "set", pu2, event.webhookEventId || null, lg2.displayName, lg2.sceneMode || null);
+            await handleStickerSubject(event.replyToken, userId, lg2.subject, lg2.style, context, lg2.mode || "set", pu2, event.webhookEventId || null, lg2.displayName, lg2.sceneMode || null, lg2.scene || null);
           }
           return;
         }
@@ -2872,12 +2801,9 @@ export default async (req, context) => {
               await handleStickerPick(event.replyToken, userId, st.data?.step || 0, event.message.text.trim(), context, event.webhookEventId || null);
               return;
             } else if (st?.step === "awaiting_subject") {
-              if (styleFamilyOf(st.data?.style) === "photo" || !styleFamilyOf(st.data?.style)) {
-                await setState(getClient(), userId, "idle", keptStateData(st.data || {}), st).catch(() => {});
-                await reply(event.replyToken, "🎨 這是舊版留下的狀態，我先清掉以免做錯主角。請點「🎨 做貼圖」重新開始。", "sticker");
-                return;
-              }
-              await handleStickerSubject(event.replyToken, userId, event.message.text.trim(), st.data.style, context, "single", null, event.webhookEventId || null);
+              // 照片-only：舊自訂主角等待一律清掉導回照片，不生成
+              await setState(getClient(), userId, "idle", keptStateData(st.data || {}), st).catch(() => {});
+              await reply(event.replyToken, "📸 現在做貼圖只能用照片當主角喔。請點「🎨 做貼圖」，直接拍照或從相簿選照片。", "sticker");
               return;
             }
           } catch (err) { console.error("sticker state check failed", err.message); }
@@ -2954,7 +2880,7 @@ export default async (req, context) => {
         }
         if (data === "切換到貼圖專區") {
           try { await clearWaits(event.source?.userId||"", "sticker"); } catch (e) { console.error("zone switch clear failed", e.message); }
-          await reply(event.replyToken, "🎨 貼圖專區：做貼圖一次 12 張，挑滿 40 打包上架，新手先看貼圖教學。", "sticker");
+          await reply(event.replyToken, "🎨 貼圖專區：用你的照片當主角做貼圖，一次 12 張或一次打包 40 張，挑滿 40 打包上架，新手先看貼圖教學。", "sticker");
           return;
         }
         if (data.startsWith("stock:")) {
@@ -2980,7 +2906,7 @@ export default async (req, context) => {
             let photoUrlR = null;
             if (lg.photoPath) photoUrlR = await signStickerImage(lg.photoPath).catch(() => null);
             await handleStickerSubject(event.replyToken, uidR, lg.subject, lg.style, context, lg.mode || "set",
-              photoUrlR, event.webhookEventId || null, lg.displayName, lg.sceneMode || null);
+              photoUrlR, event.webhookEventId || null, lg.displayName, lg.sceneMode || null, lg.scene || null);
           } catch (err) { console.error("regen failed", err.message);
             await reply(event.replyToken, "🎨 重生失敗，請稍後再試。", "sticker"); }
           return;
@@ -3077,13 +3003,14 @@ export default async (req, context) => {
             console.log("[sticker] usephoto bound path=", path2);
             const flowId2 = flow2 || newFlowId();
             const { style: _s2, outfit: _o2, scene: _c2, sceneMode: _sm2, pendingPhotoPath: _pp2, ...keep2 } = st2?.data || {};
-            const base2 = { ...keep2, mode: "set", step: 0, flowId: flowId2,
+            const base2 = { ...keep2, mode: keep2.genMode === "pack40" ? "pack40" : "set",
+              step: 0, sceneMode: "vignette", flowId: flowId2,
               flowExpiresAt: Date.now() + FLOW_TTL_MS,
               subject: PHOTO_SUBJECT, photoUrl: photoUrl2, photoPath: path2 };
             // 照片一律明確選真人專屬風格，舊卡通風格預選不跳過（同上）。
             await setState(db, uid2, "awaiting_photo_style", { ...base2, __restart: true }, st2);
             await replyMessages(event.replyToken, [{ type: "text",
-              text: "📸 好，用這張照片！選一個真人照片專屬風格（一組 12 張，保留本人臉型髮型五官）：",
+              text: "📸 好，用這張照片！選一個真人照片專屬風格（保留本人臉型髮型五官）：",
               quickReply: styleQuickReply(true, flowId2) }], false);
           } catch (err) {
             console.error("usephoto failed", err.message);
@@ -3107,12 +3034,11 @@ export default async (req, context) => {
           return;
         }
         if (data.startsWith("sticker:scenemode:")) {
+          // 純白/小景切換已移除：舊切換卡一律重問 5 種情境小景，不生成
           const parts = data.split(":");
           const flowM = parts[3] && /^[0-9a-f]{12}$/.test(parts[3]) ? parts[3] : null;
-          const label = parts[2] === "vignette" ? "🌄 情境小景模式"
-            : parts[2] === "white" ? "🤍 純白貼圖模式" : null;
-          if (!label) { await reply(event.replyToken, "🎨 這個場景模式按鈕已經過期了，請點「🎨 做貼圖」重新開始。", "sticker"); return; }
-          await handleStickerPick(event.replyToken, event.source?.userId || "", 2, label, context,
+          await handleStickerPick(event.replyToken, event.source?.userId || "", 2,
+            parts[2] === "white" ? "純白背景" : "情境小景模式", context,
             event.webhookEventId || null, flowM);
           return;
         }
@@ -3125,7 +3051,7 @@ export default async (req, context) => {
             const uidCu = event.source?.userId || "";
             const st = await getState(db, uidCu);
             const okCu = (st?.step === "guided" || st?.step === "awaiting_custom")
-              && st?.data?.step === idx && [0, 1, 2].includes(idx)
+              && st?.data?.step === idx && idx === 1
               && flowHeal(st.data, flowC, (st?.step === "guided" || st?.step === "awaiting_custom") && st?.data?.step === idx, "custom") && !flowExpired(st.data);
             if (!okCu) {
               if (!(await resumeFlow(event.replyToken, st)))

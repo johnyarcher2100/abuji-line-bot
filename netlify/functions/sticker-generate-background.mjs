@@ -6,7 +6,7 @@
 // 絕不 throw——Netlify 對失敗的 background function 會自動重試，throw 會造成重複生圖、重複扣費。
 import crypto from "node:crypto";
 import { getClient } from "./lib/coupon.mjs";
-import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage, photoSafeSubject, getState, setState, assertStyleForMode, assertSubjectPresent, assertSceneMode, mergeMemeCycle, buildPackZip, pack40Batches } from "./lib/sticker.mjs";
+import { generateStickers, generateStickerSheet, sliceStickerSheet, storeStickerImage, photoSafeSubject, getState, setState, assertStyleForMode, assertSubjectPresent, assertSceneMode, assertPhotoVignetteGeneration, mergeMemeCycle, buildPackZip, pack40Batches } from "./lib/sticker.mjs";
 
 function keyOk(given) {
   // 三密碼分開：背景生成只認 INTERNAL_KEY，不再兼用 ADMIN_PASSWORD；
@@ -73,11 +73,14 @@ export default async (req) => {
     // 搶到後 assert 失敗由 catch 以 claim 條件標 failed，明示不降級生成。
     if (!["set", "pack40", "single", "animate"].includes(mode || "single"))
       throw new Error(`未知生成模式（${mode}），已停止生成`);
-    // 舊觸發無 sceneMode 預設純白；未知值停止標 failed，不降級
-    const sceneMode = assertSceneMode(body.sceneMode);
+    // 生成端 assert（2026-12-30 照片-only＋5 小景）：有照片＋真人風格＋
+    // 場景屬於 5 種之一＋sceneMode=vignette，缺任一標 failed 不降級生成
+    assertPhotoVignetteGeneration({ photoUrl: body.photoUrl || null, style,
+      scene: body.scene || null, sceneMode: body.sceneMode || null });
+    const sceneMode = "vignette";
     assertSubjectPresent(body.subject);
     const finalStyle = assertStyleForMode(style, body.photoUrl || null);
-    const subject = body.photoUrl ? photoSafeSubject(body.subject) : body.subject;
+    const subject = photoSafeSubject(body.subject);
     if (!subject) throw new Error("主角遺失，已停止生成");
 
     console.log("[sticker-bg] start", setId, style, mode || "single", "photoMode=", !!body.photoUrl, "sceneMode=", sceneMode);
@@ -108,7 +111,7 @@ export default async (req) => {
         for (let attempt = 0; attempt < 2 && !cells; attempt++) {
           try {
             let usedTexts = [], usedPoses = [], usedFingerprints = [], cyc = null;
-            const sheet = await generateStickerSheet({ style: finalStyle, subject, photoUrl: body.photoUrl || null, sceneMode,
+            const sheet = await generateStickerSheet({ style: finalStyle, subject, photoUrl: body.photoUrl || null, scene: body.scene, sceneMode,
               recentTexts, onTexts: (t) => { usedTexts = t; }, memeCycle, onMemeCycle: (c) => { cyc = c; },
               recentPoses, onPoses: (x) => { usedPoses = x; },
               recentFingerprints, onFingerprints: (x) => { usedFingerprints = x; } });
@@ -141,7 +144,7 @@ export default async (req) => {
       } else console.error("[sticker-bg] recent merge skipped: state read failed");
       urls = allCells.map((c) => `data:image/png;base64,${c.toString("base64")}`);
     } else {
-      urls = await generateStickers({ style: finalStyle, subject, photoUrl: body.photoUrl || null, sceneMode });
+      urls = await generateStickers({ style: finalStyle, subject, photoUrl: body.photoUrl || null, scene: body.scene, sceneMode });
     }
     console.log("[sticker-bg] generated", urls.length);
     const expected = mode === "pack40" ? 40 : mode === "set" ? 12 : urls.length;
