@@ -3123,9 +3123,8 @@ export default async (req, context) => {
             else if (!packN.main || !packN.selected.includes(packN.main)) await handlePackPreview(event.replyToken, uidN, "main", packN);
             else if (!packN.tab || !packN.selected.includes(packN.tab)) await handlePackPreview(event.replyToken, uidN, "tab", packN);
             else {
-              const url = await buildPackZip(uidN, packN.selected, packN.main, packN.tab);
-              await reply(event.replyToken,
-                `📦 打包完成！40 張貼圖＋ main.png 主圖＋ tab.png 標籤圖，可直接上傳 LINE Creators Market。\n下載 zip（7 天有效）：${url}\n\n想自動上架不用自己來：打「打包下載」寫下正式名稱並同意，阿布吉就會優先排入上架排程依序送審，約 3 天後可上架（預估）。`, "sticker");
+              // 「➡️ 下一步：打包下載」與打字「打包下載」同一入口：先命名同意自動上架
+              await handlePackDownload(event.replyToken, uidN, stN, packN);
             }
           } catch (err) {
             console.error("packnext failed", err.message);
@@ -3556,14 +3555,15 @@ export default async (req, context) => {
           }
           if (kind === "main") { await handlePackPreview(event.replyToken, event.source?.userId || "", "tab", pack); return; }
           if (kind === "tab") {
-            // 主圖＋標籤＋40 張齊了就自動打包，不用用戶再輸入
+            // 主圖＋標籤＋40 張齊了直接進命名流程：寫中文正式名稱、同意自動上架
             try {
-              const url = await buildPackZip(event.source?.userId || "", pack.selected, pack.main, pack.tab);
-              await reply(event.replyToken,
-                `🏷️ 標籤圖確定！主圖＋標籤＋40 張都齊了，已自動打包完成 📦\n40 張貼圖（370×320）＋ main.png 主圖（240×240）＋ tab.png 標籤圖（96×74），全部 PNG 去背 1MB 以下，可直接上傳 LINE Creators Market 申請自製貼圖。\n下載 zip（7 天有效）：${url}\n\n想自動上架不用自己來：打「打包下載」寫下正式名稱並同意，阿布吉就會優先排入上架排程依序送審，約 3 天後可上架（預估）。`, "sticker");
+              const uidTab = event.source?.userId || "";
+              const stTab = await getState(db, uidTab);
+              await handlePackDownload(event.replyToken, uidTab,
+                stTab ? { ...stTab, data: { ...(stTab.data || {}), pack } } : stTab, pack);
             } catch (err) {
               console.error("auto pack failed", err.message);
-              await reply(event.replyToken, "🏷️ 標籤圖確定！但自動打包失敗，請點「📦 打包區」再試一次。", "sticker");
+              await reply(event.replyToken, "🏷️ 標籤圖確定！但進命名流程失敗，請點「📦 打包區」再試一次。", "sticker");
             }
             return;
           }
