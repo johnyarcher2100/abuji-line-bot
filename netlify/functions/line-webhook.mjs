@@ -2999,7 +2999,7 @@ export default async (req, context) => {
             await reply(event.replyToken, "🔒 嘗試次數太多，請 30 分鐘後再輸入「貴賓」重新嘗試。", "travel");
           } else {
             await reply(event.replyToken,
-              `${(replies.vip || {}).wrong || "日期不正確"}（還剩 ${rec.remaining} 次機會）`, "travel");
+              `${(replies.vip || {}).wrong || "日期不正確"}（還剩 ${rec.remaining} 次機會）`, false);
           }
           return;
         }
