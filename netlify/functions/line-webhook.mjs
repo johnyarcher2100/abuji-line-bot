@@ -2100,7 +2100,7 @@ async function handleHotVideos(replyToken, context) {
       }
       await replyFlex(
         replyToken,
-        buildHotVideosCarousel(videos, hot.altText || "熱門影片", hot.moreCard || null),
+        buildHotVideosCarousel(videos, hot.altText || "熱門影片", hot.moreCard || null, true),
         "🔥 熱門影片來了！左右滑動挑喜歡的，最後一格可以看更多。\n看完想換分類，點下方按鈕就好。"
       );
     } catch (err) {
@@ -2137,7 +2137,7 @@ async function handleCategory(replyToken, context, name) {
       }
       await replyFlex(
         replyToken,
-        buildHotVideosCarousel(videos, cat.altText || name, cat.moreCard || null),
+        buildHotVideosCarousel(videos, cat.altText || name, cat.moreCard || null, true),
         `🎬 ${name}的影片來了！左右滑動挑喜歡的，最後一格「其他影片」有完整播放清單。\n想看別的分類，點下方按鈕切換。`
       );
     } catch (err) {

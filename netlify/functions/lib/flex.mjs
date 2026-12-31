@@ -19,7 +19,7 @@ function clamp(str, max) {
 /**
  * 把單支影片做成一張 bubble
  */
-function videoBubble(video) {
+function videoBubble(video, shareable = false) {
   const title = clamp(video.title, MAX_TITLE_LEN);
   const desc = clamp(video.description, MAX_DESC_LEN);
 
@@ -84,10 +84,12 @@ function videoBubble(video) {
     bubble.footer = {
       type: "box",
       layout: "vertical",
+      spacing: "sm",
       contents: [
         {
           type: "button",
           style: "primary",
+          color: LINE_GREEN,
           height: "sm",
           action: {
             type: "uri",
@@ -95,6 +97,17 @@ function videoBubble(video) {
             uri: video.url,
           },
         },
+        ...(shareable ? [{
+          type: "button",
+          style: "secondary",
+          height: "sm",
+          action: {
+            type: "uri",
+            label: "📤 分享給好友",
+            uri: "https://liff.line.me/2013509318-yPtBuG9o?title=" + encodeURIComponent("🎬 " + title)
+              + "&body=" + encodeURIComponent(title + "\n" + video.url + "\n\n加阿布吉好友，看更多旅遊影片！"),
+          },
+        }] : []),
       ],
     };
   }
@@ -110,8 +123,8 @@ function videoBubble(video) {
  * 注意：carousel 的 bubble 陣列欄位是 `contents`，不是 `bubbles`。
  * 用 `bubbles` LINE 會回 400 unknown field "/bubbles"。
  */
-export function buildHotVideosCarousel(videos, altText = "熱門影片", moreCard = null) {
-  const bubbles = (videos || []).map(videoBubble).filter(Boolean);
+export function buildHotVideosCarousel(videos, altText = "熱門影片", moreCard = null, shareable = false) {
+  const bubbles = (videos || []).map((v) => videoBubble(v, shareable)).filter(Boolean);
   // 最後一格「其他影片」：連到播放清單，不是單支影片
   if (moreCard && moreCard.url) {
     bubbles.push(
