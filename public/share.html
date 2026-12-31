@@ -16,14 +16,47 @@
 </style>
 </head>
 <body>
-<img src="https://abuji-line-bot.netlify.app/promo-sticker/hero01.jpg" alt="一張照片15分鐘做40張貼圖">
-<h1>🎆 讓自己的臉出現在貼圖小舖！</h1>
+<img id="heroImg" src="https://abuji-line-bot.netlify.app/promo-sticker/hero01.jpg" alt="一張照片15分鐘做40張貼圖">
+<h1 id="headline">🎆 讓自己的臉出現在貼圖小舖！</h1>
 <p>📸 一張照片　⏱️ 15 分鐘　🎉 40 張專屬貼圖<br>自動上架，約 5 天後貼圖小舖買得到你自己</p>
 <button id="shareBtn" disabled>📤 分享給好友</button>
 <div id="msg">載入中…</div>
 <script>
 const LIFF_ID = "2013509318-yPtBuG9o";
-const flexMessage = {
+// 個人化參數：?img=&title=（LIFF 可能包在 liff.state 裡，兩種都讀）
+function readParams() {
+  const q = new URLSearchParams(location.search);
+  let img = q.get("img"), title = q.get("title");
+  if (!img && q.get("liff.state")) {
+    try {
+      const st = new URLSearchParams(q.get("liff.state").replace(/^\?/, ""));
+      img = st.get("img"); title = st.get("title");
+    } catch {}
+  }
+  return { img, title };
+}
+const params = readParams();
+const isMine = !!(params.img && params.title);
+if (isMine) {
+  document.getElementById("heroImg").src = params.img;
+  document.getElementById("headline").textContent = "🎉 我做的貼圖「" + params.title + "」完成了！";
+}
+const flexMessage = isMine ? {
+  type: "flex",
+  altText: "🎉 我做的貼圖「" + params.title + "」完成了！一張照片15分鐘做40張，自動上架，約5天後貼圖小舖買得到我自己！",
+  contents: {
+    type: "bubble", size: "mega",
+    hero: { type: "image", url: params.img, size: "full", aspectRatio: "1:1", aspectMode: "fit", backgroundColor: "#FFF7ED" },
+    body: { type: "box", layout: "vertical", spacing: "md", paddingAll: "20px", contents: [
+      { type: "text", text: "🎉 我的貼圖完成了！", weight: "bold", size: "xl", color: "#1A1A1A", wrap: true },
+      { type: "text", text: "「" + params.title + "」40 張專屬貼圖", weight: "bold", size: "md", color: "#E65100", wrap: true },
+      { type: "text", text: "📸 一張照片　⏱️ 15 分鐘　🚀 自動上架\n約 5 天後貼圖小舖買得到我自己！\n你也來做一組 👇", size: "sm", color: "#555555", wrap: true }
+    ]},
+    footer: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "16px", contents: [
+      { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "uri", label: "🎨 我也要做我的貼圖", uri: "https://line.me/R/ti/p/@601utkfi" } }
+    ]}
+  }
+} : {
   type: "flex",
   altText: "📸 一張照片15分鐘做40張貼圖，自動上架，約5天後貼圖小舖買得到你自己！",
   contents: {

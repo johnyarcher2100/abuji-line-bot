@@ -1269,6 +1269,30 @@ async function clearSubmitFlow(db, userId, st) {
   const { submitNameFlow, ...rest } = st?.data || {};
   await setState(db, userId, st?.step || "idle", rest, st);
 }
+
+// 我的貼圖分享卡：打包完成/入列後附上，按鈕走 LIFF 整張卡分享給好友
+async function myStickerShareCard(pack, zhTitle) {
+  let img = "https://abuji-line-bot.netlify.app/promo-sticker/hero01.jpg";
+  try { if (pack?.main) img = await signStickerImage(pack.main); } catch {}
+  const title = zhTitle || "我的專屬貼圖";
+  const liffUrl = "https://liff.line.me/2013509318-yPtBuG9o?img=" + encodeURIComponent(img) + "&title=" + encodeURIComponent(title);
+  return {
+    type: "flex",
+    altText: `🎉 我做的貼圖「${title}」完成了，分享給好友看看！`,
+    contents: {
+      type: "bubble", size: "mega",
+      hero: { type: "image", url: img, size: "full", aspectRatio: "1:1", aspectMode: "fit", backgroundColor: "#FFF7ED" },
+      body: { type: "box", layout: "vertical", spacing: "md", paddingAll: "20px", contents: [
+        { type: "text", text: "🎉 我的貼圖完成了！", weight: "bold", size: "xl", color: "#1A1A1A", wrap: true },
+        { type: "text", text: `「${title}」40 張專屬貼圖`, weight: "bold", size: "md", color: "#E65100", wrap: true },
+        { type: "text", text: "📸 一張照片　⏱️ 15 分鐘　🚀 自動上架\n約 5 天後貼圖小舖買得到我自己！\n分享給朋友，讓他們也做一組 👇", size: "sm", color: "#555555", wrap: true },
+      ] },
+      footer: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "16px", contents: [
+        { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "uri", label: "📤 分享我的貼圖給好友", uri: liffUrl } },
+      ] },
+    },
+  };
+}
 // 「打包下載」滿 40 合法時入口：已入列回狀態＋zip；未入列進命名流程
 async function handlePackDownload(replyToken, userId, st, pack) {
   const db = getClient();
@@ -1280,8 +1304,10 @@ async function handlePackDownload(replyToken, userId, st, pack) {
     if (!url) url = (await submitZipInfo(userId, st, pack)).url;
     const dateStr = new Date(queued.queuedAt).toLocaleDateString("zh-TW",
       { timeZone: "Asia/Taipei", month: "numeric", day: "numeric" });
-    await reply(replyToken,
-      `🚀 這組已優先排入自動上架佇列，不用重複命名喔！\n正式名稱：${queued.zhTitle}／${queued.enTitle}\n排入日期：${dateStr}，${submitEtaText(queued.queuedAt)}。\n\n下載 zip（7 天有效）：${url}`, "sticker");
+    await replyMessages(replyToken, [
+      { type: "text", text: `🚀 這組已優先排入自動上架佇列，不用重複命名喔！\n正式名稱：${queued.zhTitle}／${queued.enTitle}\n排入日期：${dateStr}，${submitEtaText(queued.queuedAt)}。\n\n下載 zip（7 天有效）：${url}` },
+      await myStickerShareCard(pack, queued.zhTitle),
+    ], "sticker");
     return;
   }
   const now = Date.now();
@@ -1357,8 +1383,10 @@ async function handleSubmitNameText(replyToken, userId, rawText, originalText, c
       await clearSubmitFlow(db, userId, st).catch(() => {});
       try {
         const { url } = await submitZipInfo(userId, st, pack);
-        await reply(replyToken,
-          `📦 好，這組先不上架。下載 zip（7 天有效）：${url}\n\n之後想自動上架，再打「打包下載」命名同意即可，阿布吉會優先排入上架排程。`, "sticker");
+        await replyMessages(replyToken, [
+          { type: "text", text: `📦 好，這組先不上架。下載 zip（7 天有效）：${url}\n\n之後想自動上架，再打「打包下載」命名同意即可，阿布吉會優先排入上架排程。` },
+          await myStickerShareCard(pack, cur.zhTitle),
+        ], "sticker");
       } catch (err) {
         console.error("pack failed", err.message);
         await reply(replyToken, "📦 打包失敗，請稍後再打「打包下載」試一次。", "sticker");
@@ -1406,8 +1434,10 @@ async function handleSubmitNameText(replyToken, userId, rawText, originalText, c
       { ...rest, submitQueue: Object.fromEntries(entries) }, st);
     const notify = notifyPabblySubmit(record).catch(() => false);
     if (context && typeof context.waitUntil === "function") context.waitUntil(notify);
-    await reply(replyToken,
-      `🚀 已優先排入自動上架佇列！\n正式名稱：${cur.zhTitle}／${cur.enTitle}\n阿布吉會依序自動送審，你不用自己上架，${submitEtaText(queuedAt)}。\n\n下載 zip（7 天有效）：${zip.url}`, "sticker");
+    await replyMessages(replyToken, [
+      { type: "text", text: `🚀 已優先排入自動上架佇列！\n正式名稱：${cur.zhTitle}／${cur.enTitle}\n阿布吉會依序自動送審，你不用自己上架，${submitEtaText(queuedAt)}。\n\n下載 zip（7 天有效）：${zip.url}` },
+      await myStickerShareCard(pack, cur.zhTitle),
+    ], "sticker");
     return true;
   }
   return false;
