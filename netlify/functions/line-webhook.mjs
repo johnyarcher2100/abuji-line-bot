@@ -2457,7 +2457,7 @@ export default async (req, context) => {
         const userId = event.source?.userId || "";
         const rawText = normalize(event.message.text);
         // 選單/功能指令優先於所有等待狀態：先清掉位置意圖，避免之後傳位置被舊意圖誤判
-        const MENU_COMMANDS = ["分享好友","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院","扭蛋機","扭蛋","抽扭蛋","我的收藏","收藏","開啟扭蛋","關閉扭蛋","扭蛋管理","法拍屋","法拍","找法拍","找股票","股票優選","股票","優選10檔","我的追蹤","追蹤清單","新增追蹤","加追蹤","3D登山地圖","登山地圖","3D地圖"];
+        const MENU_COMMANDS = ["分享好友","分享貼圖","找景點","景點","附近景點","找景點去玩","找美食","美食","附近吃的","找吃的","吃什麼","找停車","停車","停車場","找車位","管理者","coupon","Coupon","COUPON","優惠券","打包","打包區","打包下載","打包狀態","我的貼圖","貼圖教學","教學","做貼圖","貼圖","貼圖大亨","功能","選單","熱門影片","愛旅行","小教室","居家改造","學料理","露營趣","貴賓","垃圾車","換住址","電影情報站","電影","看電影","票房TOP10","票房top10","票房Top10","票房","電影票房","附近電影院","電影院","找電影院","扭蛋機","扭蛋","抽扭蛋","我的收藏","收藏","開啟扭蛋","關閉扭蛋","扭蛋管理","法拍屋","法拍","找法拍","找股票","股票優選","股票","優選10檔","我的追蹤","追蹤清單","新增追蹤","加追蹤","3D登山地圖","登山地圖","3D地圖"];
         const isMenuCommand = MENU_COMMANDS.includes(rawText) || /^(?:查股票|股票)\s*[0-9]{4,6}[A-Z]?$/i.test(rawText);
         if (isMenuCommand && userId) {
           // 等待跨區清除：選單指令屬哪一專區，就清其他專區的等待
@@ -2481,10 +2481,31 @@ export default async (req, context) => {
             : "好的，已取消目前的操作。需要什麼再點下方按鈕，或直接打字問我喔！", wasNaming ? "sticker" : true);
           return;
         }
-        // 分享好友：給加好友連結 + 一鍵分享
-        if (rawText === "分享好友") {
-          await reply(event.replyToken,
-            "📤 把阿布吉分享給好友吧！\n\n加好友連結：\nhttps://line.me/R/ti/p/@601utkfi\n\n一鍵分享給 LINE 好友：\nhttps://line.me/R/share?text=%E9%98%BF%E5%B8%83%E5%90%89%20LINE%20%E6%A9%9F%E5%99%A8%E4%BA%BA%EF%BC%9A%E7%9C%8B%E5%BD%B1%E7%89%87%E3%80%81%E9%A0%98%E5%84%AA%E6%83%A0%E5%88%B8%EF%BC%8C%E5%8A%A0%E5%A5%BD%E5%8F%8B%20%F0%9F%91%89%20https%3A//line.me/R/ti/p/%40601utkfi", true);
+        // 分享好友：漂亮 Flex 圖文卡，一鍵分享給好友 + 加好友
+        if (rawText === "分享好友" || rawText === "分享貼圖") {
+          const shareText = "https://line.me/R/msg/text/?" + encodeURIComponent("🎆 讓自己的臉出現在貼圖小舖！\n\n📸 一張照片\n⏱️ 15 分鐘\n🎉 40 張專屬你的 LINE 貼圖直接出爐\n\n每一張都是你本人，表情、動作、梗話張張不同\n🚀 不用自己上架，阿布吉自動幫你送審\n約 5 天後，貼圖小舖就能買到「你自己」！\n\n👉 LINE 搜尋 @601utkfi「阿布吉」\n點「🎨 做貼圖」，現在就做你的第一組！\n加好友：https://line.me/R/ti/p/@601utkfi");
+          await replyMessages(event.replyToken, [{
+            type: "flex",
+            altText: "📸 一張照片15分鐘做40張貼圖，分享給好友一起玩！",
+            contents: {
+              type: "bubble", size: "mega",
+              hero: { type: "image", url: "https://abuji-line-bot.netlify.app/promo-sticker/hero01.jpg", size: "full", aspectRatio: "1200:630", aspectMode: "cover" },
+              body: { type: "box", layout: "vertical", spacing: "md", paddingAll: "20px", contents: [
+                { type: "text", text: "🎆 讓自己的臉出現在貼圖小舖！", weight: "bold", size: "xl", color: "#1A1A1A", wrap: true },
+                { type: "text", text: "📸 一張照片　⏱️ 15 分鐘　🎉 40 張專屬貼圖", weight: "bold", size: "md", color: "#E65100", wrap: true },
+                { type: "text", text: "每一張都是你本人，表情、動作、梗話張張不同。不用自己上架，阿布吉自動幫你送審，約 5 天後貼圖小舖就能買到「你自己」！", size: "sm", color: "#555555", wrap: true },
+                { type: "separator", margin: "md" },
+                { type: "text", text: "👇 按「分享給好友」，選朋友就傳出去了", size: "xs", color: "#999999", align: "center" },
+              ] },
+              footer: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "16px", contents: [
+                { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "uri", label: "📤 分享給好友", uri: shareText } },
+                { type: "box", layout: "horizontal", spacing: "sm", contents: [
+                  { type: "button", style: "secondary", height: "sm", action: { type: "uri", label: "➕ 加阿布吉好友", uri: "https://line.me/R/ti/p/@601utkfi" } },
+                  { type: "button", style: "secondary", height: "sm", action: { type: "message", label: "🎨 我也要做貼圖", text: "做貼圖" } },
+                ] },
+              ] },
+            },
+          }], true);
           return;
         }
         if (["找景點", "景點", "附近景點", "找景點去玩"].includes(rawText)) {
