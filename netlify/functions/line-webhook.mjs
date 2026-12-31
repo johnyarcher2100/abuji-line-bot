@@ -1238,14 +1238,14 @@ async function reconcilePack(db, userId, rawPack, st = null, opts = {}) {
 
 // ── 打包下載命名＋自動上架佇列（2026-12-30 洗歌定版：所有用戶開放）──
 // 滿 40＋主圖標籤合法時按「打包下載」先命名（中文→英文→同意確認），
-// 同意後優先進送審佇列依序送、約 3 天可上架（預估）；拒絕只給 zip。
+// 同意後優先進送審佇列依序送、約 5 天後可在貼圖小舖自行購買使用（預估）；拒絕只給 zip。
 const SUBMIT_FLOW_TTL_MS = 30 * 60 * 1000;
 const SUBMIT_AGREE_TEXTS = ["✅同意自動上架", "同意自動上架"];
 const SUBMIT_DECLINE_TEXTS = ["❌先不要，只下載", "❌先不要只下載", "先不要，只下載", "先不要只下載", "只下載"];
 const SUBMIT_EDIT_EN_TEXTS = ["✏️修改英文名", "修改英文名"];
 function submitConfirmMessage(zhTitle, enTitle) {
   return { type: "text",
-    text: `🚀 最後確認自動上架\n正式名稱：${zhTitle}／${enTitle}\n（英文名由 AI 翻譯代入，想改按「✏️ 修改英文名」）\n\n按下「✅ 同意自動上架」代表你同意：\n・由阿布吉以其 LINE Creators 帳號協助送審上架，上架帳號與收益歸阿布吉\n・照片為你本人或已取得使用同意\n・使用 AI 如實申報、最便宜價格 NT$42、審核通過自動開售\n・優先排入上架排程依序送審，約 3 天後可上架為預估（審核/退件時間不保證，退件會修正重送）\n・zip 照常可下載\n\n不想上架就按「❌ 先不要，只下載」。`,
+    text: `🚀 最後確認自動上架\n正式名稱：${zhTitle}／${enTitle}\n（英文名由 AI 翻譯代入，想改按「✏️ 修改英文名」）\n\n按下「✅ 同意自動上架」代表你同意：\n・由阿布吉以其 LINE Creators 帳號協助送審上架，上架帳號與收益歸阿布吉\n・照片為你本人或已取得使用同意\n・使用 AI 如實申報、最便宜價格 NT$42、審核通過自動開售\n・優先排入上架排程依序送審，約 5 天後可在貼圖小舖自行購買使用（預估，審核/退件時間不保證，退件會修正重送）\n・zip 照常可下載\n\n不想上架就按「❌ 先不要，只下載」。`,
     quickReply: { items: [
       { type: "action", action: { type: "message", label: "✅ 同意自動上架", text: "✅ 同意自動上架" } },
       { type: "action", action: { type: "message", label: "✏️ 修改英文名", text: "✏️ 修改英文名" } },
@@ -1253,9 +1253,9 @@ function submitConfirmMessage(zhTitle, enTitle) {
     ] } };
 }
 function submitEtaText(queuedAt) {
-  const d = new Date(new Date(queuedAt).getTime() + 3 * 24 * 3600 * 1000);
+  const d = new Date(new Date(queuedAt).getTime() + 5 * 24 * 3600 * 1000);
   const s = d.toLocaleDateString("zh-TW", { timeZone: "Asia/Taipei", month: "numeric", day: "numeric" });
-  return `約 3 天後（${s} 前後）可上架（預估，審核/退件時間不保證，退件會修正重送）`;
+  return `約 5 天後（${s} 前後）可在貼圖小舖自行購買使用（預估，審核/退件時間不保證，退件會修正重送）`;
 }
 async function submitZipInfo(userId, st, pack) {
   const cached = st?.data?.autoPack;
