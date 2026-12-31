@@ -1281,13 +1281,15 @@ async function myStickerShareCard(pack, zhTitle) {
     altText: `🎉 我做的貼圖「${title}」完成了，分享給好友看看！`,
     contents: {
       type: "bubble", size: "mega",
-      hero: { type: "image", url: img, size: "full", aspectRatio: "1:1", aspectMode: "fit", backgroundColor: "#FFF7ED" },
-      body: { type: "box", layout: "vertical", spacing: "md", paddingAll: "20px", contents: [
-        { type: "text", text: "🎉 我的貼圖完成了！", weight: "bold", size: "xl", color: "#1A1A1A", wrap: true },
-        { type: "text", text: `「${title}」40 張專屬貼圖`, weight: "bold", size: "md", color: "#E65100", wrap: true },
-        { type: "text", text: "📸 一張照片　⏱️ 15 分鐘　🚀 自動上架\n約 5 天後貼圖小舖買得到我自己！\n分享給朋友，讓他們也做一組 👇", size: "sm", color: "#555555", wrap: true },
+      hero: { type: "image", url: img, size: "full", aspectRatio: "1:1", aspectMode: "fit", backgroundColor: "#FFF3E0" },
+      body: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "22px", backgroundColor: "#FFF7ED", contents: [
+        { type: "text", text: "🎉 我的貼圖完成了！", weight: "bold", size: "xxl", color: "#1A1A1A", align: "center", wrap: true },
+        { type: "text", text: `「${title}」`, weight: "bold", size: "lg", color: "#E65100", align: "center", wrap: true },
+        { type: "text", text: "40 張專屬貼圖 · 一張照片 15 分鐘完成", size: "sm", color: "#8D6E63", align: "center", wrap: true },
+        { type: "separator", margin: "md", color: "#FFD9B3" },
+        { type: "text", text: "🚀 自動上架，約 5 天後貼圖小舖買得到我自己！", size: "sm", color: "#555555", align: "center", wrap: true, margin: "md" },
       ] },
-      footer: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "16px", contents: [
+      footer: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "16px", backgroundColor: "#FFF7ED", contents: [
         { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "uri", label: "📤 分享我的貼圖給好友", uri: liffUrl } },
       ] },
     },
