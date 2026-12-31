@@ -2598,31 +2598,53 @@ export default async (req, context) => {
             : "好的，已取消目前的操作。需要什麼再點下方按鈕，或直接打字問我喔！", wasNaming ? "sticker" : true);
           return;
         }
-        // 分享好友：漂亮 Flex 圖文卡，一鍵分享給好友 + 加好友
+        // 分享好友：各功能亮點 Flex 卡輪播，每張都能整張分享給好友
         if (rawText === "分享好友" || rawText === "分享貼圖") {
-          const shareText = "https://line.me/R/msg/text/?" + encodeURIComponent("🎆 讓自己的臉出現在貼圖小舖！\n\n📸 一張照片\n⏱️ 15 分鐘\n🎉 40 張專屬你的 LINE 貼圖直接出爐\n\n每一張都是你本人，表情、動作、梗話張張不同\n🚀 不用自己上架，阿布吉自動幫你送審\n約 5 天後，貼圖小舖就能買到「你自己」！\n\n👉 LINE 搜尋 @601utkfi「阿布吉」\n點「🎨 做貼圖」，現在就做你的第一組！\n加好友：https://line.me/R/ti/p/@601utkfi\n廣告圖：https://abuji-line-bot.netlify.app/promo-sticker/hero01.jpg");
-          await replyMessages(event.replyToken, [{
-            type: "flex",
-            altText: "📸 一張照片15分鐘做40張貼圖，分享給好友一起玩！",
-            contents: {
+          const features = [
+            { img: "hero01.jpg", title: "🎆 讓自己的臉出現在貼圖小舖！",
+              sub: "📸 一張照片　⏱️ 15 分鐘　🎉 40 張專屬貼圖",
+              body: "每一張都是你本人，表情、動作、梗話張張不同。不用自己上架，阿布吉自動幫你送審，約 5 天後貼圖小舖就能買到「你自己」！",
+              shareTitle: "一張照片15分鐘做40張貼圖" },
+            { img: "hero-parking.jpg", title: "🅿️ 附近停車位，即時空位馬上看",
+              sub: "有位／滿位／價格距離一次看清",
+              body: "傳位置就給你最近 10 個停車場，即時空位、價格大字、當日最高價警示，不再繞圈找車位！",
+              shareTitle: "附近停車位即時空位馬上看" },
+            { img: "hero-scenic.jpg", title: "🏞️ 附近美食景點，傳位置馬上找",
+              sub: "在地名店 · 夜市老街 · 距離一次看",
+              body: "美食 10＋景點 10，照片、距離、導航一次給你，出門玩不用再做功課！",
+              shareTitle: "附近美食景點傳位置馬上找" },
+            { img: "hero-garbage.jpg", title: "🚛 垃圾車幾點來，即時位置看得到",
+              sub: "全台班表 · 不再追垃圾車",
+              body: "輸入住址或傳位置，整週班表＋即時狀態一次看，倒垃圾從容出門！",
+              shareTitle: "垃圾車幾點來即時位置看得到" },
+            { img: "hero-hiking.jpg", title: "⛰️ 3D 登山地圖，爬完生成飛行影片",
+              sub: "記錄路線 · 分享你的山",
+              body: "只按開始／結束自動記錄，結束生成 3D 飛行影片＋數據評價，山友必備！",
+              shareTitle: "3D登山地圖爬完生成飛行影片" },
+          ];
+          const bubbles = features.map((f) => {
+            const imgUrl = "https://abuji-line-bot.netlify.app/promo-sticker/" + f.img;
+            const liffUrl = "https://liff.line.me/2013509318-yPtBuG9o?img=" + encodeURIComponent(imgUrl)
+              + "&title=" + encodeURIComponent(f.shareTitle)
+              + "&body=" + encodeURIComponent(f.title + "\n" + f.sub + "\n" + f.body);
+            return {
               type: "bubble", size: "mega",
-              hero: { type: "image", url: "https://abuji-line-bot.netlify.app/promo-sticker/hero01.jpg", size: "full", aspectRatio: "1200:630", aspectMode: "cover" },
-              body: { type: "box", layout: "vertical", spacing: "md", paddingAll: "20px", contents: [
-                { type: "text", text: "🎆 讓自己的臉出現在貼圖小舖！", weight: "bold", size: "xl", color: "#1A1A1A", wrap: true },
-                { type: "text", text: "📸 一張照片　⏱️ 15 分鐘　🎉 40 張專屬貼圖", weight: "bold", size: "md", color: "#E65100", wrap: true },
-                { type: "text", text: "每一張都是你本人，表情、動作、梗話張張不同。不用自己上架，阿布吉自動幫你送審，約 5 天後貼圖小舖就能買到「你自己」！", size: "sm", color: "#555555", wrap: true },
-                { type: "separator", margin: "md" },
-                { type: "text", text: "👇 按「分享給好友」，整張圖文卡傳給朋友", size: "xs", color: "#999999", align: "center" },
+              hero: { type: "image", url: imgUrl, size: "full", aspectRatio: "1200:630", aspectMode: "cover" },
+              body: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "20px", backgroundColor: "#FFF7ED", contents: [
+                { type: "text", text: f.title, weight: "bold", size: "lg", color: "#1A1A1A", wrap: true },
+                { type: "text", text: f.sub, weight: "bold", size: "sm", color: "#E65100", wrap: true },
+                { type: "text", text: f.body, size: "sm", color: "#555555", wrap: true },
               ] },
-              footer: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "16px", contents: [
-                { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "uri", label: "📤 分享給好友", uri: "https://liff.line.me/2013509318-yPtBuG9o" } },
-                { type: "box", layout: "horizontal", spacing: "sm", contents: [
-                  { type: "button", style: "secondary", height: "sm", action: { type: "uri", label: "➕ 加阿布吉好友", uri: "https://line.me/R/ti/p/@601utkfi" } },
-                  { type: "button", style: "secondary", height: "sm", action: { type: "message", label: "🎨 我也要做貼圖", text: "做貼圖" } },
-                ] },
+              footer: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "16px", backgroundColor: "#FFF7ED", contents: [
+                { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "uri", label: "📤 分享給好友", uri: liffUrl } },
+                { type: "button", style: "secondary", height: "sm", action: { type: "uri", label: "➕ 加阿布吉好友", uri: "https://line.me/R/ti/p/@601utkfi" } },
               ] },
-            },
-          }], true);
+            };
+          });
+          await replyMessages(event.replyToken, [
+            { type: "text", text: "📤 阿布吉每個功能都是亮點！左右滑，挑一張分享給好友 👇" },
+            { type: "flex", altText: "阿布吉功能亮點分享卡：做貼圖、找停車、找景點、垃圾車、3D登山", contents: { type: "carousel", contents: bubbles } },
+          ], true);
           return;
         }
         if (["找景點", "景點", "附近景點", "找景點去玩"].includes(rawText)) {

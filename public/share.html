@@ -37,8 +37,13 @@ function readParams() {
   return { img, title, store, body };
 }
 const params = readParams();
+const isFeature = !!(params.img && params.title && params.body && !params.store);
 const isLife = !!(params.body && params.title && !params.img);
-const isMine = !!(params.img && params.title);
+const isMine = !!(params.img && params.title && !params.body);
+if (isFeature) {
+  document.getElementById("heroImg").src = params.img;
+  document.getElementById("headline").textContent = params.title;
+}
 if (isLife) {
   document.getElementById("heroImg").style.display = "none";
   document.getElementById("headline").textContent = params.title;
@@ -47,7 +52,20 @@ if (isMine) {
   document.getElementById("heroImg").src = params.img;
   document.getElementById("headline").textContent = params.store ? "🏆 我的貼圖「" + params.title + "」上架了！" : "🎉 我做的貼圖「" + params.title + "」完成了！";
 }
-const flexMessage = isLife ? {
+const flexMessage = isFeature ? {
+  type: "flex",
+  altText: params.title + "｜阿布吉 @601utkfi",
+  contents: {
+    type: "bubble", size: "mega",
+    hero: { type: "image", url: params.img, size: "full", aspectRatio: "1200:630", aspectMode: "cover" },
+    body: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "20px", backgroundColor: "#FFF7ED", contents: [
+      { type: "text", text: params.body, size: "sm", color: "#555555", wrap: true }
+    ]},
+    footer: { type: "box", layout: "vertical", paddingAll: "16px", backgroundColor: "#FFF7ED", contents: [
+      { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "uri", label: "➕ 加阿布吉好友，馬上用", uri: "https://line.me/R/ti/p/@601utkfi" } }
+    ]}
+  }
+} : isLife ? {
   type: "flex",
   altText: params.title,
   contents: {
