@@ -1317,7 +1317,7 @@ async function onSaleShareCard(pack, zhTitle, storeUrl) {
 
 // 功能亮點分享卡：查到好結果的當下適時出現，整張廣告圖卡分享給好友
 const FEATURE_SHARE = {
-  stock: { img: null, title: "📈 台股優選 10 檔，每天幫你挑好", sub: "法人動向 · 評分判讀 · 追蹤效益",
+  stock: { img: "hero-stock.jpg", title: "📈 台股優選 10 檔，每天幫你挑好", sub: "法人動向 · 評分判讀 · 追蹤效益",
     body: "台灣電子股每天優選 10 檔，前 2 名金色標示，簡卡看關鍵、詳細看判讀新聞，還能追蹤效益。（非投資建議）", shareTitle: "台股優選10檔每天幫你挑好" },
   foreclosure: { img: "hero-foreclosure.jpg", title: "🏠 法拍屋撿便宜，底價坪數一次看", sub: "依縣市查預計開拍 · 公告直連",
     body: "傳位置依縣市回預計開拍 10 間，底價、坪數、坪單價大字看清，司法院公告一鍵直連！", shareTitle: "法拍屋撿便宜底價坪數一次看" },
@@ -2663,7 +2663,7 @@ export default async (req, context) => {
               sub: "愛旅行 · 露營趣 · 學料理",
               body: "六大分類影片輪播，熱門、旅行、露營、料理、居家改造、小教室，滑著看超療癒！",
               shareTitle: "旅遊頻道熱門影片滑著看" },
-            { img: null, title: "📈 台股優選 10 檔，每天幫你挑好",
+            { img: "hero-stock.jpg", title: "📈 台股優選 10 檔，每天幫你挑好",
               sub: "法人動向 · 評分判讀 · 追蹤效益",
               body: "台灣電子股每天優選 10 檔，前 2 名金色標示，簡卡看關鍵、詳細看判讀新聞，還能追蹤效益。（非投資建議）",
               shareTitle: "台股優選10檔每天幫你挑好" },
