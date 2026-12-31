@@ -490,7 +490,7 @@ async function replyPhotoStep(replyToken, data = {}, prefix = "") {
   if (photos.length) {
     const urls = await signStickerImages(photos.map((ph) => ph.path)).catch(() => []);
     const bubbles = photos.map((ph, i) => urls[i] ? {
-      type: "bubble", size: "kilo",
+      type: "bubble", size: "kilo", styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
       hero: { type: "image", url: urls[i], size: "full", aspectRatio: "1:1", aspectMode: "cover",
         action: { type: "uri", label: "看大圖", uri: urls[i] } },
       body: { type: "box", layout: "vertical", contents: [
@@ -1323,6 +1323,28 @@ async function onSaleShareCard(pack, zhTitle, storeUrl) {
     },
   };
 }
+
+// 生活助手結果分享卡：把查詢結果整張卡傳給家人朋友
+function lifeShareCard(title, bodyText) {
+  const liffUrl = "https://liff.line.me/2013509318-yPtBuG9o?title=" + encodeURIComponent(title)
+    + "&body=" + encodeURIComponent(String(bodyText).slice(0, 600));
+  return {
+    type: "flex",
+    altText: title + "，分享給家人朋友",
+    contents: {
+      type: "bubble", size: "mega",
+      body: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "22px", backgroundColor: "#FFF7ED", contents: [
+        { type: "text", text: title, weight: "bold", size: "lg", color: "#1A1A1A", wrap: true },
+        { type: "text", text: String(bodyText).slice(0, 400), size: "sm", color: "#555555", wrap: true },
+        { type: "separator", margin: "md", color: "#FFD9B3" },
+        { type: "text", text: "👇 傳給家人朋友，一起參考", size: "xs", color: "#8D6E63", align: "center", margin: "md" },
+      ] },
+      footer: { type: "box", layout: "vertical", paddingAll: "16px", backgroundColor: "#FFF7ED", contents: [
+        { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "uri", label: "📤 分享給家人朋友", uri: liffUrl } },
+      ] },
+    },
+  };
+}
 // 「打包下載」滿 40 合法時入口：已入列回狀態＋zip；未入列進命名流程
 async function handlePackDownload(replyToken, userId, st, pack) {
   const db = getClient();
@@ -1530,9 +1552,9 @@ async function handlePackPreview(replyToken, userId, stage = null, packOverride 
     const url = signed[i];
     if (!url) continue;
     const tags = [path === pack.main ? "⭐主圖" : "", path === pack.tab ? "🏷️標籤" : ""].filter(Boolean).join(" ");
-    bubbles.push({ type: "bubble", size: "kilo",
+    bubbles.push({ type: "bubble", size: "kilo", styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
       hero: { type: "image", url, size: "full", aspectRatio: "1:1", aspectMode: "fit",
-        backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: url } },
+        backgroundColor: "#FFF3E0", action: { type: "uri", label: "看大圖", uri: url } },
       body: { type: "box", layout: "vertical", contents: [
         { type: "text", text: `已選 ${bubbles.length + 1}${tags ? " " + tags : ""}`, weight: "bold", size: "md" } ]},
       footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
@@ -1666,9 +1688,9 @@ async function handleMyStickers(replyToken, userId, batch = false) {
       return;
     }
     const bubbles = urls.slice(0, 12).map(({ url: u, prompt, path }, i) => ({
-      type: "bubble", size: "kilo",
+      type: "bubble", size: "kilo", styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
       hero: { type: "image", url: u, size: "full", aspectRatio: "1:1", aspectMode: "fit",
-        backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: u } },
+        backgroundColor: "#FFF3E0", action: { type: "uri", label: "看大圖", uri: u } },
       body: { type: "box", layout: "vertical", contents: [
         { type: "text", text: `貼圖 ${i + 1}`, weight: "bold", size: "md" },
         // 不顯示 prompt 描述（洗歌 2026-12-22：對用戶沒意義）；prompt 仍用於真人擋捐判斷
@@ -2441,7 +2463,11 @@ export default async (req, context) => {
             const prev=locSt || await (async () => { await ensureStickerUser(db,locUserId); return getState(db,locUserId); })();
             const addr=event.message.address||"我的位置";
             await setState(db,locUserId,prev?.step||"idle",{...(prev?.data||{}),locIntent:null,locIntentUntil:null,garbageAwait:false,garbageAwaitUntil:null,garbage:{address:addr,lat:event.message.latitude,lng:event.message.longitude}},prev);
-            await reply(event.replyToken, await garbageReport(addr,event.message.latitude,event.message.longitude), "life");
+            const garbageText = await garbageReport(addr,event.message.latitude,event.message.longitude);
+            await replyMessages(event.replyToken, [
+              { type: "text", text: garbageText },
+              lifeShareCard("🚛 垃圾車時間", garbageText + "\n\n加阿布吉好友，查你家垃圾車時間！"),
+            ], "life");
           } catch(e){ console.error("garbage loc failed",e.message); await reply(event.replyToken,"🚛 垃圾車查詢失敗，請稍後再試。","life"); }
           return;
         }
@@ -2516,6 +2542,10 @@ export default async (req, context) => {
             const msgs = [{ type: "text", text: `🏞️ 附近美食 ${foodList.length} 個＋景點 ${scenicList.length} 個（金色優選優先、其餘依距離；距離為直線距離，資料來源 OpenStreetMap）${notes.length ? "\n⚠️ " + notes.join("；") : ""}：` }];
             if (foodList.length) msgs.push(foodFlex(foodList));
             if (scenicList.length) msgs.push(scenicFlex(scenicList));
+            msgs.push(lifeShareCard("🏞️ 附近美食＋景點推薦",
+              [...foodList.slice(0, 3).map((x) => `🍜 ${x.name}`),
+               ...scenicList.slice(0, 3).map((x) => `📍 ${x.name}`)].join("\n")
+              + "\n\n加阿布吉好友，傳位置就能查你附近的美食景點！"));
             await replyMessages(event.replyToken, msgs, "life");
           }
           return;
@@ -2546,6 +2576,9 @@ export default async (req, context) => {
           const msgs = [{ type: "text", text: `🅿️ 附近停車場 ${parkingList.length} 個${statusBits ? `（${statusBits}）` : ""}＋四大超商 ${convList.length} 間（金色優選優先、其餘依直線距離；超商依直線距離）${notes.length ? "\n⚠️ " + notes.join("\n⚠️ ") : ""}：` }];
           if (parkingList.length) msgs.push(parkingFlex(parkingList));
           if (convList.length) msgs.push(convenienceFlex(convList));
+          if (parkingList.length) msgs.push(lifeShareCard("🅿️ 附近停車場推薦",
+            parkingList.slice(0, 3).map((x) => `🅿️ ${x.name}`).join("\n")
+            + "\n\n加阿布吉好友，傳位置就能查附近停車場與即時車位！"));
           await replyMessages(event.replyToken, msgs, "life");
         }
       } else if (event.type === "message" && event.message?.type === "text") {
@@ -2721,7 +2754,11 @@ export default async (req, context) => {
             const [,prev]=await Promise.all([ensureStickerUser(db,userId),getState(db,userId)]);
             const saved=prev?.data?.garbage;
             if (rawText==="垃圾車" && saved?.lat) {
-              await reply(event.replyToken, await garbageReport(saved.address,saved.lat,saved.lng), "life");
+              const garbageText2 = await garbageReport(saved.address,saved.lat,saved.lng);
+              await replyMessages(event.replyToken, [
+                { type: "text", text: garbageText2 },
+                lifeShareCard("🚛 垃圾車時間", garbageText2 + "\n\n加阿布吉好友，查你家垃圾車時間！"),
+              ], "life");
             } else {
               await setState(db,userId,prev?.step||"idle",{...(prev?.data||{}),locIntent:"garbage",locIntentUntil:Date.now()+LOC_WAIT_TTL_MS,garbageAwait:true,garbageAwaitUntil:Date.now()+LOC_WAIT_TTL_MS},prev);
               await replyMessages(event.replyToken,[{type:"text",text:"🚛 輸入住址（縣市+區+路名+號）或傳位置，查整週班表＋即時狀態，住址會存起來。",quickReply:{items:[{type:"action",action:{type:"location",label:"📍 傳送位置"}}]}}],false);
@@ -3085,7 +3122,11 @@ export default async (req, context) => {
               if (!g) { await reply(event.replyToken,"🚛 找不到這個住址，請確認縣市+區+路名，或點「垃圾車」後傳位置給我。","life"); return; }
               const db=getClient();
               await setState(db,userId,st0.step||"idle",{...st0.data,garbageAwait:false,garbageAwaitUntil:null,locIntent:null,locIntentUntil:null,garbage:{address:event.message.text.trim(),lat:g.lat,lng:g.lng}},st0);
-              await reply(event.replyToken, await garbageReport(event.message.text.trim(),g.lat,g.lng), "life");
+              const garbageText3 = await garbageReport(event.message.text.trim(),g.lat,g.lng);
+              await replyMessages(event.replyToken, [
+                { type: "text", text: garbageText3 },
+                lifeShareCard("🚛 垃圾車時間", garbageText3 + "\n\n加阿布吉好友，查你家垃圾車時間！"),
+              ], "life");
               return;
             }
           } catch(e){ console.error("garbage addr failed",e.message); }

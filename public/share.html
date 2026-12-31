@@ -26,23 +26,43 @@ const LIFF_ID = "2013509318-yPtBuG9o";
 // 個人化參數：?img=&title=（LIFF 可能包在 liff.state 裡，兩種都讀）
 function readParams() {
   const q = new URLSearchParams(location.search);
-  let img = q.get("img"), title = q.get("title");
+  let img = q.get("img"), title = q.get("title"), body = q.get("body");
   let store = q.get("store");
   if (!img && q.get("liff.state")) {
     try {
       const st = new URLSearchParams(q.get("liff.state").replace(/^\?/, ""));
-      img = st.get("img"); title = st.get("title"); store = st.get("store");
+      img = st.get("img"); title = st.get("title"); store = st.get("store"); body = st.get("body");
     } catch {}
   }
-  return { img, title, store };
+  return { img, title, store, body };
 }
 const params = readParams();
+const isLife = !!(params.body && params.title && !params.img);
 const isMine = !!(params.img && params.title);
+if (isLife) {
+  document.getElementById("heroImg").style.display = "none";
+  document.getElementById("headline").textContent = params.title;
+}
 if (isMine) {
   document.getElementById("heroImg").src = params.img;
   document.getElementById("headline").textContent = params.store ? "🏆 我的貼圖「" + params.title + "」上架了！" : "🎉 我做的貼圖「" + params.title + "」完成了！";
 }
-const flexMessage = isMine ? {
+const flexMessage = isLife ? {
+  type: "flex",
+  altText: params.title,
+  contents: {
+    type: "bubble", size: "mega",
+    body: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "22px", backgroundColor: "#FFF7ED", contents: [
+      { type: "text", text: params.title, weight: "bold", size: "lg", color: "#1A1A1A", wrap: true },
+      { type: "text", text: params.body.slice(0, 600), size: "sm", color: "#555555", wrap: true },
+      { type: "separator", margin: "md", color: "#FFD9B3" },
+      { type: "text", text: "阿布吉生活助手 · 傳位置就能查", size: "xs", color: "#8D6E63", align: "center", margin: "md" }
+    ]},
+    footer: { type: "box", layout: "vertical", paddingAll: "16px", backgroundColor: "#FFF7ED", contents: [
+      { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "uri", label: "➕ 加阿布吉好友", uri: "https://line.me/R/ti/p/@601utkfi" } }
+    ]}
+  }
+} : isMine ? {
   type: "flex",
   altText: params.store ? "🏆 我的貼圖「" + params.title + "」上架了！貼圖小舖買得到我自己！" : "🎉 我做的貼圖「" + params.title + "」完成了！一張照片15分鐘做40張，自動上架，約5天後貼圖小舖買得到我自己！",
   contents: {

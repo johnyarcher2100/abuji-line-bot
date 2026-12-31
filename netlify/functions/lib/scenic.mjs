@@ -203,7 +203,7 @@ export function scenicFlex(list) {
     contents: {
       type: "carousel", contents: list.map((p) => ({
         type: "bubble",
-        ...(p.featured ? { styles: { body: { backgroundColor: "#FFF8E1" }, footer: { backgroundColor: "#FFF3C4" } } } : {}),
+        ...(p.featured ? { styles: { body: { backgroundColor: "#FFF8E1" }, footer: { backgroundColor: "#FFF3C4" } } } : { styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } } }),
         hero: { type: "image", url: p.img || osmTileUrl(p.lat, p.lng), size: "full", aspectRatio: "20:13", aspectMode: "cover" },
         body: {
           type: "box", layout: "vertical", spacing: "sm", contents: [

@@ -66,7 +66,7 @@ function videoBubble(video) {
     });
   }
 
-  const bubble = { type: "bubble", body };
+  const bubble = { type: "bubble", styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } }, body };
 
   // 封面圖
   if (video.thumbnail) {

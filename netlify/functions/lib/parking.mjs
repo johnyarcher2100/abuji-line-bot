@@ -171,7 +171,7 @@ export function parkingFlex(list){
   const statusText=p.status==="available"?`🚗 剩 ${p.spaces} 位`:p.status==="full"?"🚫 已滿（即時）":"❓ 即時車位未知";
   const statusColor=p.status==="available"?"#06C755":p.status==="full"?"#C62828":"#757575";
   const age=ageMin(p.updatedAt),ft=fmtTime(p.updatedAt);
-  return{type:"bubble",body:{type:"box",layout:"vertical",spacing:"sm",...(p.featured?{backgroundColor:"#FFF8E1"}:{}),contents:[
+  return{type:"bubble",body:{type:"box",layout:"vertical",spacing:"sm",backgroundColor:p.featured?"#FFF8E1":"#FFF7ED",contents:[
   ...(p.featured?[{type:"text",text:"⭐ 優選推薦",weight:"bold",size:"lg",color:"#F9A825"},
     {type:"text",text:p.featuredReason||"",size:"xs",color:"#8D6E00",wrap:true}]:[]),
   {type:"text",text:p.name,weight:"bold",size:"md",wrap:true},
@@ -187,5 +187,5 @@ export function parkingFlex(list){
   ...(p.serviceTime?[{type:"text",text:`🕐 ${String(p.serviceTime).slice(0,60)}`,size:"xs",color:"#2E7D32",wrap:true}]:[]),
   {type:"text",text:ft?`資料更新 ${ft}${age!==null&&age>30?`（${age} 分鐘前，請留意）`:""}`:"資料更新時間未提供",size:"xs",color:age!==null&&age>30?"#E65100":"#999999",wrap:true},
   ...(f.rest?[{type:"text",text:f.rest,size:"xs",color:"#888888",wrap:true}]:[])]},
-  footer:{type:"box",layout:"vertical",...(p.featured?{backgroundColor:"#FFF3C4"}:{}),contents:[{type:"button",style:"primary",color:p.featured?"#F9A825":"#06C755",action:{type:"uri",label:"🧭 導航去",uri:`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}}]}}})}};
+  footer:{type:"box",layout:"vertical",backgroundColor:p.featured?"#FFF3C4":"#FFF7ED",contents:[{type:"button",style:"primary",color:p.featured?"#F9A825":"#06C755",action:{type:"uri",label:"🧭 導航去",uri:`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`}}]}}})}};
 }

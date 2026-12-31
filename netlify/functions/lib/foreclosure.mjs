@@ -337,9 +337,9 @@ const fmtWan = (n) => n >= 10000 ? `${Math.round(n / 10000).toLocaleString("zh-T
 const bubble = (featured, lines, button) => ({
   type: "bubble",
   body: { type: "box", layout: "vertical", spacing: "sm",
-    ...(featured ? { backgroundColor: "#FFF8E1" } : {}), contents: lines },
+    backgroundColor: featured ? "#FFF8E1" : "#FFF7ED", contents: lines },
   footer: { type: "box", layout: "vertical",
-    ...(featured ? { backgroundColor: "#FFF3C4" } : {}),
+    backgroundColor: featured ? "#FFF3C4" : "#FFF7ED",
     contents: [{ type: "button", style: "primary", color: featured ? "#F9A825" : "#06C755",
       action: { type: "uri", label: button.label, uri: button.uri } }] },
 });

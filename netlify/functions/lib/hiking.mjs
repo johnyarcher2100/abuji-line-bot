@@ -104,7 +104,7 @@ export function hikingFlex({ lat, lng, address = "", elevation = null, peaks = [
     type: "flex",
     altText: `⛰️ 3D 登山地圖：${eleText}，點開看 3D 地形`,
     contents: {
-      type: "bubble", size: "mega",
+      type: "bubble", size: "mega", styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
       body: { type: "box", layout: "vertical", contents: body },
       footer: {
         type: "box", layout: "vertical", contents: [

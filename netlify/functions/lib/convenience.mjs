@@ -184,7 +184,7 @@ export async function findConvenience(lat, lng) {
   }
 }
 export function convenienceFlex(list) {
-  return { type: "flex", altText: "附近便利商店", contents: { type: "carousel", contents: list.map(p => ({ type: "bubble", header: brandHeader(p.brand || BRANDS[0]), body: { type: "box", layout: "vertical", spacing: "sm", contents: [
+  return { type: "flex", altText: "附近便利商店", contents: { type: "carousel", contents: list.map(p => ({ type: "bubble", styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } }, header: brandHeader(p.brand || BRANDS[0]), body: { type: "box", layout: "vertical", spacing: "sm", contents: [
     { type: "text", text: p.branch || (p.road ? `門市（${p.road}）` : "門市（地圖未標分店名）"), weight: "bold", size: "lg", wrap: true },
     { type: "text", text: `📍 ${p.d < 1000 ? Math.round(p.d) + "m" : (p.d / 1000).toFixed(1) + "km"}`, size: "xl", weight: "bold", color: "#D84315" },
     { type: "text", text: "直線距離", size: "xs", color: "#999999" },

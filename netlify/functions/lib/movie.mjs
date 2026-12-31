@@ -102,7 +102,7 @@ export function boxOfficeFlex(data) {
     contents: {
       type: "carousel",
       contents: data.list.map((m) => ({
-        type: "bubble",
+        type: "bubble", styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
         ...(m.poster ? { hero: { type: "image", url: m.poster, size: "full", aspectRatio: "2:3", aspectMode: "cover" } } : {}),
         body: { type: "box", layout: "vertical", spacing: "sm", contents: [
           { type: "text", text: `🏆 第 ${m.rank} 名`, size: "sm", weight: "bold", color: "#B71C1C" },
@@ -179,10 +179,10 @@ export function cinemaFlex(list, hot = []) {
     contents: {
       type: "carousel",
       contents: list.map((p) => ({
-        type: "bubble",
+        type: "bubble", styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
         body: { type: "box", layout: "vertical", spacing: "sm", contents: [
           { type: "text", text: `🎬 ${p.name}`, weight: "bold", size: "lg", wrap: true },
-          { type: "text", text: `📍 ${p.d < 1000 ? Math.round(p.d) + "m" : (p.d / 1000).toFixed(1) + "km"}`, size: "xl", weight: "bold", color: "#6A1B9A" },
+          { type: "text", text: `📍 ${p.d < 1000 ? Math.round(p.d) + "m" : (p.d / 1000).toFixed(1) + "km"}`, size: "xl", weight: "bold", color: "#E65100" },
           ...(p.address ? [{ type: "text", text: p.address, size: "xs", color: "#666666", wrap: true }] : []),
           ...(p.phone ? [{ type: "text", text: `📞 ${p.phone}`, size: "xs", color: "#888888" }] : []),
           ...(hot.length ? [
@@ -194,7 +194,7 @@ export function cinemaFlex(list, hot = []) {
           { type: "text", text: p.urlOfficial ? "🎟️ 場次/座位請點官方連結查看" : "🎟️ 無官方連結資料，下方為搜尋連結（非官方售票）", size: "xs", color: "#888888", wrap: true },
         ] },
         footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
-          { type: "button", style: "primary", color: "#6A1B9A",
+          { type: "button", style: "primary", color: "#E65100",
             action: { type: "uri", label: p.urlOfficial ? "🎟️ 官方場次/售票" : "🔎 搜尋場次（非官方）", uri: p.url } },
           { type: "button", style: "secondary",
             action: { type: "uri", label: "🧭 導航去", uri: `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}` } },

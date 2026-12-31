@@ -390,7 +390,7 @@ export function buildCouponCarousel(coupons, total = (coupons || []).length) {
       });
     }
     const bubble = {
-      type: "bubble",
+      type: "bubble", styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
       body,
       footer: {
         type: "box",
@@ -411,14 +411,14 @@ export function buildCouponCarousel(coupons, total = (coupons || []).length) {
     if (c.image_url) {
       bubble.hero = {
         type: "image", url: c.image_url, size: "full",
-        aspectRatio: "1:1", aspectMode: "fit", backgroundColor: "#FFFFFF",
+        aspectRatio: "1:1", aspectMode: "fit", backgroundColor: "#FFF3E0",
         // 點圖片等同於「查看優惠券」
         action: { type: "postback", data: `coupon:view:${c.id}`, displayText: "查看優惠券" },
       };
     }
     return bubble;
   });
-  if (truncated) bubbles.unshift({ type: "bubble", body: { type: "box", layout: "vertical", spacing: "sm", contents: [
+  if (truncated) bubbles.unshift({ type: "bubble", styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } }, body: { type: "box", layout: "vertical", spacing: "sm", contents: [
     { type: "text", text: "🎟️ 優惠券錢包", weight: "bold", size: "lg", wrap: true },
     { type: "text", text: `共 ${total} 張，先顯示前 ${shown.length} 張。用完刪除後再開錢包，就會看到後面的券。`, size: "sm", color: TEXT_MUTED, wrap: true },
   ] } });

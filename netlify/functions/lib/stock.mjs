@@ -707,7 +707,7 @@ export function stockFlex(data, watch = {}) {
         const since = w && w.startPrice ? ((s.close - w.startPrice) / w.startPrice) * 100 : null;
         return {
           type: "bubble",
-          ...(s.pick ? { styles: { body: { backgroundColor: "#FFF8E1" } } } : {}),
+          ...(s.pick ? { styles: { body: { backgroundColor: "#FFF8E1" }, footer: { backgroundColor: "#FFF3C4" } } } : { styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } } }),
           body: { type: "box", layout: "vertical", spacing: "sm", contents: [
             text(s.pick ? `🏆 優選第 ${s.rank} 名` : `第 ${s.rank} 名`,
               { size: "sm", weight: "bold", color: s.pick ? "#B8860B" : "#555555" }),
@@ -811,13 +811,13 @@ export function stockDetailFlex(s, date, watchEntry = null, news = []) {
   };
   // 每張卡底部都有導航列：看到任何一張都能直接跳回優選或我的追蹤，不用滑回最前/最後
   const navRow = { type: "box", layout: "horizontal", spacing: "sm", contents: [
-    { type: "button", style: "primary", color: "#1565C0", height: "sm", flex: 1,
+    { type: "button", style: "primary", color: "#06C755", height: "sm", flex: 1,
       action: { type: "message", label: "↩️ 回到股票優選", text: "股票優選" } },
     { type: "button", style: "secondary", height: "sm", flex: 1,
       action: { type: "message", label: "📊 我的追蹤", text: "我的追蹤" } },
   ] };
   const card = (n, title, lines, extraButtons = []) => ({
-    type: "bubble",
+    type: "bubble", styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
     body: { type: "box", layout: "vertical", spacing: "sm",
       contents: [...head(n, title), ...lines, ...newsBlock(n)] },
     footer: { type: "box", layout: "vertical", spacing: "sm",
@@ -978,7 +978,7 @@ export function watchFlex(watchList, prices) {
         const value = ret != null ? Math.round(STOCK_BUDGET * (1 + ret / 100)) : null;
         const days = Math.max(0, Math.round((Date.now() - Date.parse(w.startDate)) / 864e5));
         return {
-          type: "bubble",
+          type: "bubble", styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
           body: { type: "box", layout: "vertical", spacing: "sm", contents: [
             text(`📌 ${w.name} ${w.code}`, { weight: "bold", size: "xl" }),
             text(`追蹤起點 ${w.startDate}・${fmt(w.startPrice, 1)} 元・已追蹤 ${days} 天`, { size: "sm", color: "#555555" }),
