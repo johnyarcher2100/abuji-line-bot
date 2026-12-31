@@ -35,7 +35,7 @@ import {
 import {
   STYLES, ensureStickerUser, getState, setState, clearState,
   checkQuota, consumeQuota, generateStickers, storeStickerImage, signStickerImage, signStickerImages, scanStickerStorage, styleQuickReply, resolveStyleKey, styleLabel, styleFamilyOf,
-  GUIDED_STEPS, guidedQuickReply, buildSubject, buildPackZip, buildPackZipInfo,
+  GUIDED_STEPS, guidedQuickReply, buildSubject, buildPackZip, buildPackZipInfo, readSubmitQueueRecord,
   packHashOf, validateZhTitle, validateEnTitle, cleanEnTitleCandidate, submitQueueFileName, writeSubmitQueue, notifyPabblySubmit,
   GEN_MODES, normalizeGenMode, genModeQuickReply,
   VIGNETTE_SCENE_LABELS, isVignetteScene, assertPhotoVignetteGeneration,
@@ -1295,6 +1295,34 @@ async function myStickerShareCard(pack, zhTitle) {
     },
   };
 }
+
+// 上架成功分享卡：審核通過後，帶貼圖小舖購買連結分享給好友
+async function onSaleShareCard(pack, zhTitle, storeUrl) {
+  let img = "https://abuji-line-bot.netlify.app/promo-sticker/hero01.jpg";
+  try { if (pack?.main) img = await signStickerImage(pack.main); } catch {}
+  const title = zhTitle || "我的專屬貼圖";
+  const liffUrl = "https://liff.line.me/2013509318-yPtBuG9o?img=" + encodeURIComponent(img)
+    + "&title=" + encodeURIComponent(title) + "&store=" + encodeURIComponent(storeUrl || "");
+  return {
+    type: "flex",
+    altText: `🏆 我的貼圖「${title}」上架了！貼圖小舖買得到我自己！`,
+    contents: {
+      type: "bubble", size: "mega",
+      hero: { type: "image", url: img, size: "full", aspectRatio: "1:1", aspectMode: "fit", backgroundColor: "#FFF3E0" },
+      body: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "22px", backgroundColor: "#FFF7ED", contents: [
+        { type: "text", text: "🏆 我的貼圖上架了！", weight: "bold", size: "xxl", color: "#1A1A1A", align: "center", wrap: true },
+        { type: "text", text: `「${title}」`, weight: "bold", size: "lg", color: "#E65100", align: "center", wrap: true },
+        { type: "text", text: "40 張專屬貼圖 · 貼圖小舖正式開賣", size: "sm", color: "#8D6E63", align: "center", wrap: true },
+        { type: "separator", margin: "md", color: "#FFD9B3" },
+        { type: "text", text: "📸 一張照片 15 分鐘，換你也上架！", size: "sm", color: "#555555", align: "center", wrap: true, margin: "md" },
+      ] },
+      footer: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "16px", backgroundColor: "#FFF7ED", contents: [
+        ...(storeUrl ? [{ type: "button", style: "primary", color: "#E65100", height: "md", action: { type: "uri", label: "🛒 去貼圖小舖買", uri: storeUrl } }] : []),
+        { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "uri", label: "📤 分享上架喜訊給好友", uri: liffUrl } },
+      ] },
+    },
+  };
+}
 // 「打包下載」滿 40 合法時入口：已入列回狀態＋zip；未入列進命名流程
 async function handlePackDownload(replyToken, userId, st, pack) {
   const db = getClient();
@@ -1306,8 +1334,21 @@ async function handlePackDownload(replyToken, userId, st, pack) {
     if (!url) url = (await submitZipInfo(userId, st, pack)).url;
     const dateStr = new Date(queued.queuedAt).toLocaleDateString("zh-TW",
       { timeZone: "Asia/Taipei", month: "numeric", day: "numeric" });
+    const record = queued.file ? await readSubmitQueueRecord(queued.file).catch(() => null) : null;
+    if (record?.status === "approved") {
+      await replyMessages(replyToken, [
+        { type: "text", text: `🏆 恭喜！「${queued.zhTitle}」審核通過、正式上架了！\n${record.storeUrl ? `貼圖小舖：${record.storeUrl}\n` : ""}\n下載 zip（7 天有效）：${url}` },
+        await onSaleShareCard(pack, queued.zhTitle, record.storeUrl),
+      ], "sticker");
+      return;
+    }
+    const statusText = record?.status === "submitted"
+      ? `📨 已送審，LINE 審核中。${submitEtaText(queued.queuedAt)}，通過後再打「打包下載」就看得到上架卡。`
+      : record?.status === "rejected"
+        ? "📝 這組被退回了，阿布吉會修正後重新送審，不用你處理。"
+        : `🚀 已優先排入自動上架佇列，${submitEtaText(queued.queuedAt)}。`;
     await replyMessages(replyToken, [
-      { type: "text", text: `🚀 這組已優先排入自動上架佇列，不用重複命名喔！\n正式名稱：${queued.zhTitle}／${queued.enTitle}\n排入日期：${dateStr}，${submitEtaText(queued.queuedAt)}。\n\n下載 zip（7 天有效）：${url}` },
+      { type: "text", text: `${statusText}\n正式名稱：${queued.zhTitle}／${queued.enTitle}\n排入日期：${dateStr}\n\n下載 zip（7 天有效）：${url}` },
       await myStickerShareCard(pack, queued.zhTitle),
     ], "sticker");
     return;
@@ -1699,13 +1740,15 @@ async function gachaDonorLabel(userId) {
 function gachaCard(url, title, sub, buttons) {
   return { type: "bubble", size: "kilo",
     hero: { type: "image", url, size: "full", aspectRatio: "1:1", aspectMode: "fit",
-      backgroundColor: "#FFFFFF", action: { type: "uri", label: "看大圖", uri: url } },
-    body: { type: "box", layout: "vertical", contents: [
-      { type: "text", text: title, weight: "bold", size: "md", wrap: true },
-      { type: "text", text: sub || " ", size: "xs", color: "#888888", wrap: true } ] },
-    footer: { type: "box", layout: "vertical", spacing: "sm", contents: buttons.map((b) => ({
+      backgroundColor: "#FFF3E0", action: { type: "uri", label: "看大圖", uri: url } },
+    body: { type: "box", layout: "vertical", backgroundColor: "#FFF7ED", contents: [
+      { type: "text", text: title, weight: "bold", size: "md", color: "#1A1A1A", wrap: true },
+      { type: "text", text: sub || " ", size: "xs", color: "#8D6E63", wrap: true } ] },
+    footer: { type: "box", layout: "vertical", spacing: "sm", backgroundColor: "#FFF7ED", contents: buttons.map((b) => ({
       type: "button", style: b.primary ? "primary" : "secondary", height: "sm",
-      action: { type: "postback", label: b.label, data: b.data, ...(b.text ? { displayText: b.text } : {}) } })) } };
+      ...(b.primary ? { color: "#06C755" } : {}),
+      action: b.uri ? { type: "uri", label: b.label, uri: b.uri }
+        : { type: "postback", label: b.label, data: b.data, ...(b.text ? { displayText: b.text } : {}) } })) } };
 }
 async function handleGachaHome(replyToken, userId) {
   try {
@@ -1798,6 +1841,7 @@ async function handleGachaPostback(replyToken, userId, data, webhookEventId = nu
         { type: "flex", altText: "扭蛋抽獎結果", contents: { type: "carousel", contents: [
           gachaCard(url, "🎉 抽到了！", `捐贈者：${r.prize.donor_label || "阿布吉朋友"}`, [
             { label: "✅ 入選打包", data: `gacha:pack:${r.prize.id}`, primary: true },
+            { label: "📤 分享給好友", uri: "https://liff.line.me/2013509318-yPtBuG9o?img=" + encodeURIComponent(url) + "&title=" + encodeURIComponent("扭蛋抽到的貼圖") },
             ...(r.remaining > 0 ? [{ label: "🎰 再抽一次", data: "gacha:draw", text: "抽扭蛋" }] : []),
           ])] } },
       ], "sticker");

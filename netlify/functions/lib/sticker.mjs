@@ -2524,6 +2524,14 @@ export async function writeSubmitQueue(record, fileName, fetchImpl = fetch) {
   if (res.status === 409) return { file: fileName, existed: true };
   throw new Error(`submit queue write failed ${res.status}`);
 }
+export async function readSubmitQueueRecord(fileName, fetchImpl = fetch) {
+  const { base, headers } = supabaseStorageBase();
+  const res = await fetchImpl(`${base}/storage/v1/object/sticker-images/${fileName}`, {
+    signal: AbortSignal.timeout(8000), headers,
+  });
+  if (!res.ok) return null;
+  return res.json().catch(() => null);
+}
 // Pabbly 上架通知：env 未設跳過；短 timeout、失敗只 log，絕不擋入列流程（比照扭蛋通知）
 export async function notifyPabblySubmit(record, fetchImpl = fetch) {
   const url = (process.env.PABBLY_SUBMIT_WEBHOOK_URL || "").trim();
