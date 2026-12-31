@@ -76,7 +76,7 @@ function quickReplyItems(context = "default") {
   const sets = {
     sticker: [
       { label: "🎨 做貼圖", text: "做貼圖" }, { label: "🖼️ 我的貼圖", text: "我的貼圖" },
-      { label: "📦 打包區", text: "打包區" }, { label: "🎰 扭蛋機", text: "扭蛋機" }, { label: "📖 貼圖教學", text: "貼圖教學" },
+      { label: "📦 打包區", text: "打包區" }, { label: "🎰 扭蛋機", text: "扭蛋機" }, { label: "📖 貼圖教學", text: "貼圖教學" }, { label: "📤 分享好友", text: "分享好友" },
     ],
     // 排序原則：同功能三件套相鄰（找股票→新增追蹤→我的追蹤），再依選單順序接其他生活功能
     life: [
@@ -86,22 +86,11 @@ function quickReplyItems(context = "default") {
       { label: "🏠 法拍屋", text: "法拍屋" }, { label: "⛰️ 3D登山地圖", text: "3D登山地圖" },
       { label: "🎬 電影情報站", text: "電影情報站" },
     ],
-    stock: [
-      { label: "📈 找股票", text: "找股票" }, { label: "➕ 新增追蹤", text: "新增追蹤" },
-      { label: "📊 我的追蹤", text: "我的追蹤" }, { label: "🅿️ 找停車", text: "找停車" },
-      { label: "🏞️ 找景點", text: "找景點" }, { label: "🚛 垃圾車", text: "垃圾車" },
-      { label: "🏠 法拍屋", text: "法拍屋" }, { label: "⛰️ 3D登山地圖", text: "3D登山地圖" },
-      { label: "🎬 電影情報站", text: "電影情報站" },
-    ],
+    // stock 與 life 同組（股票三件套在最前），不重複維護
     travel: [
       { label: "🔥 熱門影片", text: "熱門影片" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "🏕️ 露營趣", text: "露營趣" },
       { label: "🏠 居家改造", text: "居家改造" }, { label: "🍳 學料理", text: "學料理" }, { label: "📚 小教室", text: "小教室" },
-      { label: "🎟️ Coupon", text: "coupon" },
-    ],
-    video: [
-      { label: "🔥 熱門影片", text: "熱門影片" }, { label: "✈️ 愛旅行", text: "愛旅行" },
-      { label: "🏕️ 露營趣", text: "露營趣" }, { label: "🏠 居家改造", text: "居家改造" },
-      { label: "🍳 學料理", text: "學料理" }, { label: "📚 小教室", text: "小教室" },
+      { label: "🎟️ Coupon", text: "coupon" }, { label: "📤 分享好友", text: "分享好友" },
     ],
   };
   // 通用入口（功能/歡迎/AI/取消）只給三區入口，不混各區功能；點區再出該區 QR
@@ -110,7 +99,7 @@ function quickReplyItems(context = "default") {
     { label: "🏞️ 生活助手", data: "切換到生活助手" },
     { label: "✈️ 旅遊頻道", data: "切換到旅遊頻道" },
   ];
-  const chosen = sets[context] || sets.zones;
+  const chosen = sets[context === "stock" ? "life" : context] || sets.zones;
   return chosen.map((q) => q.data
     ? { type: "action", action: { type: "postback", label: q.label, data: q.data, displayText: q.label } }
     : { type: "action", action: { type: "message", label: q.label, text: q.text } });
@@ -257,7 +246,7 @@ async function handleCouponEntry(replyToken, userId) {
     return;
   }
   await setAwaiting(db, userId);
-  await reply(replyToken, COUPON_WELCOME, "travel");
+  await reply(replyToken, COUPON_WELCOME, false);
   } catch (err) {
     console.error("coupon entry failed", err.message);
     await reply(replyToken, "🎟️ 優惠券中心暫時無法開啟，請稍後再試。", "travel");
@@ -288,7 +277,7 @@ async function handleCouponPassword(replyToken, userId, text) {
       const rec = await authGuardRecord(db, userId, "coupon", false);
       await reply(replyToken, rec.locked
         ? "🔒 密碼錯誤次數太多，請 10 分鐘後再輸入「coupon」重新嘗試。"
-        : `❌ 密碼不正確，請再輸入一次（還剩 ${rec.remaining} 次機會）。`, "travel");
+        : `❌ 密碼不正確，請再輸入一次（還剩 ${rec.remaining} 次機會）。`, false);
     }
     return;
   }
@@ -299,7 +288,7 @@ async function handleCouponPassword(replyToken, userId, text) {
   } else if (r.locked) {
     await reply(replyToken, "🔒 密碼錯誤次數太多，請 10 分鐘後再輸入「coupon」重新嘗試。", "travel");
   } else {
-    await reply(replyToken, `❌ 密碼不正確，請再輸入一次（還剩 ${r.remaining} 次機會）。`, "travel");
+    await reply(replyToken, `❌ 密碼不正確，請再輸入一次（還剩 ${r.remaining} 次機會）。`, false);
   }
 }
 
@@ -319,7 +308,7 @@ async function handleCouponPostback(replyToken, userId, data) {
   const [settings, user] = await Promise.all([getSettings(db), getUser(db, userId)]);
   if (!isVerified(user, settings)) {
     await setAwaiting(db, userId);
-    await reply(replyToken, COUPON_WELCOME, "travel");
+    await reply(replyToken, COUPON_WELCOME, false);
     return;
   }
   const [, action, id] = data.split(":");
@@ -2295,7 +2284,7 @@ function pickReply(text) {
   // 語音/未知 postback/一般文字的 8 位數字都不觸發貴賓。
   const vip = replies.vip || {};
   if (normalize(raw) === "貴賓") {
-    return { text: vip.question || "請輸入 8 個數字", quick: "travel" };
+    return { text: vip.question || "請輸入 8 個數字", quick: false };
   }
 
   // 2. Flex Message（熱門影片）→ 由呼叫端另外處理
@@ -2788,7 +2777,7 @@ export default async (req, context) => {
               return;
             }
             await setAwaitingAdmin(getClient(), userId);
-            await reply(event.replyToken, "🔐 請輸入管理者密碼：", "travel");
+            await reply(event.replyToken, "🔐 請輸入管理者密碼：", false);
           } catch (err) {
             console.error("admin entry failed", err.message);
             await reply(event.replyToken, "🔐 管理者入口暫時無法開啟，請稍後再試。", "travel");
@@ -2895,7 +2884,7 @@ export default async (req, context) => {
                 gachaAdminUntil: Date.now() + 10 * 60 * 1000 }, prev);
             const settings = await getGachaSettings(db);
             await reply(event.replyToken,
-              `🎰 扭蛋活動目前${settings?.is_open ? "開放中" : "未開放"}。請輸入管理者密碼${rawText === "扭蛋管理" ? "（將開啟新一場活動）" : open ? "開啟新一場活動" : "關閉活動"}：`, "sticker");
+              `🎰 扭蛋活動目前${settings?.is_open ? "開放中" : "未開放"}。請輸入管理者密碼${rawText === "扭蛋管理" ? "（將開啟新一場活動）" : open ? "開啟新一場活動" : "關閉活動"}：`, false);
           } catch (e) { console.error("gacha admin entry failed", e.message);
             await reply(event.replyToken, "🎰 扭蛋管理暫時無法開啟，請稍後再試。", "sticker"); }
           return;
@@ -2974,12 +2963,12 @@ export default async (req, context) => {
           const dbV = getClient(); const prevV = await getState(dbV, userId);
           await setState(dbV, userId, prevV?.step || "idle",
             { ...(prevV?.data || {}), vipAwaitUntil: Date.now() + 10 * 60 * 1000 }, prevV);
-          await reply(event.replyToken, (replies.vip || {}).question || "請輸入 8 個數字", "travel");
+          await reply(event.replyToken, (replies.vip || {}).question || "請輸入 8 個數字", false);
           return;
         }
         if (userId && !isMenuCommand && (cachedState?.data?.vipAwaitUntil || 0) > Date.now()) {
           if (!/^\d{8}$/.test(rawText)) {
-            await reply(event.replyToken, "👑 請輸入 8 位數字，或打「取消」離開貴賓專區。", "travel");
+            await reply(event.replyToken, "👑 請輸入 8 位數字，或打「取消」離開貴賓專區。", false);
             return;
           }
           const vip = vipConfig();
@@ -3116,7 +3105,7 @@ export default async (req, context) => {
             if (st0?.data?.garbageAwait && (!garbageFresh || isQuestionLike(rawText))) {
               await setState(getClient(),userId,st0.step||"idle",{...st0.data,garbageAwait:false,garbageAwaitUntil:null,locIntent:null,locIntentUntil:null},st0);
             } else if (st0?.data?.garbageAwait && !isAddressLike(rawText)) {
-              await reply(event.replyToken,"🚛 請輸入完整住址（縣市+區+路名+號），或傳位置給我；不想查了打「取消」。","life"); return;
+              await replyMessages(event.replyToken,[{type:"text",text:"🚛 請輸入完整住址（縣市+區+路名+號），或傳位置給我；不想查了打「取消」。",quickReply:{items:[{type:"action",action:{type:"location",label:"📍 傳送位置"}}]}}],false); return;
             } else if (st0?.data?.garbageAwait) {
               const g = await geocodeAddress(event.message.text.trim());
               if (!g) { await reply(event.replyToken,"🚛 找不到這個住址，請確認縣市+區+路名，或點「垃圾車」後傳位置給我。","life"); return; }
@@ -3405,7 +3394,7 @@ export default async (req, context) => {
             await reply(event.replyToken, "🎨 貼圖大亨暫時無法開啟，請稍後再試。", "sticker");
             return;
           }
-          await reply(event.replyToken, "✏️ 請打字輸入你的想法：", "sticker");
+          await reply(event.replyToken, "✏️ 請打字輸入你的想法：", false);
           return;
         }
 
