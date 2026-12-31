@@ -2326,7 +2326,26 @@ export default async (req, context) => {
       }
       if (!claimed) { console.log("[webhook] duplicate event skipped", event.webhookEventId || null); return; }
       if (event.type === "follow") {
-        await reply(event.replyToken, replies.greeting, true);
+        await replyMessages(event.replyToken, [{
+          type: "flex",
+          altText: "歡迎加入阿布吉！一張照片15分鐘做40張貼圖，自動上架！",
+          contents: {
+            type: "bubble", size: "mega",
+            hero: { type: "image", url: "https://abuji-line-bot.netlify.app/promo-sticker/hero01.jpg", size: "full", aspectRatio: "1200:630", aspectMode: "cover" },
+            body: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "22px", backgroundColor: "#FFF7ED", contents: [
+              { type: "text", text: "👋 歡迎加入阿布吉！", weight: "bold", size: "xxl", color: "#1A1A1A", align: "center", wrap: true },
+              { type: "text", text: "📸 一張照片 15 分鐘做 40 張貼圖", weight: "bold", size: "md", color: "#E65100", align: "center", wrap: true },
+              { type: "text", text: "自動上架，約 5 天後貼圖小舖買得到你自己！\n還有生活助手與旅遊頻道，點下面開始 👇", size: "sm", color: "#555555", align: "center", wrap: true },
+            ] },
+            footer: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "16px", backgroundColor: "#FFF7ED", contents: [
+              { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "message", label: "🎨 馬上做我的貼圖", text: "做貼圖" } },
+              { type: "box", layout: "horizontal", spacing: "sm", contents: [
+                { type: "button", style: "secondary", height: "sm", action: { type: "postback", label: "🏞️ 生活助手", data: "切換到生活助手", displayText: "🏞️ 生活助手" } },
+                { type: "button", style: "secondary", height: "sm", action: { type: "postback", label: "✈️ 旅遊頻道", data: "切換到旅遊頻道", displayText: "✈️ 旅遊頻道" } },
+              ] },
+            ] },
+          },
+        }], true);
       } else if (event.type === "message" && event.message?.type === "image") {
         const uid = event.source?.userId || "";
         try {
