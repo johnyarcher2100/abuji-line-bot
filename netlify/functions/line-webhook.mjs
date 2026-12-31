@@ -2621,15 +2621,32 @@ export default async (req, context) => {
               sub: "記錄路線 · 分享你的山",
               body: "只按開始／結束自動記錄，結束生成 3D 飛行影片＋數據評價，山友必備！",
               shareTitle: "3D登山地圖爬完生成飛行影片" },
+            { img: "hero-foreclosure.jpg", title: "🏠 法拍屋撿便宜，底價坪數一次看",
+              sub: "依縣市查預計開拍 · 公告直連",
+              body: "傳位置依縣市回預計開拍 10 間，底價、坪數、坪單價大字看清，司法院公告一鍵直連！",
+              shareTitle: "法拍屋撿便宜底價坪數一次看" },
+            { img: "hero-movie.jpg", title: "🎬 電影情報站，票房排行馬上看",
+              sub: "附近影院 · 售票連結一次給",
+              body: "累計票房 TOP10＋附近 10 間影院距離大字，售票連結直接點，看電影不用查半天！",
+              shareTitle: "電影情報站票房排行馬上看" },
+            { img: "hero-travel.jpg", title: "✈️ 旅遊頻道，熱門影片滑著看",
+              sub: "愛旅行 · 露營趣 · 學料理",
+              body: "六大分類影片輪播，熱門、旅行、露營、料理、居家改造、小教室，滑著看超療癒！",
+              shareTitle: "旅遊頻道熱門影片滑著看" },
+            { img: null, title: "📈 台股優選 10 檔，每天幫你挑好",
+              sub: "法人動向 · 評分判讀 · 追蹤效益",
+              body: "台灣電子股每天優選 10 檔，前 2 名金色標示，簡卡看關鍵、詳細看判讀新聞，還能追蹤效益。（非投資建議）",
+              shareTitle: "台股優選10檔每天幫你挑好" },
           ];
           const bubbles = features.map((f) => {
-            const imgUrl = "https://abuji-line-bot.netlify.app/promo-sticker/" + f.img;
-            const liffUrl = "https://liff.line.me/2013509318-yPtBuG9o?img=" + encodeURIComponent(imgUrl)
-              + "&title=" + encodeURIComponent(f.shareTitle)
+            const imgUrl = f.img ? "https://abuji-line-bot.netlify.app/promo-sticker/" + f.img : null;
+            const liffUrl = "https://liff.line.me/2013509318-yPtBuG9o?"
+              + (imgUrl ? "img=" + encodeURIComponent(imgUrl) + "&" : "")
+              + "title=" + encodeURIComponent(f.shareTitle)
               + "&body=" + encodeURIComponent(f.title + "\n" + f.sub + "\n" + f.body);
             return {
               type: "bubble", size: "mega",
-              hero: { type: "image", url: imgUrl, size: "full", aspectRatio: "1200:630", aspectMode: "cover" },
+              ...(imgUrl ? { hero: { type: "image", url: imgUrl, size: "full", aspectRatio: "1200:630", aspectMode: "cover" } } : {}),
               body: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "20px", backgroundColor: "#FFF7ED", contents: [
                 { type: "text", text: f.title, weight: "bold", size: "lg", color: "#1A1A1A", wrap: true },
                 { type: "text", text: f.sub, weight: "bold", size: "sm", color: "#E65100", wrap: true },
@@ -2643,7 +2660,7 @@ export default async (req, context) => {
           });
           await replyMessages(event.replyToken, [
             { type: "text", text: "📤 阿布吉每個功能都是亮點！左右滑，挑一張分享給好友 👇" },
-            { type: "flex", altText: "阿布吉功能亮點分享卡：做貼圖、找停車、找景點、垃圾車、3D登山", contents: { type: "carousel", contents: bubbles } },
+            { type: "flex", altText: "阿布吉功能亮點分享卡：做貼圖、找停車、找景點、垃圾車、3D登山、法拍屋、電影、旅遊、股票", contents: { type: "carousel", contents: bubbles } },
           ], true);
           return;
         }
