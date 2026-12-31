@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>分享阿布吉給好友</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<style>
+  body{font-family:-apple-system,"PingFang TC","Noto Sans TC",sans-serif;background:#FFF7ED;margin:0;padding:24px;text-align:center;color:#1A1A1A}
+  img{width:100%;max-width:560px;border-radius:20px;box-shadow:0 12px 32px rgba(0,0,0,.18)}
+  h1{font-size:26px;margin:22px 0 8px}
+  p{color:#555;line-height:1.7}
+  button{background:#06C755;color:#fff;border:0;border-radius:999px;padding:16px 40px;font-size:19px;font-weight:700;cursor:pointer;box-shadow:0 8px 20px rgba(6,199,85,.4)}
+  button:disabled{background:#bbb;box-shadow:none}
+  #msg{margin-top:16px;color:#888;font-size:14px}
+</style>
+</head>
+<body>
+<img src="https://abuji-line-bot.netlify.app/promo-sticker/hero01.jpg" alt="一張照片15分鐘做40張貼圖">
+<h1>🎆 讓自己的臉出現在貼圖小舖！</h1>
+<p>📸 一張照片　⏱️ 15 分鐘　🎉 40 張專屬貼圖<br>自動上架，約 5 天後貼圖小舖買得到你自己</p>
+<button id="shareBtn" disabled>📤 分享給好友</button>
+<div id="msg">載入中…</div>
+<script>
+const LIFF_ID = "LIFF_ID_PLACEHOLDER";
+const flexMessage = {
+  type: "flex",
+  altText: "📸 一張照片15分鐘做40張貼圖，自動上架，約5天後貼圖小舖買得到你自己！",
+  contents: {
+    type: "bubble", size: "mega",
+    hero: { type: "image", url: "https://abuji-line-bot.netlify.app/promo-sticker/hero01.jpg", size: "full", aspectRatio: "1200:630", aspectMode: "cover" },
+    body: { type: "box", layout: "vertical", spacing: "md", paddingAll: "20px", contents: [
+      { type: "text", text: "🎆 讓自己的臉出現在貼圖小舖！", weight: "bold", size: "xl", color: "#1A1A1A", wrap: true },
+      { type: "text", text: "📸 一張照片　⏱️ 15 分鐘　🎉 40 張專屬貼圖", weight: "bold", size: "md", color: "#E65100", wrap: true },
+      { type: "text", text: "每一張都是你本人，表情、動作、梗話張張不同。不用自己上架，阿布吉自動幫你送審，約 5 天後貼圖小舖就能買到「你自己」！", size: "sm", color: "#555555", wrap: true }
+    ]},
+    footer: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "16px", contents: [
+      { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "uri", label: "➕ 加阿布吉好友，開始做貼圖", uri: "https://line.me/R/ti/p/@601utkfi" } }
+    ]}
+  }
+};
+async function main() {
+  const btn = document.getElementById("shareBtn");
+  const msg = document.getElementById("msg");
+  try {
+    await liff.init({ liffId: LIFF_ID });
+    if (!liff.isLoggedIn()) { liff.login(); return; }
+    if (!liff.isApiAvailable("shareTargetPicker")) {
+      msg.textContent = "這個環境不支援分享，請在 LINE 裡開啟。";
+      return;
+    }
+    btn.disabled = false;
+    msg.textContent = "按按鈕，選好友就傳出整張圖文卡 👇";
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        const res = await liff.shareTargetPicker([flexMessage], { isMultiple: true });
+        if (res) { msg.textContent = "✅ 已分享！謝謝你把阿布吉介紹給朋友 🎉"; setTimeout(() => liff.closeWindow(), 1500); }
+        else { msg.textContent = "取消分享了，隨時可以再按一次。"; btn.disabled = false; }
+      } catch (e) {
+        msg.textContent = "分享失敗：" + e.message;
+        btn.disabled = false;
+      }
+    };
+  } catch (e) {
+    msg.textContent = "載入失敗：" + e.message;
+  }
+}
+main();
+</script>
+</body>
+</html>
