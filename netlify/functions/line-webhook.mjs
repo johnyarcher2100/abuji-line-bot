@@ -644,6 +644,7 @@ async function handleStockTop10(replyToken, userId) {
     await replyMessages(replyToken, [
       { type: "text", text: `📈 股票優選10檔（台灣電子股・半年觀察・成本20萬換算）\n資料日 ${data.date}，自 ${data.universeCount} 檔電子股依營收/EPS毛利/法人/技術/估值評分排序，前2名金色優選。卡片只看關鍵數據，點「🔍 詳細分析」展開單股10張細節。\n${STOCK_DISCLAIMER}` },
       stockFlex(data, watch),
+      featureShareCard("stock"),
     ], "stock");
   } catch (e) {
     console.error("stock top10 failed", e.message);
@@ -1311,6 +1312,34 @@ async function onSaleShareCard(pack, zhTitle, storeUrl) {
       ] },
     },
   };
+}
+
+
+// 功能亮點分享卡：查到好結果的當下適時出現，整張廣告圖卡分享給好友
+const FEATURE_SHARE = {
+  stock: { img: null, title: "📈 台股優選 10 檔，每天幫你挑好", sub: "法人動向 · 評分判讀 · 追蹤效益",
+    body: "台灣電子股每天優選 10 檔，前 2 名金色標示，簡卡看關鍵、詳細看判讀新聞，還能追蹤效益。（非投資建議）", shareTitle: "台股優選10檔每天幫你挑好" },
+  foreclosure: { img: "hero-foreclosure.jpg", title: "🏠 法拍屋撿便宜，底價坪數一次看", sub: "依縣市查預計開拍 · 公告直連",
+    body: "傳位置依縣市回預計開拍 10 間，底價、坪數、坪單價大字看清，司法院公告一鍵直連！", shareTitle: "法拍屋撿便宜底價坪數一次看" },
+  movie: { img: "hero-movie.jpg", title: "🎬 電影情報站，票房排行馬上看", sub: "附近影院 · 售票連結一次給",
+    body: "累計票房 TOP10＋附近 10 間影院距離大字，售票連結直接點，看電影不用查半天！", shareTitle: "電影情報站票房排行馬上看" },
+};
+function featureShareCard(key) {
+  const f = FEATURE_SHARE[key];
+  const imgUrl = f.img ? "https://abuji-line-bot.netlify.app/promo-sticker/" + f.img : null;
+  const liffUrl = "https://liff.line.me/2013509318-yPtBuG9o?"
+    + (imgUrl ? "img=" + encodeURIComponent(imgUrl) + "&" : "")
+    + "title=" + encodeURIComponent(f.shareTitle)
+    + "&body=" + encodeURIComponent(f.title + "\n" + f.sub + "\n" + f.body);
+  return { type: "flex", altText: f.title + "，分享給好友",
+    contents: { type: "bubble", size: "mega",
+      ...(imgUrl ? { hero: { type: "image", url: imgUrl, size: "full", aspectRatio: "1200:630", aspectMode: "cover" } } : {}),
+      body: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "16px", backgroundColor: "#FFF7ED", contents: [
+        { type: "text", text: "💡 這麼好用，分享給好友一起用！", weight: "bold", size: "sm", color: "#E65100", align: "center", wrap: true },
+      ] },
+      footer: { type: "box", layout: "vertical", paddingAll: "12px", backgroundColor: "#FFF7ED", contents: [
+        { type: "button", style: "primary", color: "#06C755", height: "sm", action: { type: "uri", label: "📤 分享給好友", uri: liffUrl } },
+      ] } } };
 }
 
 // 生活助手結果分享卡：把查詢結果整張卡傳給家人朋友
@@ -2489,6 +2518,7 @@ export default async (req, context) => {
                 `${r.countyApprox ? "⚠️ 位置反查失敗，以下縣市為最近中心估算，請確認\n" : ""}🏠 ${r.county}${r.district}法拍屋：\n🔨 預計開拍 ${up.length} 間（2-4拍、點交、全部產權，含該拍底價與坪數，來源 ToEstate 整理司法院公告${r.upcoming?.dataAsOf ? "，更新至 " + r.upcoming.dataAsOf : ""}）\n🏘️ ${soldLabel} ${sold.length} 筆（實價登錄透天成屋房地、備註未標親友/特殊關係、同區優先${r.sold?.period ? "；資料期別：" + r.sold.period : ""}）` }];
               if (up.length) msgs.push(upcomingFlex(up));
               if (sold.length) msgs.push(soldFlex(sold));
+              msgs.push(featureShareCard("foreclosure"));
               await replyMessages(event.replyToken, msgs, "life");
             }
           } catch (e) { console.error("auction failed", e.message); await reply(event.replyToken, `🏠 法拍屋查詢失敗，請稍後再試，或到司法院官方查詢：\n${JUDICIAL_URL}`, "life"); }
@@ -2735,6 +2765,7 @@ export default async (req, context) => {
             await replyMessages(event.replyToken, [
               { type: "text", text: `🏆 台灣票房 TOP10（${data.start} 以來累計，資料至 ${data.end}，來源：國家電影及視聽文化中心）：` },
               boxOfficeFlex(data),
+              featureShareCard("movie"),
             ], "life");
           } catch (e) { console.error("box office failed", e.message); await reply(event.replyToken, "🎬 票房資料暫時查不到，請稍後再試。", "life"); }
           return;
