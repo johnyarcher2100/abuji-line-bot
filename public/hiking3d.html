@@ -74,7 +74,8 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 <input type="file" id="photoInput" accept="image/*" style="display:none">
 <div id="photoCard"><img id="photoImg" alt="標註照片"><div class="cap" id="photoCap"></div></div>
 <div id="flow"><div id="recDot">🔴 錄製影片中 <span id="recPct">0%</span>（即時錄製，請勿切換 App）</div>
-<div id="flowRow"><button id="photoBtn">📷 照片點</button><button id="mainBtn">▶ 開始記錄</button><button id="abandonBtn">🗑 放棄</button></div>
+<div id="flowRow"><button id="photoBtn">📷 照片點</button><button id="mainBtn">▶ 開始記錄</button><button id="importBtn">⌚ 匯入手錶路線</button><button id="abandonBtn">🗑 放棄</button></div>
+<input type="file" id="gpxInput" accept=".gpx,application/gpx+xml,text/xml" style="display:none">
 <div id="shareRow"><button class="shareBtn" id="shareBtn">📤 分享影片</button><button class="shareBtn link" id="linkBtn">🔗 產生連結</button></div>
 <button id="subBtn">🎬 示範路線飛行</button></div>
 <div id="endCard"><span id="endBadge"></span><div id="endRecord"></div>
@@ -472,6 +473,55 @@ $('subBtn').onclick=()=>{
  if(lastFlight)startFlight(lastFlight.pts,lastFlight.tag,true);
  else if(track.length>=2)startFlight(track,'🦅 我的飛行軌跡',true);
  else startFlight(DEMO,'🦅 示範路線（示範數據）',false);};
+
+
+/* ---------- 匯入手錶路線（GPX）----------
+   Apple Watch 背景記錄完整 GPS，匯出 GPX 後在此匯入，
+   用真軌跡產生 3D 飛行。支援 trkpt / rtept / wpt，含 ele 與 time。 */
+function parseGpx(text){
+  const doc=new DOMParser().parseFromString(text,'text/xml');
+  let nodes=[...doc.getElementsByTagName('trkpt')];
+  if(nodes.length<2)nodes=[...doc.getElementsByTagName('rtept')];
+  if(nodes.length<2)nodes=[...doc.getElementsByTagName('wpt')];
+  const pts=[];
+  for(const n of nodes){
+    const lat=parseFloat(n.getAttribute('lat')),lng=parseFloat(n.getAttribute('lon'));
+    if(!isFinite(lat)||!isFinite(lng))continue;
+    const eleEl=n.getElementsByTagName('ele')[0];
+    const timeEl=n.getElementsByTagName('time')[0];
+    const ele=eleEl?parseFloat(eleEl.textContent):NaN;
+    const t=timeEl?Date.parse(timeEl.textContent):NaN;
+    pts.push({lat,lng,ele:isFinite(ele)?ele:null,t:isFinite(t)?t:pts.length*1000});
+  }
+  return pts;
+}
+function downsample(pts,max=2000){
+  if(pts.length<=max)return pts;
+  const step=(pts.length-1)/(max-1),out=[];
+  for(let i=0;i<max;i++)out.push(pts[Math.round(i*step)]);
+  return out;
+}
+$('importBtn').onclick=()=>$('gpxInput').click();
+$('gpxInput').onchange=async(e)=>{
+  const file=e.target.files&&e.target.files[0];e.target.value='';
+  if(!file)return;
+  try{
+    const text=await file.text();
+    let pts=parseGpx(text);
+    if(pts.length<2){showToast('⚠️ 這個檔案讀不到路線點，請確認是 GPX 路線檔',6000);return;}
+    const rawCount=pts.length;
+    pts=downsample(pts);
+    if(recording){showToast('⚠️ 記錄中不能匯入，請先按結束或放棄',5000);return;}
+    if(track.length>=2&&!confirm('匯入會取代目前的軌跡，確定嗎？'))return;
+    track=pts;saveTrack();drawRoute(track);
+    const cum=cumDist(track),km=(cum[cum.length-1]/1000).toFixed(2);
+    const lngs=track.map(p=>p.lng),lats=track.map(p=>p.lat);
+    map.fitBounds([[Math.min(...lngs),Math.min(...lats)],[Math.max(...lngs),Math.max(...lats)]],
+      {padding:60,pitch:62,duration:1200});
+    showToast(`⌚ 已匯入手錶路線 ${km} km（${rawCount} 點），產生飛行預覽 🦅`,6000);
+    setTimeout(()=>startFlight(track,'🦅 我的飛行軌跡',false),1400);
+  }catch(err){showToast('⚠️ 匯入失敗：'+(err.message||'檔案無法讀取'),6000);}
+};
 
 /* ---------- 標註與照片 ---------- */
 let marks=[];try{marks=JSON.parse(localStorage.getItem(MARKS_KEY)||'[]')
