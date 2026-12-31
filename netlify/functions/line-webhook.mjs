@@ -2495,10 +2495,10 @@ export default async (req, context) => {
                 { type: "text", text: "📸 一張照片　⏱️ 15 分鐘　🎉 40 張專屬貼圖", weight: "bold", size: "md", color: "#E65100", wrap: true },
                 { type: "text", text: "每一張都是你本人，表情、動作、梗話張張不同。不用自己上架，阿布吉自動幫你送審，約 5 天後貼圖小舖就能買到「你自己」！", size: "sm", color: "#555555", wrap: true },
                 { type: "separator", margin: "md" },
-                { type: "text", text: "👇 按「分享給好友」，選朋友就傳出去了", size: "xs", color: "#999999", align: "center" },
+                { type: "text", text: "👇 按「分享給好友」，整張圖文卡傳給朋友", size: "xs", color: "#999999", align: "center" },
               ] },
               footer: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "16px", contents: [
-                { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "uri", label: "📤 分享給好友", uri: shareText } },
+                { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "uri", label: "📤 分享給好友", uri: "https://liff.line.me/2013509318-yPtBuG9o" } },
                 { type: "box", layout: "horizontal", spacing: "sm", contents: [
                   { type: "button", style: "secondary", height: "sm", action: { type: "uri", label: "➕ 加阿布吉好友", uri: "https://line.me/R/ti/p/@601utkfi" } },
                   { type: "button", style: "secondary", height: "sm", action: { type: "message", label: "🎨 我也要做貼圖", text: "做貼圖" } },
