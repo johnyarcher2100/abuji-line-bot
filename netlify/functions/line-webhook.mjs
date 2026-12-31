@@ -2483,7 +2483,7 @@ export default async (req, context) => {
         }
         // 分享好友：漂亮 Flex 圖文卡，一鍵分享給好友 + 加好友
         if (rawText === "分享好友" || rawText === "分享貼圖") {
-          const shareText = "https://line.me/R/msg/text/?" + encodeURIComponent("🎆 讓自己的臉出現在貼圖小舖！\n\n📸 一張照片\n⏱️ 15 分鐘\n🎉 40 張專屬你的 LINE 貼圖直接出爐\n\n每一張都是你本人，表情、動作、梗話張張不同\n🚀 不用自己上架，阿布吉自動幫你送審\n約 5 天後，貼圖小舖就能買到「你自己」！\n\n👉 LINE 搜尋 @601utkfi「阿布吉」\n點「🎨 做貼圖」，現在就做你的第一組！\n加好友：https://line.me/R/ti/p/@601utkfi");
+          const shareText = "https://line.me/R/msg/text/?" + encodeURIComponent("🎆 讓自己的臉出現在貼圖小舖！\n\n📸 一張照片\n⏱️ 15 分鐘\n🎉 40 張專屬你的 LINE 貼圖直接出爐\n\n每一張都是你本人，表情、動作、梗話張張不同\n🚀 不用自己上架，阿布吉自動幫你送審\n約 5 天後，貼圖小舖就能買到「你自己」！\n\n👉 LINE 搜尋 @601utkfi「阿布吉」\n點「🎨 做貼圖」，現在就做你的第一組！\n加好友：https://line.me/R/ti/p/@601utkfi\n廣告圖：https://abuji-line-bot.netlify.app/promo-sticker/hero01.jpg");
           await replyMessages(event.replyToken, [{
             type: "flex",
             altText: "📸 一張照片15分鐘做40張貼圖，分享給好友一起玩！",
