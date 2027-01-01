@@ -54,7 +54,8 @@ html,body{margin:0;height:100%;overflow:hidden;-webkit-touch-callout:none;-webki
 #endShareBtn{pointer-events:auto;margin-top:11px;border:none;border-radius:999px;padding:12px 34px;font-size:17px;font-weight:900;color:#fff;background:linear-gradient(135deg,#1b6b3a,#2ea85c);box-shadow:0 4px 16px rgba(0,0,0,.45);cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 #endShareBtn:active{transform:scale(.96)}
 .markpt{width:18px;height:18px;border-radius:50%;background:#e66e00;border:2px solid #fff;color:#fff;font-size:10px;font-weight:700;line-height:15px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer}
-</style></head><body>
+*{-webkit-touch-callout:none!important;-webkit-user-select:none!important;user-select:none!important;-webkit-user-drag:none!important}
+</style></head><body oncontextmenu="return false">
 <div id="map"></div>
 <div id="hud"><div class="tag" id="hudTag"></div>
  <div class="big"><span id="hudDist">0.00</span> <small>km</small></div>
@@ -94,7 +95,10 @@ const map=new maplibregl.Map({container:'map',preserveDrawingBuffer:true,center:
   {id:'hillshade',type:'hillshade',source:'demShade',paint:{'hillshade-exaggeration':0.35}}]},
  attributionControl:{compact:true}});
 const $=id=>document.getElementById(id);
-document.addEventListener('contextmenu',e=>e.preventDefault());
+document.addEventListener('contextmenu',e=>e.preventDefault(),{capture:true});
+document.addEventListener('touchstart',e=>{if(e.touches.length>1)e.preventDefault();},{passive:false});
+let lpTimer=null;document.addEventListener('touchstart',()=>{clearTimeout(lpTimer);lpTimer=setTimeout(()=>{},450);},{passive:true});
+document.addEventListener('touchend',()=>clearTimeout(lpTimer),{passive:true});
 const toast=$('toast');let toastTimer=null;
 function showToast(t,ms){toast.textContent=t;toast.style.display='block';
  clearTimeout(toastTimer);if(ms)toastTimer=setTimeout(()=>toast.style.display='none',ms);}
