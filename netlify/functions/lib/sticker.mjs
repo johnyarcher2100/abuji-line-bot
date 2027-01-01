@@ -682,7 +682,7 @@ export function assertPhotoPrompt(prompt, styleKey) {
   if (!String(prompt || "").startsWith(PHOTO_BIBLE) || !String(prompt || "").includes("FINAL REMINDER"))
     throw new Error("照片 prompt 身分鎖定不在最前/結尾重申，已停止生成以免生錯主角");
 }
-async function relayEditImage(base, apiKey, prompt, size, photoUrl, fetchImpl) {
+async function relayEditImage(base, apiKey, prompt, size, photoUrl, fetchImpl, model = "gpt-image-2") {
   const photo = await fetchImpl(photoUrl);
   if (!photo.ok) throw new Error(`reference photo download ${photo.status}`);
   let buf = Buffer.from(await photo.arrayBuffer());
@@ -704,7 +704,7 @@ async function relayEditImage(base, apiKey, prompt, size, photoUrl, fetchImpl) {
   // gpt-image-2 不傳 input_fidelity / response_format（官方明說省略，傳了可能 400）。
   // 不手動設 Content-Type，讓 fetch 自動帶 multipart boundary。
   const form = new FormData();
-  form.append("model", "gpt-image-2");
+  form.append("model", model);
   form.append("prompt", prompt);
   form.append("image", new Blob([buf], { type: "image/png" }), "reference.png");
   form.append("size", size);
@@ -726,8 +726,8 @@ export async function generateStickers({ style, subject, photoUrl = null, scene 
   let companion = null;
   if (photoUrl) subject = photoSafeSubject(subject);
   else { const d = defixSubjectAction(subject); subject = d.subject; companion = d.companion; }
-  const { apiKey, base, name: relayName } = pickRelay();
-  console.log("[sticker] relay provider", relayName);
+  const { apiKey, base, name: relayName, model } = pickRelay();
+  console.log("[sticker] relay provider", relayName, "model", model);
   const styleKey = assertStyleForMode(style, photoUrl);
   const s = STYLES[styleKey];
   const picked = pickStickerExpressions();
@@ -759,10 +759,10 @@ export async function generateStickers({ style, subject, photoUrl = null, scene 
   // 中轉站各端點支援不一：先用第一張探測可用接法，再並行生成其餘 7 張，
   // 避免每一輪都要重新部署測試。
   const attempts = [
-    { name: "images gpt-image-2", run: async (expr, idx) => {
-        if (photoUrl) return relayEditImage(base, apiKey, promptFor(expr, idx), "1024x1024", photoUrl, fetchImpl);
+    { name: "images relay", run: async (expr, idx) => {
+        if (photoUrl) return relayEditImage(base, apiKey, promptFor(expr, idx), "1024x1024", photoUrl, fetchImpl, model);
         const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST", headers,
-          body: JSON.stringify({ model: "gpt-image-2", prompt: promptFor(expr, idx), size: "1024x1024", n: 1 }) });
+          body: JSON.stringify({ model, prompt: promptFor(expr, idx), size: "1024x1024", n: 1 }) });
         return parseImageResponse(res);
       } },
   ];
@@ -771,7 +771,7 @@ export async function generateStickers({ style, subject, photoUrl = null, scene 
   // 照片主角只走中轉站 /v1/images/edits 帶照片；非照片走 generations。
   // 失敗拋錯標 failed，不 fallback 其他模型、不默默文字生成。
   if (photoUrl) picked.forEach((expr, idx) => assertPhotoPrompt(promptFor(expr, idx), styleKey));
-  console.log(photoUrl ? `[sticker] photo mode: relay edits only style=${styleKey}` : `[sticker] relay gpt-image-2 generations style=${styleKey}`);
+  console.log(photoUrl ? `[sticker] photo mode: relay edits only style=${styleKey}` : `[sticker] relay ${model} generations style=${styleKey}`);
   const settled = await Promise.allSettled(picked.map((expr, idx) => attempts[0].run(expr, idx)));
   // 照片模式任一張 image_tokens=0 代表參考圖被丟棄，整組明示失敗不交付半套錯主角
   const tokenFail = settled.find((r) => r.status === "rejected" && /image_tokens=0/.test(r.reason?.message || ""));
@@ -2256,8 +2256,8 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, sc
   let companion = null;
   if (photoUrl) subject = photoSafeSubject(subject);
   else { const d = defixSubjectAction(subject); subject = d.subject; companion = d.companion; }
-  const { apiKey, base, name: relayName } = pickRelay();
-  console.log("[sticker] relay provider", relayName);
+  const { apiKey, base, name: relayName, model } = pickRelay();
+  console.log("[sticker] relay provider", relayName, "model", model);
   const styleKey = assertStyleForMode(style, photoUrl);
   const s = STYLES[styleKey];
   const memePick = pickMemeTextsCycle(12, memeCycle, recentTexts); const sheetTexts = memePick.texts; onTexts?.(sheetTexts); onMemeCycle?.(memePick.cycle); console.log("[sticker] meme cycle round", memePick.cycle.round, "remaining", memePick.remaining, "/", MEME_TEXTS.length, memePick.reset ? "(reshuffled)" : "");
@@ -2291,12 +2291,12 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, sc
   if (photoUrl) {
     assertPhotoPrompt(prompt, styleKey);
     console.log(`[sticker] photo mode sheet: relay edits only style=${styleKey} sceneMode=${mode}`);
-    return relayEditImage(base, apiKey, prompt, "1536x1024", photoUrl, fetchImpl);
+    return relayEditImage(base, apiKey, prompt, "1536x1024", photoUrl, fetchImpl, model);
   }
-  console.log(`[sticker] sheet relay gpt-image-2 generations style=${styleKey} sceneMode=${mode}`);
+  console.log(`[sticker] sheet relay ${model} generations style=${styleKey} sceneMode=${mode}`);
   const res = await fetchImpl(`${base}/v1/images/generations`, { method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({ model: "gpt-image-2", prompt, size: "1536x1024", n: 1 }) });
+    body: JSON.stringify({ model, prompt, size: "1536x1024", n: 1 }) });
   return parseImageResponse(res);
 }
 

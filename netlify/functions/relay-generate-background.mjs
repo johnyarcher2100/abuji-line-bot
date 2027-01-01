@@ -146,10 +146,11 @@ export default async (req) => {
     // 網路層 throw 結果不明，不退站避免重複扣費。
     let data = null;
     let usedProvider = null;
+    let usedModel = null;
     const failures = [];
     for (const provider of providers) {
       const form = new FormData();
-      form.append("model", "gpt-image-2");
+      form.append("model", provider.model || "gpt-image-2");
       form.append("prompt", prompt);
       form.append("image", new Blob([imgBuf], { type: mime }), fileName);
       form.append("size", size);
@@ -169,10 +170,11 @@ export default async (req) => {
       }
       data = await res.json();
       usedProvider = provider.name;
+      usedModel = provider.model || "gpt-image-2";
       break;
     }
     if (!data) throw new Error(failures.join(" | ") || "中轉站無回應");
-    console.log("[relay-bg] provider used", usedProvider);
+    console.log("[relay-bg] provider used", usedProvider, "model", usedModel);
 
     // 參考圖沒進上游明示失敗，不交付錯主角（比照 lib）
     const imageTokens = data?.usage?.input_tokens_details?.image_tokens;
@@ -198,7 +200,7 @@ export default async (req) => {
     await putObject(`relay-jobs/${jobId}.png`, buf, "image/png");
     await putStatus(jobId, {
       status: "done", size, mime: "image/png", bytes: buf.length,
-      provider: usedProvider,
+      provider: usedProvider, model: usedModel,
       image_path: `relay-jobs/${jobId}.png`,
     });
     console.log("[relay-bg] done", jobId, buf.length);
