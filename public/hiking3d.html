@@ -56,7 +56,7 @@ html,body{margin:0;height:100%;overflow:hidden;-webkit-touch-callout:none;-webki
 .markpt{width:18px;height:18px;border-radius:50%;background:#e66e00;border:2px solid #fff;color:#fff;font-size:10px;font-weight:700;line-height:15px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer}
 *{-webkit-touch-callout:none!important;-webkit-user-select:none!important;user-select:none!important;-webkit-user-drag:none!important}
 </style></head><body oncontextmenu="return false">
-<div id="map"></div>
+<div id="map"></div><canvas id="routeCanvas" style="position:absolute;inset:0;z-index:2;pointer-events:none"></canvas>
 <div id="hud"><div class="tag" id="hudTag"></div>
  <div class="big"><span id="hudDist">0.00</span> <small>km</small></div>
  <div class="sub">⏱ <span id="hudTime">00:00</span>　⛰️ <span id="hudEle">—</span> m</div></div>
@@ -348,6 +348,25 @@ window.addEventListener('pagehide',persistRecording);
 window.addEventListener('beforeunload',persistRecording);
 async function requestWakeLock(){try{if(navigator.wakeLock&&!wakeLock)
  wakeLock=await navigator.wakeLock.request('screen');}catch(_){}}
+
+/* 路線線改自己畫在覆蓋層：MapLibre 地形會把線圖層吃掉，投影手畫保證看得見 */
+let overlayRoute=null,overlayProg=null;
+function drawOverlayRoute(){
+ const cv=$('routeCanvas');if(!cv)return;
+ const w=innerWidth,h=innerHeight,dpr=Math.min(devicePixelRatio||1,2);
+ if(cv.width!==w*dpr){cv.width=w*dpr;cv.height=h*dpr;cv.style.width=w+'px';cv.style.height=h+'px';}
+ const ctx=cv.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+ const line=(pts,color,width,alpha)=>{if(!pts||pts.length<2)return;
+  ctx.beginPath();let started=false;
+  for(const q of pts){const pt=map.project([q.lng,q.lat]);
+   if(pt.x<-80||pt.x>w+80||pt.y<-80||pt.y>h+80){started=false;continue;}
+   started?ctx.lineTo(pt.x,pt.y):ctx.moveTo(pt.x,pt.y);started=true;}
+  ctx.strokeStyle=color;ctx.lineWidth=width;ctx.globalAlpha=alpha;
+  ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke();ctx.globalAlpha=1;};
+ line(overlayRoute,'#ffffff',9,.85);
+ line(overlayRoute,'#ffd23f',5,.95);
+ line(overlayProg,'#ff8f00',7,1);
+}
 let pendingRoute=null;
 function drawRoute(pts,progressPts){
  const full=map.getSource('route'),prog=map.getSource('routeProg');
@@ -355,7 +374,8 @@ function drawRoute(pts,progressPts){
  if(full)full.setData({type:'Feature',geometry:{type:'LineString',
   coordinates:pts.map(p=>[p.lng,p.lat])},properties:{}});
  if(prog)prog.setData({type:'Feature',geometry:{type:'LineString',
-  coordinates:(progressPts||pts).map(p=>[p.lng,p.lat])},properties:{}});}
+  coordinates:(progressPts||pts).map(p=>[p.lng,p.lat])},properties:{}});
+ overlayRoute=pts;overlayProg=progressPts||pts;drawOverlayRoute();}
 let lastAccToastT=0;
 function recPoint(lat,lng,altitude,accuracy){
  const now=Date.now(),last=track[track.length-1];
@@ -922,6 +942,17 @@ function drawComposite(cv){
   const sx=pt.x*src.width/map.getContainer().clientWidth;
   const sy=pt.y*src.height/map.getContainer().clientHeight;
   return {x:sx*scale+ox,y:sy*scale+oy};};
+ /* 路線線手畫進影片（地形圖層會吃線） */
+ const drawLine=(pts,color,width,alpha)=>{if(!pts||pts.length<2)return;
+  ctx.beginPath();let started=false;
+  for(const q of pts){const pt=proj(q.lat,q.lng);
+   if(pt.x<-80||pt.x>W+80||pt.y<-80||pt.y>H+80){started=false;continue;}
+   started?ctx.lineTo(pt.x,pt.y):ctx.moveTo(pt.x,pt.y);started=true;}
+  ctx.strokeStyle=color;ctx.lineWidth=width;ctx.globalAlpha=alpha;
+  ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke();ctx.globalAlpha=1;};
+ drawLine(st.pts,'#ffffff',16,.85);
+ drawLine(st.pts,'#ffd23f',9,.95);
+ if(st.cur)drawLine(st.pts.slice(0,st.cur.i+1).concat([st.cur]),'#ff8f00',12,1);
  /* 標註點與小人（HTML marker 不進影片，改畫進來） */
  marks.forEach(m=>{const q=proj(m.lat,m.lng);
   if(q.x<-20||q.x>W+20||q.y<-20||q.y>H+20)return;
@@ -1287,6 +1318,7 @@ map.on('rotatestart',e=>{if(compassOn&&e.originalEvent)
  setCompass('🧭 手動旋轉地圖，朝向連動已關閉');});
 
 /* ---------- 初始化 ---------- */
+map.on('move',()=>drawOverlayRoute());
 map.on('load',()=>{map.setTerrain({source:'dem',exaggeration:1.5});
  map.addSource('route',{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:[]},properties:{}}});
  map.addSource('routeProg',{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:[]},properties:{}}});
