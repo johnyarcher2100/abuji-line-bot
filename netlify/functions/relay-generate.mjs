@@ -113,6 +113,7 @@ export default async (req) => {
         return json({
           ok: true, job_id: jobId, status: "done",
           mime: st.mime || "image/png", bytes: st.bytes ?? null,
+          provider: st.provider ?? null, model: st.model ?? null,
           signed_url: await signedUrl(st.image_path || `relay-jobs/${jobId}.png`),
         });
       }
