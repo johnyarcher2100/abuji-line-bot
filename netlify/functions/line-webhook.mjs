@@ -1811,9 +1811,10 @@ async function handleMyStickers(replyToken, userId, batch = false) {
       ]);
     } else {
       await replyMessages(replyToken, [
-        { type: "text", text: `${latestNote}🖼️ 最新一組共 ${bubbles.length} 張，打包區已選 ${packCount} 張。點下面開畫廊，一頁選滿 40 張打包上架。`,
-          quickReply: { items: quickReplyItems("sticker") } },
-        galleryCard(),
+        { type: "text", text: `${latestNote}🖼️ 最新一組共 ${bubbles.length} 張，打包區已選 ${packCount} 張。點下面開畫廊，一頁選滿 40 張打包上架。` },
+        { ...galleryCard(), quickReply: { items: [
+          { type: "action", action: { type: "message", label: "📦 打包下載", text: "打包下載" } },
+          ...quickReplyItems("sticker") ] } },
       ]);
     }
   } catch (err) {
