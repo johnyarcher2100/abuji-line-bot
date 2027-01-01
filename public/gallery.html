@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>🖼️ 我的貼圖＋打包區</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:-apple-system,"PingFang TC",sans-serif;background:#FFF7ED;color:#1F2937;padding:14px 14px 110px}
+h1{font-size:21px;margin:2px 0 4px}h2{font-size:17px;margin:18px 0 8px}
+.sub{color:#6B7280;font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.cell{position:relative;background:#FFF3E0;border:3px solid transparent;border-radius:14px;overflow:hidden;aspect-ratio:1}
+.cell img{width:100%;height:100%;object-fit:contain;display:block}
+.cell.sel{border-color:#06C755}
+.badge{position:absolute;top:4px;left:4px;background:#06C755;color:#fff;font-weight:800;font-size:12px;border-radius:999px;padding:2px 8px}
+.tag{position:absolute;bottom:4px;right:4px;background:#E65100;color:#fff;font-weight:800;font-size:11px;border-radius:999px;padding:2px 7px}
+.empty{background:#fff;border-radius:14px;padding:22px;text-align:center;color:#6B7280}
+#bar{position:fixed;left:0;right:0;bottom:0;background:#fff;box-shadow:0 -4px 18px rgba(0,0,0,.12);padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
+#count{font-weight:900;font-size:17px}#count b{color:#E65100;font-size:22px}
+#go{width:100%;margin-top:8px;border:none;border-radius:999px;padding:14px;font-size:17px;font-weight:900;color:#fff;background:#06C755}
+#go:disabled{background:#C9CDD2}
+.hint{font-size:12px;color:#6B7280;margin-top:6px;text-align:center}
+#msg{text-align:center;color:#E65100;font-weight:700;min-height:20px;margin-top:8px}
+</style></head><body>
+<h1>🖼️ 我的貼圖＋打包區</h1>
+<div class="sub">點貼圖入選／取消，湊滿 40 張就能打包自動上架</div>
+<div id="msg"></div>
+<h2>📦 打包區 <span id="packN"></span></h2>
+<div id="pack" class="grid"></div>
+<h2>🎨 我的貼圖（最新 12 張）</h2>
+<div id="mine" class="grid"></div>
+<div id="bar">
+ <div id="count">打包區 <b>0</b> / 40 張</div>
+ <button id="go" disabled>還差 40 張</button>
+ <div class="hint">滿 40 張後點主圖與標籤圖，再按打包下載命名上架</div>
+</div>
+<script>
+const LIFF_ID='2013509318-GALLERY';
+let idToken='',state={mine:[],selected:[],main:null,tab:null},mode='select';
+const $=id=>document.getElementById(id);
+async function api(action,extra={}){
+ const r=await fetch('/.netlify/functions/gallery',{method:'POST',
+  headers:{'Content-Type':'application/json'},body:JSON.stringify({idToken,action,...extra})});
+ const d=await r.json();if(!r.ok)throw new Error(d.error||'讀取失敗');return d;}
+function cell(item,i,inPack){
+ const selIdx=state.selected.findIndex(x=>x.path===item.path);
+ const div=document.createElement('div');div.className='cell'+(selIdx>=0?' sel':'');
+ div.innerHTML=`<img src="${item.url}">`+(selIdx>=0?`<span class="badge">${selIdx+1}</span>`:'')
+  +(state.main===item.path?'<span class="tag">主圖</span>':state.tab===item.path?'<span class="tag">標籤</span>':'');
+ div.onclick=async()=>{
+  try{
+   if(mode==='main'){state=await api('mainTab',{main:item.path});mode='tab';$('msg').textContent='👆 再點一張當標籤圖';}
+   else if(mode==='tab'){state=await api('mainTab',{tab:item.path});mode='done';$('msg').textContent='✅ 主圖標籤選好了，按打包下載';}
+   else state=await api('toggle',{path:item.path});
+   render();
+  }catch(e){$('msg').textContent='⚠️ '+e.message;}
+ };
+ return div;}
+function render(){
+ const n=state.selected.length;
+ $('packN').textContent=`（${n}/40）`;
+ $('count').innerHTML=`打包區 <b>${n}</b> / 40 張`;
+ const pack=$('pack');pack.innerHTML='';
+ if(!n)pack.innerHTML='<div class="empty" style="grid-column:1/-1">打包區是空的，點下面貼圖入選</div>';
+ state.selected.forEach((x,i)=>pack.appendChild(cell(x,i,true)));
+ const mine=$('mine');mine.innerHTML='';
+ if(!state.mine.length)mine.innerHTML='<div class="empty" style="grid-column:1/-1">還沒有貼圖，回聊天室點「🎨 做貼圖」</div>';
+ state.mine.forEach((x,i)=>mine.appendChild(cell(x,i,false)));
+ const go=$('go');
+ if(n<40){go.disabled=true;go.textContent=`還差 ${40-n} 張`;mode='select';}
+ else if(!state.main||mode==='main'){go.disabled=true;go.textContent='👆 點一張當主圖';if(mode==='select'){mode='main';$('msg').textContent='🎉 滿 40 張！點一張當主圖';}}
+ else if(!state.tab||mode==='tab'){go.disabled=true;go.textContent='👆 點一張當標籤圖';}
+ else{go.disabled=false;go.textContent='📦 打包下載，命名自動上架';}
+}
+$('go').onclick=async()=>{
+ try{await liff.sendMessages([{type:'text',text:'打包下載'}]);liff.closeWindow();}
+ catch(e){$('msg').textContent='請回聊天室打「打包下載」';}
+};
+(async()=>{
+ try{
+  await liff.init({liffId:LIFF_ID});
+  if(!liff.isLoggedIn()){liff.login();return;}
+  idToken=liff.getIDToken();
+  state=await api('list');render();
+ }catch(e){$('msg').textContent='⚠️ 載入失敗：'+e.message;}
+})();
+</script></body></html>
