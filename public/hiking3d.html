@@ -732,7 +732,7 @@ function flightDurationSec(totalM){return clamp(30+totalM/250,30,50);}
 /* 純運鏡參數：p=進度0..1, relEle=相對海拔0..1(谷0峰1), fitZoom=全景zoom
    開場全景拉近→盤旋跟隨(谷低飛zoom in/pitch高、峰拉高環繞zoom out)→結尾拉高全景 */
 const CAM_STYLES=[
- {name:'🦅 老鷹盤旋',mode:'orbit',orbitFrom:0,orbitTo:300,zoomOff:0.9,zoomEle:-0.5,pitch:64,pitchEle:-12,centroid:0.55,ahead:60}];
+ {name:'🦅 環繞飛行',mode:'orbit',orbitFrom:0,orbitTo:270,zoomOff:0.1,zoomEle:0,pitch:52,pitchEle:0,centroid:1,ahead:0}];
 let camStyle=0; /* 固定單一運鏡（洗歌定版） */ /* 本次飛行運鏡，預覽與輸出共用 */
 let camBag=[]; /* 洗牌袋：10 種抽完才重洗，按🎲不會短期重複同一種 */
 function pickCamStyle(exclude){
@@ -752,17 +752,8 @@ function flightCam(p,relEle,fitZoom,styleIdx){
  if(st.reveal)zoom+=Math.sin(f*Math.PI)*-0.5;      /* 中段拉遠看全景再回來 */
  if(st.spiral){zoom+=(0.5-f)*0.9;pitch+=(0.5-f)*18;} /* 低處盤旋漸升 */
  if(st.push)zoom+=(f-0.5)*0.7;                      /* 緩慢推近 */
- let orbit=st.mode==='orbit'?st.orbitFrom+(st.orbitTo-st.orbitFrom)*f:0;
+ let orbit=st.mode==='orbit'?st.orbitFrom+(st.orbitTo-st.orbitFrom)*p:0;
  let centroidMix=st.centroid;
- /* 開場全景拉近、結尾拉高收尾，與中段平滑銜接 */
- if(p<0.15){const g=smoothstep(0,0.15,p);
-  centroidMix=centroidMix*g+(1-g);
-  zoom=fitZoom+(zoom-fitZoom)*g;pitch=45+(pitch-45)*g;
-  orbit=orbit*g+(st.mode==='orbit'?st.orbitFrom*(1-g):0);}
- else if(p>0.85){const g=smoothstep(0.85,1,p);
-  centroidMix=centroidMix+(1-centroidMix)*g;
-  zoom=zoom+(fitZoom-zoom)*g;pitch=pitch+(48-pitch)*g;
-  if(st.mode==='orbit')orbit=orbit+35*g;}
  return {zoom,pitch:clamp(pitch,15,80),centroidMix,orbit,
   mode:st.mode,bOff:st.bOff||0,ahead:st.ahead,snakeF:f};}
 function fitZoomOf(pts){
@@ -969,6 +960,17 @@ function drawComposite(cv){
   ctx.fillStyle='rgba(255,255,255,.92)';ctx.font='700 24px sans-serif';
   ctx.fillText(Math.round(mx)+'m',bx+pad,by+32);
   ctx.fillText(Math.round(mn)+'m',bx+pad,by+bh-30);}
+ /* 開場標題（Relive 風格：日期大字＋數據條，不用其品牌） */
+ if(st.titleAlpha>0&&st.summary){ctx.save();ctx.globalAlpha=st.titleAlpha;
+  const d0=new Date(st.pts[0].t);
+  const dateTxt=(d0.getMonth()+1)+'月'+d0.getDate()+'日'+(d0.getHours()<12?'上午':'下午');
+  ctx.textAlign='left';ctx.fillStyle='#fff';
+  ctx.font='900 84px sans-serif';ctx.shadowColor='rgba(0,0,0,.55)';ctx.shadowBlur=18;
+  ctx.fillText(dateTxt,44,H-330);
+  ctx.shadowBlur=0;ctx.fillStyle='#ffd23f';ctx.fillRect(44,H-300,W-88,64);
+  ctx.fillStyle='#111';ctx.font='800 34px sans-serif';
+  ctx.fillText(st.summary.km.toFixed(1)+' km · '+fmtDur(st.summary.durMs)+' · 爬升 '+st.summary.gain.toLocaleString()+' m',64,H-256);
+  ctx.restore();}
  drawEndCardCanvas(ctx,W,H,st.summary,st.endAlpha||0);
  /* 進度條與來源標示 */
  ctx.fillStyle='rgba(255,255,255,.35)';ctx.fillRect(0,0,W,8);
@@ -1103,7 +1105,7 @@ function startFlight(pts,tag,record,styleIdx){
   const endAlpha=clamp((4.2-remainSec)/1.2,0,1);
   if(endAlpha>0)showEndCard(summary,endAlpha);else hideEndCard();
   flightState={pts,cum,total,tag,dist:d/total*dispTotal,elapsed:tSpan*p,ele:cur.ele,
-   progress:p,cur,photo:activePhoto,summary,endAlpha};
+   progress:p,cur,photo:activePhoto,summary,endAlpha,titleAlpha:clamp((0.12-p)/0.04,0,1)};
   if(record&&cv){drawComposite(cv);
    const pct=Math.round(p*100);
    if(pct!==lastPct){lastPct=pct;$('recPct').textContent=pct+'%';}}
