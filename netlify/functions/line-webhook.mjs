@@ -1797,19 +1797,25 @@ async function handleMyStickers(replyToken, userId, batch = false) {
       carousels.push({ type: "flex", altText: "我的貼圖",
         contents: { type: "carousel", contents: bubbles.slice(i, i + 12) } });
     }
+    const packCount = (stMine?.data?.pack?.selected || []).length;
     const latestNote = sets[0].status === "failed"
       ? "⚠️ 你最新一組生成失敗了，下面是之前完成的。打「重生貼圖」可用原選擇再生成一次。\n"
       : (sets[0].status === "generating" || sets[0].status === "pending")
         ? "🎨 你最新一組還在生成中，下面是之前完成的，約 1 分鐘後再點「🖼️ 我的貼圖」。\n" : "";
-    await replyMessages(replyToken, [
-      ...(batch ? [] : [galleryCard()]),
-      { type: "text", text: batch
-        ? `🗑️ 批次刪除模式：左右滑勾選不要的（已勾 ${batchSel.length} 張），勾完點下方「刪除已勾選」確認後一次真刪、無法復原。`
-        : `${latestNote}🖼️ 最新一組貼圖在這裡（共 ${bubbles.length} 張，上限 12 張），左右滑看。喜歡的按「✅ 入選」搬進打包區保留；沒入選的不用刪，下次做新的一組會直接換掉。` },
-      ...carousels.map((c, i) => i === carousels.length - 1
-        ? { ...c, quickReply: batch ? batchDelQR(batchSel.length)
-            : { items: quickReplyItems("sticker") } } : c),
-    ]);
+    // 已有 LIFF 畫廊，Flex 輪播段刪除（洗歌 2027-01-01）：只給畫廊入口
+    if (batch) {
+      await replyMessages(replyToken, [
+        { type: "text", text: `🗑️ 批次刪除模式：左右滑勾選不要的（已勾 ${batchSel.length} 張），勾完點下方「刪除已勾選」確認後一次真刪、無法復原。` },
+        ...carousels.map((c, i) => i === carousels.length - 1
+          ? { ...c, quickReply: batchDelQR(batchSel.length) } : c),
+      ]);
+    } else {
+      await replyMessages(replyToken, [
+        { type: "text", text: `${latestNote}🖼️ 最新一組共 ${bubbles.length} 張，打包區已選 ${packCount} 張。點下面開畫廊，一頁選滿 40 張打包上架。`,
+          quickReply: { items: quickReplyItems("sticker") } },
+        galleryCard(),
+      ]);
+    }
   } catch (err) {
     console.error("my stickers failed", err.message);
     await reply(replyToken, "🖼️ 貼圖讀取失敗，請稍後再試。", "sticker").catch(() => {});
