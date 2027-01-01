@@ -1674,6 +1674,19 @@ async function handlePackPreview(replyToken, userId, stage = null, packOverride 
   }
 }
 
+
+const GALLERY_LIFF = "https://liff.line.me/2013509318-ynjCkEaQ";
+function galleryCard() {
+  return { type: "flex", altText: "🖼️ 開貼圖畫廊，一頁選滿 40 張",
+    contents: { type: "bubble", size: "mega",
+      styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
+      body: { type: "box", layout: "vertical", spacing: "sm", contents: [
+        { type: "text", text: "🖼️ 貼圖畫廊", weight: "bold", size: "xl", color: "#1A1A1A" },
+        { type: "text", text: "一頁看全部，點選入選、即時計數，湊滿 40 張選主圖標籤直接打包", size: "sm", color: "#666666", wrap: true } ] },
+      footer: { type: "box", layout: "vertical", contents: [
+        { type: "button", style: "primary", color: "#06C755", height: "md",
+          action: { type: "uri", label: "🖼️ 開畫廊選貼圖", uri: GALLERY_LIFF } } ] } } };
+}
 async function handleMyStickers(replyToken, userId, batch = false) {
   try {
     const db = getClient();
@@ -1789,6 +1802,7 @@ async function handleMyStickers(replyToken, userId, batch = false) {
       : (sets[0].status === "generating" || sets[0].status === "pending")
         ? "🎨 你最新一組還在生成中，下面是之前完成的，約 1 分鐘後再點「🖼️ 我的貼圖」。\n" : "";
     await replyMessages(replyToken, [
+      ...(batch ? [] : [galleryCard()]),
       { type: "text", text: batch
         ? `🗑️ 批次刪除模式：左右滑勾選不要的（已勾 ${batchSel.length} 張），勾完點下方「刪除已勾選」確認後一次真刪、無法復原。`
         : `${latestNote}🖼️ 最新一組貼圖在這裡（共 ${bubbles.length} 張，上限 12 張），左右滑看。喜歡的按「✅ 入選」搬進打包區保留；沒入選的不用刪，下次做新的一組會直接換掉。` },
