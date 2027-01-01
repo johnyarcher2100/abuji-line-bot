@@ -1155,6 +1155,7 @@ function downloadVideo(){
  setTimeout(()=>URL.revokeObjectURL(a.href),30000);}
 $('shareBtn').onclick=async()=>{
  if(!lastVideo){showToast('先輸出飛行影片',3500);return;}
+ if(/Line\//i.test(navigator.userAgent)){$('linkBtn').click();return;} /* LINE 內建瀏覽器分享會卡空白預覽框，改產生連結 */
  const file=new File([lastVideo.blob],lastVideo.name,{type:lastVideo.blob.type});
  if(navigator.canShare&&navigator.canShare({files:[file]})){
   try{await navigator.share({files:[file],title:'🦅 我的飛行軌跡'});return;}
@@ -1176,6 +1177,7 @@ function statsCardImage(sum){
   cv.toBlob(b=>resolve(b),'image/png');});}
 $('endShareBtn').onclick=async()=>{
  const sum=lastSummary;
+ if(lastVideo&&/Line\//i.test(navigator.userAgent)){$('linkBtn').click();return;}
  if(lastVideo){ /* 已輸出：優先分享影片檔 */
   const file=new File([lastVideo.blob],lastVideo.name,{type:lastVideo.blob.type});
   if(navigator.canShare&&navigator.canShare({files:[file]})){
