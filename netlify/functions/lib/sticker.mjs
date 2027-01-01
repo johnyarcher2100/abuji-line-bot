@@ -1,3 +1,4 @@
+import { pickRelay } from "./relay.mjs";
 // 貼圖大亨整合階段 1：核心做貼圖（只走中轉站 gpt-image-2，零依賴 fetch）
 // 洗歌規則（2026-12-20）：做貼圖完全不用 MiniMax，MiniMax 只給 AI 助理（lib/ai.mjs）。
 // 環境變數：NEW_API_KEY（Netlify 後台）、SUPABASE_URL、SUPABASE_SERVICE_ROLE_KEY
@@ -725,9 +726,8 @@ export async function generateStickers({ style, subject, photoUrl = null, scene 
   let companion = null;
   if (photoUrl) subject = photoSafeSubject(subject);
   else { const d = defixSubjectAction(subject); subject = d.subject; companion = d.companion; }
-  const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
-  if (!apiKey) throw new Error("NEW_API_KEY 未設定");
-  const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
+  const { apiKey, base, name: relayName } = pickRelay();
+  console.log("[sticker] relay provider", relayName);
   const styleKey = assertStyleForMode(style, photoUrl);
   const s = STYLES[styleKey];
   const picked = pickStickerExpressions();
@@ -2256,9 +2256,8 @@ export async function generateStickerSheet({ style, subject, photoUrl = null, sc
   let companion = null;
   if (photoUrl) subject = photoSafeSubject(subject);
   else { const d = defixSubjectAction(subject); subject = d.subject; companion = d.companion; }
-  const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
-  if (!apiKey) throw new Error("NEW_API_KEY 未設定");
-  const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus").replace(/\/+$/, "").replace(/\/v1$/, "");
+  const { apiKey, base, name: relayName } = pickRelay();
+  console.log("[sticker] relay provider", relayName);
   const styleKey = assertStyleForMode(style, photoUrl);
   const s = STYLES[styleKey];
   const memePick = pickMemeTextsCycle(12, memeCycle, recentTexts); const sheetTexts = memePick.texts; onTexts?.(sheetTexts); onMemeCycle?.(memePick.cycle); console.log("[sticker] meme cycle round", memePick.cycle.round, "remaining", memePick.remaining, "/", MEME_TEXTS.length, memePick.reset ? "(reshuffled)" : "");

@@ -20,6 +20,7 @@
 // started_at 在 13 分鐘內跳過（疑似還在跑）；逾 13 分鐘才允許接手重跑。
 
 import crypto from "node:crypto";
+import { relayProviders } from "./lib/relay.mjs";
 
 const ALLOWED_HOST = "abuji-line-bot.netlify.app";
 const SIZES = new Set(["1024x1024", "1024x1536", "1536x1024"]);
@@ -122,10 +123,11 @@ export default async (req) => {
     }
 
     const { prompt, size, imgUrl, fileName } = validate(body);
-    const apiKey = process.env.NEW_API_KEY || process.env.AI_IMAGE_API_KEY;
-    if (!apiKey) throw new Error("NEW_API_KEY not set");
-    const base = (process.env.AI_IMAGE_API_URL || "https://tbnx.plus7.plus")
-      .replace(/\/+$/, "").replace(/\/v1$/, "");
+    // 第二中轉站 Pockgo（env POCKGO_API_KEY / NEW_API_KEY_2，base
+    // https://newapi.pockgo.com）；優先序 RELAY_PRIORITY 可切換，
+    // 見 lib/relay.mjs。明確 HTTP 錯誤才退下一站。
+    const providers = relayProviders();
+    if (!providers.length) throw new Error("中轉站金鑰未設定（POCKGO_API_KEY / NEW_API_KEY）");
 
     await putStatus(jobId, { status: "running", started_at: new Date().toISOString(), size });
     console.log("[relay-bg] start", jobId, size, "promptLen=", prompt.length);
@@ -140,25 +142,37 @@ export default async (req) => {
     if (!mime) throw new Error("reference image is not PNG/JPEG/WebP");
 
     // 2) multipart 呼叫中轉 edits（欄位比照 lib/sticker.mjs relayEditImage）
-    const form = new FormData();
-    form.append("model", "gpt-image-2");
-    form.append("prompt", prompt);
-    form.append("image", new Blob([imgBuf], { type: mime }), fileName);
-    form.append("size", size);
-    form.append("quality", "high");
-    form.append("n", "1");
-    form.append("output_format", "png");
-
-    const res = await fetch(`${base}/v1/images/edits`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: form,
-    });
-    if (!res.ok) {
-      const detail = (await res.text()).slice(0, 500);
-      throw new Error(`Relay ${res.status}: ${detail}`);
+    // 依優先序逐站嘗試：明確 HTTP 錯誤（如 403 額度不足）退下一站；
+    // 網路層 throw 結果不明，不退站避免重複扣費。
+    let data = null;
+    let usedProvider = null;
+    const failures = [];
+    for (const provider of providers) {
+      const form = new FormData();
+      form.append("model", "gpt-image-2");
+      form.append("prompt", prompt);
+      form.append("image", new Blob([imgBuf], { type: mime }), fileName);
+      form.append("size", size);
+      form.append("quality", "high");
+      form.append("n", "1");
+      form.append("output_format", "png");
+      const res = await fetch(`${provider.base}/v1/images/edits`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${provider.apiKey}` },
+        body: form,
+      });
+      if (!res.ok) {
+        const detail = (await res.text()).slice(0, 500);
+        failures.push(`${provider.name} Relay ${res.status}: ${detail}`);
+        console.log("[relay-bg] provider failed", provider.name, res.status);
+        continue;
+      }
+      data = await res.json();
+      usedProvider = provider.name;
+      break;
     }
-    const data = await res.json();
+    if (!data) throw new Error(failures.join(" | ") || "中轉站無回應");
+    console.log("[relay-bg] provider used", usedProvider);
 
     // 參考圖沒進上游明示失敗，不交付錯主角（比照 lib）
     const imageTokens = data?.usage?.input_tokens_details?.image_tokens;
@@ -184,6 +198,7 @@ export default async (req) => {
     await putObject(`relay-jobs/${jobId}.png`, buf, "image/png");
     await putStatus(jobId, {
       status: "done", size, mime: "image/png", bytes: buf.length,
+      provider: usedProvider,
       image_path: `relay-jobs/${jobId}.png`,
     });
     console.log("[relay-bg] done", jobId, buf.length);
