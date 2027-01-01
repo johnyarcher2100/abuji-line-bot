@@ -62,7 +62,6 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFa
 <canvas id="profile" width="440" height="112" style="width:220px;height:56px"></canvas>
 <div id="btns">
  <button class="btn on" id="music" title="飛行音樂開關" aria-label="飛行音樂開關"><span class="ic" id="musicIc">🎵</span><span class="lb">音樂</span></button>
- <button class="btn" id="dice" title="換一種運鏡" aria-label="換運鏡"><span class="ic">🎲</span><span class="lb">運鏡</span></button>
  <button class="btn" id="compass" title="朝向連動" aria-label="朝向連動"><span class="ic">🧭</span><span class="lb">朝向</span></button>
  <button class="btn" id="base" title="衛星圖/地圖切換" aria-label="底圖切換"><span class="ic" id="baseIc">🗺️</span><span class="lb">底圖</span></button>
  <button class="btn" id="rec" title="記錄軌跡" aria-label="記錄軌跡"><span class="ic" id="recIc">⏺️</span><span class="lb" id="recLb">記錄</span></button>
@@ -732,17 +731,8 @@ function flightDurationSec(totalM){return clamp(30+totalM/250,30,50);}
 /* 純運鏡參數：p=進度0..1, relEle=相對海拔0..1(谷0峰1), fitZoom=全景zoom
    開場全景拉近→盤旋跟隨(谷低飛zoom in/pitch高、峰拉高環繞zoom out)→結尾拉高全景 */
 const CAM_STYLES=[
- {name:'🦅 老鷹盤旋',mode:'orbit',orbitFrom:0,orbitTo:300,zoomOff:0.9,zoomEle:-0.5,pitch:64,pitchEle:-12,centroid:0.55,ahead:60},
- {name:'🏃 貼地追蹤',mode:'travel',bOff:0,zoomOff:1.3,zoomEle:-0.3,pitch:68,pitchEle:-6,centroid:0.45,ahead:50},
- {name:'🎥 側面平行跟拍',mode:'travel',bOff:-90,zoomOff:1.1,zoomEle:-0.3,pitch:60,pitchEle:-8,centroid:0.5,ahead:20},
- {name:'🛰️ 高空俯瞰',mode:'orbit',orbitFrom:0,orbitTo:90,zoomOff:0.3,zoomEle:-0.2,pitch:32,pitchEle:-6,centroid:0.7,ahead:30},
- {name:'🏞️ 山谷穿行',mode:'travel',bOff:0,zoomOff:1.4,zoomEle:-0.4,pitch:72,pitchEle:-8,centroid:0.45,ahead:100},
- {name:'⛰️ 山峰環繞',mode:'orbit',orbitFrom:0,orbitTo:360,zoomOff:0.6,zoomEle:-0.3,pitch:55,pitchEle:-10,centroid:0.65,ahead:30},
- {name:'🌄 拉遠揭示',mode:'orbit',orbitFrom:-30,orbitTo:150,zoomOff:0.5,zoomEle:-0.3,pitch:52,pitchEle:-8,centroid:0.65,ahead:30,reveal:true},
- {name:'🐍 S形蛇行',mode:'snake',bOff:0,zoomOff:1.1,zoomEle:-0.4,pitch:62,pitchEle:-10,centroid:0.5,ahead:60},
- {name:'🌀 螺旋上升',mode:'orbit',orbitFrom:0,orbitTo:360,zoomOff:1.0,zoomEle:-0.2,pitch:66,pitchEle:-6,centroid:0.55,ahead:50,spiral:true},
- {name:'🎬 電影感慢推',mode:'travel',bOff:-25,zoomOff:0.7,zoomEle:-0.3,pitch:56,pitchEle:-8,centroid:0.6,ahead:60,push:true}];
-let camStyle=null; /* 本次飛行運鏡，預覽與輸出共用 */
+ {name:'🦅 老鷹盤旋',mode:'orbit',orbitFrom:0,orbitTo:300,zoomOff:0.9,zoomEle:-0.5,pitch:64,pitchEle:-12,centroid:0.55,ahead:60}];
+let camStyle=0; /* 固定單一運鏡（洗歌定版） */ /* 本次飛行運鏡，預覽與輸出共用 */
 let camBag=[]; /* 洗牌袋：10 種抽完才重洗，按🎲不會短期重複同一種 */
 function pickCamStyle(exclude){
  if(!camBag.length){camBag=CAM_STYLES.map((_,i)=>i);
@@ -1034,7 +1024,7 @@ function stopPlay(msg,keepCard){
  if(msg)showToast(msg,4500);}
 function startFlight(pts,tag,record,styleIdx){
  if(styleIdx!=null)camStyle=styleIdx;
- else if(!record||camStyle==null)camStyle=pickCamStyle(camStyle);
+ camStyle=0;
  const cum=cumDist(pts),total=cum[cum.length-1];
  if(total<10){showToast('路線太短，無法飛行',4000);return;}
  if(playing)stopPlay();
@@ -1061,8 +1051,7 @@ function startFlight(pts,tag,record,styleIdx){
    record=false;cv=null;}}
  playing=true;follow=false;playBtn.classList.add('on');playIc.textContent='⏹️';
  if(musicOn)startMusic(durMs/1000); /* 預覽與輸出同步播，輸出另混進影片 */
- showHud(tag+'｜'+CAM_STYLES[camStyle].name);drawRoute(pts,[]);
- if(!record)showToast('🎲 本次運鏡：'+CAM_STYLES[camStyle].name+'（🎲 可換）',3500);
+ showHud(tag);drawRoute(pts,[]);
  if(record)setFlow('exporting','⏹ 取消錄製',null);
  else setFlow('preview',`🎬 輸出影片（約 ${Math.round(durSec)} 秒）`,'⏹ 停止預覽');
  const t0=pts[0].t,tSpan=pts===DEMO?TODAY.durMs:Math.max(pts[pts.length-1].t-t0,1);
@@ -1235,14 +1224,6 @@ $('linkBtn').onclick=async()=>{
   console.warn('flight link failed',e&&e.message);
   showToast('⚠️ 連結產生失敗，請稍後再試；也可以用 📤 分享影片直接傳給朋友',7000);}
  btn.disabled=false;};
-$('dice').onclick=()=>{
- if(exporting){showToast('錄製中不能換運鏡',3000);return;}
- if(playing&&lastFlight){
-  const next=pickCamStyle(camStyle);
-  startFlight(lastFlight.pts,lastFlight.tag,false,next);return;}
- camStyle=pickCamStyle(camStyle);
- showToast('🎲 下次飛行運鏡：'+CAM_STYLES[camStyle].name,3500);};
-
 /* ---------- 手機朝向連動 ---------- */
 let compassOn=false,smoothedHeading=null,compassTimer=null,compassEvent=null;
 const compassBtn=$('compass');
