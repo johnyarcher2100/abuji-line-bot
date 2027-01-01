@@ -348,8 +348,10 @@ window.addEventListener('pagehide',persistRecording);
 window.addEventListener('beforeunload',persistRecording);
 async function requestWakeLock(){try{if(navigator.wakeLock&&!wakeLock)
  wakeLock=await navigator.wakeLock.request('screen');}catch(_){}}
+let pendingRoute=null;
 function drawRoute(pts,progressPts){
  const full=map.getSource('route'),prog=map.getSource('routeProg');
+ if(!full||!prog){pendingRoute=[pts,progressPts];return;}
  if(full)full.setData({type:'Feature',geometry:{type:'LineString',
   coordinates:pts.map(p=>[p.lng,p.lat])},properties:{}});
  if(prog)prog.setData({type:'Feature',geometry:{type:'LineString',
@@ -766,7 +768,7 @@ function fitZoomOf(pts){
  pts.forEach(q=>{mnLa=Math.min(mnLa,q.lat);mxLa=Math.max(mxLa,q.lat);
   mnLo=Math.min(mnLo,q.lng);mxLo=Math.max(mxLo,q.lng);});
  const span=Math.max(mxLo-mnLo,(mxLa-mnLa)*1.2,0.002);
- return clamp(Math.log2(360/span)-0.35,11,16);} /* 路線約佔畫面 70% */
+ return clamp(Math.log2(360/span)-0.85,11,16);} /* 路線約佔畫面 70%，留邊界 */
 function centroidOf(pts){
  let la=0,lo=0;pts.forEach(q=>{la+=q.lat;lo+=q.lng;});
  return {lat:la/pts.length,lng:lo/pts.length};}
@@ -1289,12 +1291,13 @@ map.on('load',()=>{map.setTerrain({source:'dem',exaggeration:1.5});
  map.addSource('route',{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:[]},properties:{}}});
  map.addSource('routeProg',{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:[]},properties:{}}});
  map.addLayer({id:'route-case',type:'line',source:'route',layout:{'line-cap':'round','line-join':'round'},
-  paint:{'line-color':'#ffffff','line-width':6,'line-opacity':.55}});
+  paint:{'line-color':'#ffffff','line-width':9,'line-opacity':.8}});
  map.addLayer({id:'route-line',type:'line',source:'route',layout:{'line-cap':'round','line-join':'round'},
-  paint:{'line-color':'#ffd23f','line-width':3.5,'line-opacity':.65}});
+  paint:{'line-color':'#ffd23f','line-width':5,'line-opacity':.85}});
  map.addLayer({id:'route-prog',type:'line',source:'routeProg',layout:{'line-cap':'round','line-join':'round'},
-  paint:{'line-color':'#ffd23f','line-width':5}});
+  paint:{'line-color':'#ff8f00','line-width':7}});
  drawMarks();
+ if(pendingRoute){drawRoute(pendingRoute[0],pendingRoute[1]);pendingRoute=null;}
  if(!resumeRecordingIfAny()){flowIdle();
   if(track.length>=2){drawRoute(track);
    showToast('🎬 已有記錄軌跡，點下方輸出飛行影片；或重新開始記錄',4500);}
