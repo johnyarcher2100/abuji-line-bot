@@ -178,7 +178,7 @@ function angLerp(a,b,f){if(a==null)return b;
 function relAngle(){ /* 行進方向相對鏡頭：0=背對鏡頭往前走，180=朝鏡頭走，90=往右，-90=往左 */
  if(hiker.travelBearing==null)return 180;
  return ((hiker.travelBearing-map.getBearing()+540)%360)-180;}
-function hikerSize(){return Math.min(64,Math.max(24,36*Math.pow(2,(map.getZoom()-14.5)*0.35)));}
+function hikerSize(){return Math.min(84,Math.max(40,52*Math.pow(2,(map.getZoom()-14.5)*0.3)));}
 /* 在 (x,y) 地面點畫小人，size=身高px。rel 相對角度、phase 步伐、lean 前傾度、moving 是否走動 */
 function drawHiker(ctx,x,y,size,rel,phase,lean,moving){
  const u=size/100; /* 單位 */
@@ -366,6 +366,9 @@ function drawOverlayRoute(){
  line(overlayRoute,'#ffffff',9,.85);
  line(overlayRoute,'#ffd23f',5,.95);
  line(overlayProg,'#ff8f00',7,1);
+ if(overlayProg&&overlayProg.length){const q=overlayProg[overlayProg.length-1];const pt=map.project([q.lng,q.lat]);
+  ctx.beginPath();ctx.arc(pt.x,pt.y,10,0,7);ctx.fillStyle='#ff8f00';ctx.fill();
+  ctx.lineWidth=4;ctx.strokeStyle='#fff';ctx.stroke();}
 }
 let pendingRoute=null;
 function drawRoute(pts,progressPts){
@@ -788,7 +791,7 @@ function fitZoomOf(pts){
  pts.forEach(q=>{mnLa=Math.min(mnLa,q.lat);mxLa=Math.max(mxLa,q.lat);
   mnLo=Math.min(mnLo,q.lng);mxLo=Math.max(mxLo,q.lng);});
  const span=Math.max(mxLo-mnLo,(mxLa-mnLa)*1.2,0.002);
- return clamp(Math.log2(360/span)-0.85,11,16);} /* 路線約佔畫面 70%，留邊界 */
+ return clamp(Math.log2(360/span)-0.15,11,16.5);} /* 路線約佔畫面 80%，其他區域最多 20% */
 function centroidOf(pts){
  let la=0,lo=0;pts.forEach(q=>{la+=q.lat;lo+=q.lng;});
  return {lat:la/pts.length,lng:lo/pts.length};}
