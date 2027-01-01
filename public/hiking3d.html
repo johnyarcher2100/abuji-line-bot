@@ -732,16 +732,16 @@ function flightDurationSec(totalM){return clamp(30+totalM/250,30,50);}
 /* 純運鏡參數：p=進度0..1, relEle=相對海拔0..1(谷0峰1), fitZoom=全景zoom
    開場全景拉近→盤旋跟隨(谷低飛zoom in/pitch高、峰拉高環繞zoom out)→結尾拉高全景 */
 const CAM_STYLES=[
- {name:'🦅 老鷹盤旋',mode:'orbit',orbitFrom:40,orbitTo:340,zoom:15.3,zoomEle:-1.1,pitch:68,pitchEle:-16,centroid:0,ahead:80},
- {name:'🏃 貼地追蹤',mode:'travel',bOff:0,zoom:16.2,zoomEle:-0.4,pitch:72,pitchEle:-6,centroid:0,ahead:60},
- {name:'🎥 側面平行跟拍',mode:'travel',bOff:-90,zoom:15.8,zoomEle:-0.5,pitch:64,pitchEle:-8,centroid:0,ahead:20},
- {name:'🛰️ 高空俯瞰',mode:'orbit',orbitFrom:0,orbitTo:90,zoom:14.2,zoomEle:-0.3,pitch:28,pitchEle:-6,centroid:0.25,ahead:40},
- {name:'🏞️ 山谷穿行',mode:'travel',bOff:0,zoom:16.4,zoomEle:-0.6,pitch:76,pitchEle:-8,centroid:0,ahead:140},
- {name:'⛰️ 山峰環繞',mode:'orbit',orbitFrom:0,orbitTo:540,zoom:14.6,zoomEle:-0.4,pitch:55,pitchEle:-10,centroid:0.35,ahead:40},
- {name:'🌄 拉遠揭示',mode:'orbit',orbitFrom:-30,orbitTo:150,zoom:14.4,zoomEle:-0.5,pitch:52,pitchEle:-8,centroid:0.3,ahead:40,reveal:true},
- {name:'🐍 S形蛇行',mode:'snake',bOff:0,zoom:15.6,zoomEle:-0.6,pitch:66,pitchEle:-10,centroid:0,ahead:80},
- {name:'🌀 螺旋上升',mode:'orbit',orbitFrom:0,orbitTo:720,zoom:16.0,zoomEle:-0.3,pitch:70,pitchEle:-6,centroid:0.1,ahead:60,spiral:true},
- {name:'🎬 電影感慢推',mode:'travel',bOff:-25,zoom:15.0,zoomEle:-0.4,pitch:58,pitchEle:-8,centroid:0.05,ahead:70,push:true}];
+ {name:'🦅 老鷹盤旋',mode:'orbit',orbitFrom:0,orbitTo:300,zoomOff:0.9,zoomEle:-0.5,pitch:64,pitchEle:-12,centroid:0.55,ahead:60},
+ {name:'🏃 貼地追蹤',mode:'travel',bOff:0,zoomOff:1.3,zoomEle:-0.3,pitch:68,pitchEle:-6,centroid:0.45,ahead:50},
+ {name:'🎥 側面平行跟拍',mode:'travel',bOff:-90,zoomOff:1.1,zoomEle:-0.3,pitch:60,pitchEle:-8,centroid:0.5,ahead:20},
+ {name:'🛰️ 高空俯瞰',mode:'orbit',orbitFrom:0,orbitTo:90,zoomOff:0.3,zoomEle:-0.2,pitch:32,pitchEle:-6,centroid:0.7,ahead:30},
+ {name:'🏞️ 山谷穿行',mode:'travel',bOff:0,zoomOff:1.4,zoomEle:-0.4,pitch:72,pitchEle:-8,centroid:0.45,ahead:100},
+ {name:'⛰️ 山峰環繞',mode:'orbit',orbitFrom:0,orbitTo:360,zoomOff:0.6,zoomEle:-0.3,pitch:55,pitchEle:-10,centroid:0.65,ahead:30},
+ {name:'🌄 拉遠揭示',mode:'orbit',orbitFrom:-30,orbitTo:150,zoomOff:0.5,zoomEle:-0.3,pitch:52,pitchEle:-8,centroid:0.65,ahead:30,reveal:true},
+ {name:'🐍 S形蛇行',mode:'snake',bOff:0,zoomOff:1.1,zoomEle:-0.4,pitch:62,pitchEle:-10,centroid:0.5,ahead:60},
+ {name:'🌀 螺旋上升',mode:'orbit',orbitFrom:0,orbitTo:360,zoomOff:1.0,zoomEle:-0.2,pitch:66,pitchEle:-6,centroid:0.55,ahead:50,spiral:true},
+ {name:'🎬 電影感慢推',mode:'travel',bOff:-25,zoomOff:0.7,zoomEle:-0.3,pitch:56,pitchEle:-8,centroid:0.6,ahead:60,push:true}];
 let camStyle=null; /* 本次飛行運鏡，預覽與輸出共用 */
 let camBag=[]; /* 洗牌袋：10 種抽完才重洗，按🎲不會短期重複同一種 */
 function pickCamStyle(exclude){
@@ -756,11 +756,11 @@ function pickCamStyle(exclude){
 function flightCam(p,relEle,fitZoom,styleIdx){
  const st=CAM_STYLES[styleIdx==null?0:styleIdx];
  const f=clamp((p-0.15)/0.7,0,1);
- let zoom=st.zoom+st.zoomEle*relEle+Math.sin(f*Math.PI*4)*0.12;
+ let zoom=fitZoom+st.zoomOff+st.zoomEle*relEle+Math.sin(f*Math.PI*4)*0.08;
  let pitch=st.pitch+st.pitchEle*relEle+Math.sin(f*Math.PI*4+1)*2.5;
- if(st.reveal)zoom+=Math.sin(f*Math.PI)*-1.1;      /* 中段拉遠看全景再回來 */
- if(st.spiral){zoom+=(0.5-f)*1.8;pitch+=(0.5-f)*24;} /* 低處盤旋漸升 */
- if(st.push)zoom+=(f-0.5)*1.1;                      /* 緩慢推近 */
+ if(st.reveal)zoom+=Math.sin(f*Math.PI)*-0.5;      /* 中段拉遠看全景再回來 */
+ if(st.spiral){zoom+=(0.5-f)*0.9;pitch+=(0.5-f)*18;} /* 低處盤旋漸升 */
+ if(st.push)zoom+=(f-0.5)*0.7;                      /* 緩慢推近 */
  let orbit=st.mode==='orbit'?st.orbitFrom+(st.orbitTo-st.orbitFrom)*f:0;
  let centroidMix=st.centroid;
  /* 開場全景拉近、結尾拉高收尾，與中段平滑銜接 */
@@ -779,7 +779,7 @@ function fitZoomOf(pts){
  pts.forEach(q=>{mnLa=Math.min(mnLa,q.lat);mxLa=Math.max(mxLa,q.lat);
   mnLo=Math.min(mnLo,q.lng);mxLo=Math.max(mxLo,q.lng);});
  const span=Math.max(mxLo-mnLo,(mxLa-mnLa)*1.2,0.002);
- return clamp(Math.log2(360/span)-1.6,10.5,15);}
+ return clamp(Math.log2(360/span)-0.35,11,16);} /* 路線約佔畫面 70% */
 function centroidOf(pts){
  let la=0,lo=0;pts.forEach(q=>{la+=q.lat;lo+=q.lng;});
  return {lat:la/pts.length,lng:lo/pts.length};}
