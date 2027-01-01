@@ -59,6 +59,7 @@ html,body{margin:0;height:100%;overflow:hidden;-webkit-touch-callout:none;-webki
 <div id="hud"><div class="tag" id="hudTag"></div>
  <div class="big"><span id="hudDist">0.00</span> <small>km</small></div>
  <div class="sub">⏱ <span id="hudTime">00:00</span>　⛰️ <span id="hudEle">—</span> m</div></div>
+<div id="titleCard" style="position:absolute;left:22px;bottom:210px;z-index:4;display:none;pointer-events:none"><div id="titleDate" style="color:#fff;font-size:44px;font-weight:900;text-shadow:0 2px 14px rgba(0,0,0,.6)"></div><div id="titleStats" style="background:#ffd23f;color:#111;font-weight:800;font-size:17px;padding:8px 12px;margin-top:8px"></div></div>
 <canvas id="profile" width="440" height="112" style="width:220px;height:56px"></canvas>
 <div id="btns">
  <button class="btn on" id="music" title="飛行音樂開關" aria-label="飛行音樂開關"><span class="ic" id="musicIc">🎵</span><span class="lb">音樂</span></button>
@@ -295,7 +296,7 @@ map.on('dragstart',()=>{follow=false;});
 /* ---------- HUD 與高度剖面 ---------- */
 function showHud(tag){$('hud').style.display='block';$('profile').style.display='block';
  $('hudTag').textContent=tag||'';}
-function hideHud(){$('hud').style.display='none';$('profile').style.display='none';}
+function hideHud(){$('hud').style.display='none';$('profile').style.display='none';const tc=$('titleCard');if(tc)tc.style.display='none';}
 function updateHud(distM,elapsedMs,ele){
  $('hudDist').textContent=(distM/1000).toFixed(2);
  $('hudTime').textContent=fmtDur(elapsedMs);
@@ -1102,6 +1103,12 @@ function startFlight(pts,tag,record,styleIdx){
   drawRoute(pts,pts.slice(0,cur.i+1).concat([{lat:cur.lat,lng:cur.lng}]));
   updateHud(d/total*dispTotal,tSpan*p,cur.ele);drawProfile(pts,cum,d);
   const remainSec=(1-p)*durSec; /* 最後約4秒（時間軸）淡入結尾數據卡，預覽加速也不提早 */
+  const tc=$('titleCard');
+  if(p<0.12){const d0=new Date(pts[0].t);
+   $('titleDate').textContent=(d0.getMonth()+1)+'月'+d0.getDate()+'日'+(d0.getHours()<12?'上午':'下午');
+   $('titleStats').textContent=summary.km.toFixed(1)+' km · '+fmtDur(summary.durMs)+' · 爬升 '+summary.gain.toLocaleString()+' m';
+   tc.style.display='block';tc.style.opacity=clamp((0.12-p)/0.04,0,1);}
+  else tc.style.display='none';
   const endAlpha=clamp((4.2-remainSec)/1.2,0,1);
   if(endAlpha>0)showEndCard(summary,endAlpha);else hideEndCard();
   flightState={pts,cum,total,tag,dist:d/total*dispTotal,elapsed:tSpan*p,ele:cur.ele,
