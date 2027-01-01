@@ -2556,3 +2556,19 @@ export async function notifyPabblySubmit(record, fetchImpl = fetch) {
     return false;
   }
 }
+
+// ── GPX 路線匯入（健行筆記連結 → 3D 飛行預覽）──
+export async function storeGpxImport(name, gpxText, fetchImpl = fetch) {
+  const base = String(process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  const isJwt = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/.test(key.trim());
+  const headers = { apikey: key, ...(isJwt ? { Authorization: `Bearer ${key}` } : {}) };
+  const path = `gpx-imports/${name}`;
+  const up = await fetchImpl(`${base}/storage/v1/object/sticker-images/${path}`, {
+    signal: AbortSignal.timeout(15000), method: "POST",
+    headers: { ...headers, "Content-Type": "application/gpx+xml", "x-upsert": "true" },
+    body: gpxText,
+  });
+  if (!up.ok) throw new Error(`gpx upload ${up.status}`);
+  return signStickerImage(path, fetchImpl);
+}

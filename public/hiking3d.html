@@ -501,27 +501,38 @@ function downsample(pts,max=2000){
   for(let i=0;i<max;i++)out.push(pts[Math.round(i*step)]);
   return out;
 }
+async function importGpxText(text,label,auto){
+  let pts=parseGpx(text);
+  if(pts.length<2){showToast('⚠️ 讀不到路線點，請確認是 GPX 路線檔',6000);return false;}
+  const rawCount=pts.length;
+  pts=downsample(pts);
+  if(recording){showToast('⚠️ 記錄中不能匯入，請先按結束或放棄',5000);return false;}
+  if(!auto&&track.length>=2&&!confirm('匯入會取代目前的軌跡，確定嗎？'))return false;
+  track=pts;saveTrack();drawRoute(track);
+  const cum=cumDist(track),km=(cum[cum.length-1]/1000).toFixed(2);
+  const lngs=track.map(p=>p.lng),lats=track.map(p=>p.lat);
+  map.fitBounds([[Math.min(...lngs),Math.min(...lats)],[Math.max(...lngs),Math.max(...lats)]],
+    {padding:60,pitch:62,duration:1200});
+  showToast(`🦅 ${label} ${km} km（${rawCount} 點），產生 3D 飛行預覽`,6000);
+  setTimeout(()=>startFlight(track,'🦅 我的飛行軌跡',false),1400);
+  return true;
+}
 $('importBtn').onclick=()=>$('gpxInput').click();
 $('gpxInput').onchange=async(e)=>{
   const file=e.target.files&&e.target.files[0];e.target.value='';
   if(!file)return;
-  try{
-    const text=await file.text();
-    let pts=parseGpx(text);
-    if(pts.length<2){showToast('⚠️ 這個檔案讀不到路線點，請確認是 GPX 路線檔',6000);return;}
-    const rawCount=pts.length;
-    pts=downsample(pts);
-    if(recording){showToast('⚠️ 記錄中不能匯入，請先按結束或放棄',5000);return;}
-    if(track.length>=2&&!confirm('匯入會取代目前的軌跡，確定嗎？'))return;
-    track=pts;saveTrack();drawRoute(track);
-    const cum=cumDist(track),km=(cum[cum.length-1]/1000).toFixed(2);
-    const lngs=track.map(p=>p.lng),lats=track.map(p=>p.lat);
-    map.fitBounds([[Math.min(...lngs),Math.min(...lats)],[Math.max(...lngs),Math.max(...lats)]],
-      {padding:60,pitch:62,duration:1200});
-    showToast(`⌚ 已匯入手錶路線 ${km} km（${rawCount} 點），產生飛行預覽 🦅`,6000);
-    setTimeout(()=>startFlight(track,'🦅 我的飛行軌跡',false),1400);
-  }catch(err){showToast('⚠️ 匯入失敗：'+(err.message||'檔案無法讀取'),6000);}
+  try{await importGpxText(await file.text(),'已匯入路線',false);}
+  catch(err){showToast('⚠️ 匯入失敗：'+(err.message||'檔案無法讀取'),6000);}
 };
+/* LINE 機器人收到 GPX 連結後帶 ?gpx=簽名網址 開啟，自動載入產生飛行預覽 */
+(function(){
+  const gpxUrl=new URLSearchParams(location.search).get('gpx');
+  if(!gpxUrl)return;
+  showToast('🦅 載入路線中…',4000);
+  fetch(gpxUrl).then(r=>{if(!r.ok)throw new Error('下載失敗 '+r.status);return r.text();})
+    .then(text=>importGpxText(text,'路線已載入',true))
+    .catch(err=>showToast('⚠️ 路線載入失敗：'+err.message,6000));
+})();
 
 /* ---------- 標註與照片 ---------- */
 let marks=[];try{marks=JSON.parse(localStorage.getItem(MARKS_KEY)||'[]')

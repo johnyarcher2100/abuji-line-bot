@@ -36,7 +36,7 @@ import {
   STYLES, ensureStickerUser, getState, setState, clearState,
   checkQuota, consumeQuota, generateStickers, storeStickerImage, signStickerImage, signStickerImages, scanStickerStorage, styleQuickReply, resolveStyleKey, styleLabel, styleFamilyOf,
   GUIDED_STEPS, guidedQuickReply, buildSubject, buildPackZip, buildPackZipInfo, readSubmitQueueRecord,
-  packHashOf, validateZhTitle, validateEnTitle, cleanEnTitleCandidate, submitQueueFileName, writeSubmitQueue, notifyPabblySubmit,
+  storeGpxImport, packHashOf, validateZhTitle, validateEnTitle, cleanEnTitleCandidate, submitQueueFileName, writeSubmitQueue, notifyPabblySubmit,
   GEN_MODES, normalizeGenMode, genModeQuickReply,
   VIGNETTE_SCENE_LABELS, isVignetteScene, assertPhotoVignetteGeneration,
 } from "./lib/sticker.mjs";
@@ -118,6 +118,49 @@ function dedupeQuickReply(items) {
 function lineFetch(url, opts = {}, ms = 8000) {
   return fetch(url, { ...opts, signal: AbortSignal.timeout(ms) });
 }
+
+// GPX 文字 → 3D 飛行預覽訊息（健行筆記連結／GPX 檔案共用）
+async function gpxFlightMessages(gpxText, name) {
+  const pts = [...gpxText.matchAll(/<trkpt[^>]*lat="([\d.-]+)"[^>]*lon="([\d.-]+)"/g)]
+    .map((m) => ({ lat: +m[1], lng: +m[2] }));
+  if (pts.length < 2) return null;
+  let km = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], R = 6371;
+    const dLat = (b.lat - a.lat) * Math.PI / 180, dLng = (b.lng - a.lng) * Math.PI / 180;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * Math.PI / 180)
+      * Math.cos(b.lat * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+    km += 2 * R * Math.asin(Math.sqrt(h));
+  }
+  const signed = await storeGpxImport(name, gpxText);
+  const flightUrl = `https://abuji-line-bot.netlify.app/hiking3d.html?gpx=${encodeURIComponent(signed)}`;
+  return [
+    { type: "text", text: `🦅 路線抓到了！${km.toFixed(2)} 公里、${pts.length} 個軌跡點，點下面看 3D 飛行預覽 👇` },
+    { type: "flex", altText: "⛰️ 3D 登山飛行預覽", contents: {
+      type: "bubble", size: "mega",
+      hero: { type: "image", url: "https://abuji-line-bot.netlify.app/promo-sticker/hero-hiking.jpg",
+        size: "full", aspectRatio: "1200:630", aspectMode: "cover",
+        action: { type: "uri", label: "看飛行", uri: flightUrl } },
+      body: { type: "box", layout: "vertical", spacing: "sm", contents: [
+        { type: "text", text: "⛰️ 你的 3D 登山飛行", weight: "bold", size: "xl", color: "#1F2937", align: "center", wrap: true },
+        { type: "text", text: `${km.toFixed(2)} 公里 · ${pts.length} 個軌跡點`, size: "md", color: "#E65100", align: "center", wrap: true },
+        { type: "text", text: "點開自動載入真軌跡，產生 3D 飛行預覽＋距離爬升數據，還能輸出飛行影片分享給山友！",
+          size: "sm", color: "#6B7280", align: "center", wrap: true },
+      ] },
+      footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
+        { type: "button", style: "primary", color: "#06C755", height: "md",
+          action: { type: "uri", label: "🦅 看 3D 飛行預覽", uri: flightUrl } },
+        { type: "button", style: "secondary", height: "sm",
+          action: { type: "uri", label: "📤 分享給好友", uri: "https://liff.line.me/2013509318-yPtBuG9o?img="
+            + encodeURIComponent("https://abuji-line-bot.netlify.app/promo-sticker/hero-hiking.jpg")
+            + "&title=" + encodeURIComponent("3D登山地圖爬完生成飛行影片")
+            + "&body=" + encodeURIComponent("傳 GPX 檔或健行筆記連結給阿布吉，自動產生 3D 飛行預覽＋距離爬升數據，還能輸出飛行影片！加好友馬上試 👇") } },
+      ] },
+      styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
+    } },
+  ];
+}
+
 async function reply(replyToken, text, withQuickReply = false) {
   const res = await lineFetch("https://api.line.me/v2/bot/message/reply", {
     method: "POST",
@@ -2386,6 +2429,22 @@ export default async (req, context) => {
             ] },
           },
         }], true);
+      } else if (event.type === "message" && event.message?.type === "file"
+          && /\.gpx$/i.test(event.message.fileName || "")) {
+        try {
+          const content = await lineFetch(
+            `https://api-data.line.me/v2/bot/message/${event.message.id}/content`,
+            { headers: { Authorization: `Bearer ${TOKEN}` } }, 20000);
+          if (!content.ok) throw new Error(`line content ${content.status}`);
+          const gpxText = await content.text();
+          const name = `gpx-${crypto.createHash("sha256").update(gpxText).digest("hex").slice(0, 12)}.gpx`;
+          const msgs = await gpxFlightMessages(gpxText, name);
+          if (msgs) await replyMessages(event.replyToken, msgs, "life");
+          else await reply(event.replyToken, "⚠️ 這個檔案讀不到路線點，請確認是 GPX 路線檔喔！", "life");
+        } catch (e) {
+          console.error("gpx file failed", e.message);
+          await reply(event.replyToken, "⚠️ GPX 讀取失敗，請再傳一次，或到 3D 登山地圖按「⌚ 匯入手錶路線」匯入。", "life");
+        }
       } else if (event.type === "message" && event.message?.type === "image") {
         const uid = event.source?.userId || "";
         try {
@@ -2626,6 +2685,47 @@ export default async (req, context) => {
           await reply(event.replyToken, wasNaming
             ? "好的，已取消命名，這組沒有排入上架。之後想自動上架，再打「打包下載」命名同意即可。"
             : "好的，已取消目前的操作。需要什麼再點下方按鈕，或直接打字問我喔！", wasNaming ? "sticker" : true);
+          return;
+        }
+        // GPX 連結（健行筆記）→ 自動抓路線，產生 3D 飛行預覽卡
+        const bijiMatch = rawText.match(/hiking\.biji\.co[^\s]*[?&]id=(\d+)/);
+        const gpxUrlMatch = !bijiMatch && rawText.match(/https?:\/\/[^\s]+\.gpx(?:\?[^\s]*)?/i);
+        if (bijiMatch || gpxUrlMatch) {
+          const srcUrl = bijiMatch
+            ? `https://hiking.biji.co/index.php?q=trail&act=download_gpx&id=${bijiMatch[1]}`
+            : gpxUrlMatch[0];
+          let msgs = null;
+          try {
+            const res = await fetch(srcUrl, { signal: AbortSignal.timeout(15000),
+              headers: { "User-Agent": "Mozilla/5.0 (compatible; AbujiBot/1.0)" } });
+            if (res.ok) {
+              const name = bijiMatch ? `biji-${bijiMatch[1]}.gpx`
+                : `gpx-${crypto.createHash("sha256").update(srcUrl).digest("hex").slice(0, 12)}.gpx`;
+              msgs = await gpxFlightMessages(await res.text(), name);
+            }
+          } catch (e) { console.error("gpx link fetch failed", e.message); }
+          if (msgs) { await replyMessages(event.replyToken, msgs, "life"); return; }
+          // 健行筆記下載需登入，機器人抓不到檔案：引導下載後把 GPX 檔傳給阿布吉，自動產生飛行
+          await replyMessages(event.replyToken, [
+            { type: "text", text: "🦅 收到你的登山路線了！健行筆記的 GPX 下載需要登入，我這邊抓不到檔案。\n\n只要兩步：\n1️⃣ 點下面「下載 GPX」存到手機\n2️⃣ 把 GPX 檔傳給阿布吉\n\n我立刻自動產生 3D 飛行預覽給你！" },
+            { type: "flex", altText: "⛰️ 3D 登山飛行預覽", contents: {
+              type: "bubble", size: "mega",
+              hero: { type: "image", url: "https://abuji-line-bot.netlify.app/promo-sticker/hero-hiking.jpg",
+                size: "full", aspectRatio: "1200:630", aspectMode: "cover" },
+              body: { type: "box", layout: "vertical", spacing: "sm", contents: [
+                { type: "text", text: "⛰️ 產生你的 3D 登山飛行", weight: "bold", size: "xl", color: "#1F2937", align: "center", wrap: true },
+                { type: "text", text: "下載 GPX 後傳檔案給阿布吉，自動載入真軌跡產生飛行預覽＋距離爬升數據！",
+                  size: "sm", color: "#6B7280", align: "center", wrap: true },
+              ] },
+              footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
+                { type: "button", style: "primary", color: "#06C755", height: "md",
+                  action: { type: "uri", label: "⬇️ 下載 GPX", uri: srcUrl } },
+                { type: "button", style: "secondary", height: "sm",
+                  action: { type: "uri", label: "⛰️ 開 3D 登山地圖匯入", uri: "https://abuji-line-bot.netlify.app/hiking3d.html" } },
+              ] },
+              styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
+            } },
+          ], "life");
           return;
         }
         // 分享好友：各功能亮點 Flex 卡輪播，每張都能整張分享給好友
