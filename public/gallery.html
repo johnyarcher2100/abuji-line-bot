@@ -12,6 +12,7 @@ h1{font-size:21px;margin:2px 0 4px}h2{font-size:17px;margin:18px 0 8px}
 .cell{position:relative;background:#FFF3E0;border:3px solid transparent;border-radius:14px;overflow:hidden;aspect-ratio:1}
 .cell img{width:100%;height:100%;object-fit:contain;display:block}
 .cell.sel{border-color:#06C755}
+.cell.gray{filter:grayscale(1);opacity:.45;border-color:#9CA3AF}
 .badge{position:absolute;top:4px;left:4px;background:#06C755;color:#fff;font-weight:800;font-size:12px;border-radius:999px;padding:2px 8px}
 .tag{position:absolute;bottom:4px;right:4px;background:#E65100;color:#fff;font-weight:800;font-size:11px;border-radius:999px;padding:2px 7px}
 .empty{background:#fff;border-radius:14px;padding:22px;text-align:center;color:#6B7280}
@@ -27,7 +28,7 @@ h1{font-size:21px;margin:2px 0 4px}h2{font-size:17px;margin:18px 0 8px}
 <div id="msg"></div>
 <h2>📦 打包區 <span id="packN"></span></h2>
 <div id="pack" class="grid"></div>
-<h2>🎨 我的貼圖（最新 12 張）</h2>
+<h2>🎨 我的貼圖（最新 12 張） <button id="delMode" style="float:right;border:none;border-radius:999px;padding:7px 14px;font-weight:800;background:#FEE2E2;color:#B91C1C">🗑️ 刪除模式</button></h2>
 <div id="mine" class="grid"></div>
 <div id="bar">
  <div id="count">打包區 <b>0</b> / 40 張</div>
@@ -36,7 +37,7 @@ h1{font-size:21px;margin:2px 0 4px}h2{font-size:17px;margin:18px 0 8px}
 </div>
 <script>
 const LIFF_ID='2013509318-ynjCkEaQ';
-let idToken='',state={mine:[],selected:[],main:null,tab:null},mode='select';
+let idToken='',state={mine:[],selected:[],main:null,tab:null},mode='select',delMode=false;const graySet=new Set();
 const $=id=>document.getElementById(id);
 async function api(action,extra={}){
  const r=await fetch('/.netlify/functions/gallery',{method:'POST',
@@ -44,10 +45,11 @@ async function api(action,extra={}){
  const d=await r.json();if(!r.ok)throw new Error(d.error||'讀取失敗');return d;}
 function cell(item,i,inPack){
  const selIdx=state.selected.findIndex(x=>x.path===item.path);
- const div=document.createElement('div');div.className='cell'+(selIdx>=0?' sel':'');
+ const div=document.createElement('div');div.className='cell'+(selIdx>=0?' sel':'')+(graySet.has(item.path)?' gray':'');
  div.innerHTML=`<img src="${item.url}">`+(selIdx>=0?`<span class="badge">${selIdx+1}</span>`:'')
   +(state.main===item.path?'<span class="tag">主圖</span>':state.tab===item.path?'<span class="tag">標籤</span>':'');
  div.onclick=async()=>{
+  if(delMode&&!inPack){graySet.has(item.path)?graySet.delete(item.path):graySet.add(item.path);render();return;}
   try{
    if(mode==='main'){state=await api('mainTab',{main:item.path});mode='tab';$('msg').textContent='👆 再點一張當標籤圖';}
    else if(mode==='tab'){state=await api('mainTab',{tab:item.path});mode='done';$('msg').textContent='✅ 主圖標籤選好了，按打包下載';}
@@ -67,12 +69,21 @@ function render(){
  if(!state.mine.length)mine.innerHTML='<div class="empty" style="grid-column:1/-1">還沒有貼圖，回聊天室點「🎨 做貼圖」</div>';
  state.mine.forEach((x,i)=>mine.appendChild(cell(x,i,false)));
  const go=$('go');
+ if(delMode){go.disabled=!graySet.size;go.style.background='#DC2626';
+  go.textContent=graySet.size?`🗑️ 確認刪除反灰的 ${graySet.size} 張（無法復原）`:'點不要的貼圖反灰，再按確認刪除';return;}
+ go.style.background='#06C755';
  if(n<40){go.disabled=true;go.textContent=`還差 ${40-n} 張`;mode='select';}
  else if(!state.main||mode==='main'){go.disabled=true;go.textContent='👆 點一張當主圖';if(mode==='select'){mode='main';$('msg').textContent='🎉 滿 40 張！點一張當主圖';}}
  else if(!state.tab||mode==='tab'){go.disabled=true;go.textContent='👆 點一張當標籤圖';}
  else{go.disabled=false;go.textContent='📦 打包下載，命名自動上架';}
 }
+$('delMode').onclick=()=>{delMode=!delMode;graySet.clear();
+ $('delMode').textContent=delMode?'↩️ 結束刪除模式':'🗑️ 刪除模式';
+ $('msg').textContent=delMode?'點不要的貼圖先反灰，確認才會真刪，不怕誤觸':'';render();};
 $('go').onclick=async()=>{
+ if(delMode){try{state=await api('delete',{paths:[...graySet]});graySet.clear();delMode=false;
+  $('delMode').textContent='🗑️ 刪除模式';$('msg').textContent='🗑️ 已刪除';render();}
+  catch(e){$('msg').textContent='⚠️ '+e.message;}return;}
  try{await liff.sendMessages([{type:'text',text:'打包下載'}]);liff.closeWindow();}
  catch(e){$('msg').textContent='請回聊天室打「打包下載」';}
 };

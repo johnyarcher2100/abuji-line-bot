@@ -63,6 +63,19 @@ export default async (req) => {
         pack.selected.push(path);
         pack.removed = pack.removed.filter((x) => x !== path);
       }
+    } else if (body.action === "delete") {
+      const paths = [...new Set(body.paths || [])].filter((x) =>
+        typeof x === "string" && x.startsWith(userId + "/") && !x.includes("..")
+        && !pack.selected.includes(x));
+      const base = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
+      const key = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+      const headers = key.startsWith("sb_") ? { apikey: key } : { apikey: key, Authorization: `Bearer ${key}` };
+      for (const path of paths) {
+        const r = await fetch(`${base}/storage/v1/object/sticker-images/${path}`,
+          { method: "DELETE", headers, signal: AbortSignal.timeout(8000) });
+        if (r.ok || r.status === 404)
+          await db.rest(`sticker_images?storage_path=eq.${encodeURIComponent(path)}`, { method: "DELETE" });
+      }
     } else if (body.action === "reorder") {
       const order = (body.selected || []).filter((x) => pack.selected.includes(x));
       if (order.length !== pack.selected.length) return json(400, { error: "order mismatch" });
