@@ -5,7 +5,7 @@
 <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <style>
-html,body{margin:0;height:100%;overflow:hidden;font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif}
+html,body{margin:0;height:100%;overflow:hidden;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif}
 #map{position:absolute;inset:0}
 #btns{position:absolute;right:12px;bottom:34px;display:flex;flex-direction:column;gap:8px;z-index:3}
 .btn{width:48px;height:48px;border-radius:50%;border:none;background:rgba(27,107,58,.92);color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;line-height:1.1;-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none;-webkit-user-select:none}
@@ -93,6 +93,7 @@ const map=new maplibregl.Map({container:'map',preserveDrawingBuffer:true,center:
   {id:'hillshade',type:'hillshade',source:'demShade',paint:{'hillshade-exaggeration':0.35}}]},
  attributionControl:{compact:true}});
 const $=id=>document.getElementById(id);
+document.addEventListener('contextmenu',e=>e.preventDefault());
 const toast=$('toast');let toastTimer=null;
 function showToast(t,ms){toast.textContent=t;toast.style.display='block';
  clearTimeout(toastTimer);if(ms)toastTimer=setTimeout(()=>toast.style.display='none',ms);}
