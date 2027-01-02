@@ -3958,7 +3958,7 @@ export default async (req, context) => {
      } catch (err) {
        // per-event 隔離：單一事件失敗不影響其他事件，webhook 永遠回 200
        console.error("[webhook] event failed", event?.type || null, err.message);
-       try { await reply(event.replyToken, "系統忙碌，請稍後再試一次。", true); } catch {}
+       try { await reply(event.replyToken, "🙏 阿布吉目前用量額度爆了（Supabase 免費額度用完），部分功能暫停中。我們正在處理，恢復後就能正常使用，謝謝你的耐心！", true); } catch {}
      }
     })
   );
