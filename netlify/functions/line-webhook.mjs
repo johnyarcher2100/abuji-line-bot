@@ -2079,7 +2079,7 @@ async function handleQuiz(replyToken, userId, data) {
   const parts = data.split(":");
   if (data === "quiz:start") {
     await replyMessages(replyToken, [{ type: "text",
-      text: "🎭 貼圖人格測驗開始！3 題測出你的貼圖人格，答完直接幫你做貼圖。\n\n第 1 題：朋友眼中的你？",
+      text: "🤔 你的臉適合哪種貼圖？\n3 題測出來，答完直接用你的臉做一套！朋友都說準，你敢測嗎？\n\n第 1 題：朋友眼中的你？",
       quickReply: quizQR(QUIZ_Q1.map(([v, l]) => [l, `quiz:q1:${v}`])) }], false);
     return;
   }
@@ -2109,7 +2109,7 @@ async function handleQuiz(replyToken, userId, data) {
     const styleName = (QUIZ_Q1.find(([v]) => v === style) || [])[2] || "";
     const url = `${CREATE_LIFF}?style=${style}&outfit=${encodeURIComponent(outfit)}&scene=${encodeURIComponent(scene)}`;
     await replyMessages(replyToken, [
-      { type: "text", text: `🎉 測驗結果：你是「${persona}」＋${styleName}！\n你的貼圖設定已配好，點下面上傳美照（已傳過的可直接開始），15 分鐘做 40 張！` },
+      { type: "text", text: `🔥 結果出爐：你是「${persona}」＋${styleName}！\n這張臉不做貼圖太可惜了，設定已配好，15 分鐘做 40 張，約 5 天後貼圖小舖買得到你自己！` },
       { type: "flex", altText: `🎭 你是${persona}！用這個人格做貼圖`,
         contents: { type: "bubble", size: "mega",
           styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
@@ -2120,8 +2120,8 @@ async function handleQuiz(replyToken, userId, data) {
             { type: "button", style: "primary", color: "#06C755",
               action: { type: "uri", label: "🎨 用這個人格做貼圖", uri: url } },
             { type: "button", style: "secondary",
-              action: { type: "uri", label: "📤 分享測驗給好友",
-                uri: "https://liff.line.me/2013509318-yPtBuG9o?title=" + encodeURIComponent("貼圖人格測驗") + "&body=" + encodeURIComponent(`我是${persona}！3題測你的貼圖人格，答完直接做貼圖，加阿布吉好友測測看`) } },
+              action: { type: "uri", label: "📤 傳給朋友測他的臉",
+                uri: "https://liff.line.me/2013509318-yPtBuG9o?title=" + encodeURIComponent("你的臉適合哪種貼圖？") + "&body=" + encodeURIComponent(`我是${persona}！你的臉適合哪種貼圖？3題測出來，答完直接用你的臉做一套，加阿布吉好友測測看`) } },
           ] } } },
     ], "sticker");
     return;
@@ -2558,7 +2558,8 @@ export default async (req, context) => {
               { type: "text", text: "自動上架，約 5 天後貼圖小舖買得到你自己！\n還有生活助手與旅遊頻道，點下面開始 👇", size: "sm", color: "#555555", align: "center", wrap: true },
             ] },
             footer: { type: "box", layout: "vertical", spacing: "sm", paddingAll: "16px", backgroundColor: "#FFF7ED", contents: [
-              { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "message", label: "🎨 馬上做我的貼圖", text: "做貼圖" } },
+              { type: "button", style: "primary", color: "#06C755", height: "md", action: { type: "postback", label: "🤔 你的臉適合哪種貼圖？", data: "quiz:start", displayText: "你的臉適合哪種貼圖？" } },
+              { type: "button", style: "secondary", height: "md", action: { type: "message", label: "🎨 直接做我的貼圖", text: "做貼圖" } },
               { type: "box", layout: "horizontal", spacing: "sm", contents: [
                 { type: "button", style: "secondary", height: "sm", action: { type: "postback", label: "🏞️ 生活助手", data: "切換到生活助手", displayText: "🏞️ 生活助手" } },
                 { type: "button", style: "secondary", height: "sm", action: { type: "postback", label: "✈️ 旅遊頻道", data: "切換到旅遊頻道", displayText: "✈️ 旅遊頻道" } },
