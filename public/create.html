@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>🎨 做貼圖</title>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:-apple-system,"PingFang TC",sans-serif;background:#FFF7ED;color:#1F2937;padding:14px 14px 120px}
+h1{font-size:22px;margin:2px 0 4px}h2{font-size:16px;margin:18px 0 8px}
+.sub{color:#6B7280;font-size:13px}
+#photoBox{background:#FFF3E0;border:2px dashed #FDBA74;border-radius:16px;padding:18px;text-align:center;font-weight:800;color:#E65100}
+#photoBox img{max-width:180px;max-height:180px;border-radius:12px;display:block;margin:0 auto}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{background:#fff;border:2px solid #FED7AA;border-radius:999px;padding:9px 14px;font-size:14px;font-weight:700}
+.chip.on{background:#06C755;border-color:#06C755;color:#fff}
+#bar{position:fixed;left:0;right:0;bottom:0;background:#fff;box-shadow:0 -4px 18px rgba(0,0,0,.12);padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
+#go{width:100%;border:none;border-radius:999px;padding:15px;font-size:17px;font-weight:900;color:#fff;background:#06C755}
+#go:disabled{background:#C9CDD2}
+#msg{text-align:center;color:#E65100;font-weight:700;min-height:20px;margin-top:8px}
+</style></head><body>
+<h1>🎨 做貼圖</h1>
+<div class="sub">一張照片，15 分鐘做 40 張，自動上架約 5 天後貼圖小舖買得到你自己</div>
+<div id="msg"></div>
+<h2>1️⃣ 你的照片</h2>
+<div id="photoBox">📷 點這裡拍照或從相簿選</div>
+<input type="file" id="file" accept="image/*" hidden>
+<h2>2️⃣ 真人風格</h2><div class="chips" id="styles"></div>
+<h2>3️⃣ 裝扮</h2><div class="chips" id="outfits"></div>
+<h2>4️⃣ 情境小景</h2><div class="chips" id="scenes"></div>
+<h2>5️⃣ 數量</h2><div class="chips" id="modes"></div>
+<div id="bar"><button id="go" disabled>先選照片和風格</button></div>
+<script>
+const LIFF_ID='2013509318-CREATE';
+const STYLES=[['photo_korean','📸 100%真實五官・輕美顏'],['photo_japanese_q','📸 日系Q版真人風'],['photo_watercolor_q','📸 水彩似顏繪Q版'],['photo_american','📸 美式漫畫真人風'],['photo_clay','📸 3D黏土真人公仔'],['photo_watercolor','📸 水彩插畫真人風'],['photo_doodle','📸 手繪塗鴉真人風'],['photo_plush','📸 毛絨布偶真人風'],['photo_retro','📸 復古潮流真人風']];
+const OUTFITS=['韓系日常穿搭','社畜職場求生','軟萌居家療癒','青春學院偶像','運動元氣明星','奇幻魔法冒險','街頭潮流玩家','節慶派對變裝'];
+const SCENES=['🌸 夢幻花園小景','☕ 溫馨日常小景','🌿 清新自然小景','🎉 歡樂派對小景','💥 搞怪爆擊小景'];
+const MODES=[['set','🎨 先做 12 張'],['pack40','📦 一次打包 40 張']];
+let idToken='',photo='',sel={style:'photo_korean',outfit:OUTFITS[0],scene:SCENES[0],mode:'set'};
+const $=id=>document.getElementById(id);
+function chips(el,items,key){
+ el.innerHTML='';
+ items.forEach(([v,label])=>{const b=document.createElement('button');
+  b.className='chip'+(sel[key]===v?' on':'');b.textContent=label;
+  b.onclick=()=>{sel[key]=v;render();};el.appendChild(b);});}
+function render(){
+ chips($('styles'),STYLES,'style');
+ chips($('outfits'),OUTFITS.map(x=>[x,x]),'outfit');
+ chips($('scenes'),SCENES.map(x=>[x,x]),'scene');
+ chips($('modes'),MODES,'mode');
+ const go=$('go');go.disabled=!photo;
+ go.textContent=photo?(sel.mode==='pack40'?'📦 開始做 40 張打包':'🎨 開始做 12 張'):'先選照片';
+}
+$('photoBox').onclick=()=>$('file').click();
+$('file').onchange=e=>{
+ const f=e.target.files[0];if(!f)return;
+ const img=new Image();const url=URL.createObjectURL(f);
+ img.onload=()=>{
+  const max=1024,scale=Math.min(1,max/Math.max(img.width,img.height));
+  const cv=document.createElement('canvas');
+  cv.width=Math.round(img.width*scale);cv.height=Math.round(img.height*scale);
+  cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
+  photo=cv.toDataURL('image/png');
+  $('photoBox').innerHTML=`<img src="${photo}">點這裡換一張`;
+  render();};
+ img.src=url;};
+$('go').onclick=async()=>{
+ const go=$('go');go.disabled=true;go.textContent='🎨 生成啟動中…';
+ try{
+  const r=await fetch('/.netlify/functions/create-sticker',{method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({idToken,photo,...sel})});
+  const d=await r.json();if(!r.ok)throw new Error(d.error||'啟動失敗');
+  $('msg').textContent=sel.mode==='pack40'
+   ?'📦 開始了！約 4–8 分鐘，完成後回聊天室點「打包下載」'
+   :'🎨 開始了！約 1–2 分鐘後回聊天室點「🖼️ 我的貼圖」';
+  go.textContent='✅ 已開始生成';
+  setTimeout(()=>{try{liff.closeWindow();}catch(e){}},2500);
+ }catch(e){$('msg').textContent='⚠️ '+e.message;render();}
+};
+(async()=>{
+ try{await liff.init({liffId:LIFF_ID});
+  if(!liff.isLoggedIn()){liff.login();return;}
+  idToken=liff.getIDToken();render();
+ }catch(e){$('msg').textContent='⚠️ 載入失敗：'+e.message;render();}
+})();
+render();
+</script></body></html>
