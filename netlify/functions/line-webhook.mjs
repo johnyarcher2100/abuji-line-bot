@@ -2175,6 +2175,11 @@ async function handleIosFree(replyToken) {
         x.icon = j.results?.[0]?.artworkUrl100 || null;
         x.ratingCount = j.results?.[0]?.userRatingCount || 0;
         x.rating = j.results?.[0]?.averageUserRating || 0;
+        const GENRE = { Productivity: "效率工具", Utilities: "工具", "Health & Fitness": "健康健身",
+          Music: "音樂", Photo: "攝影", "Photo & Video": "攝影影片", Lifestyle: "生活風格",
+          Education: "教育", Entertainment: "娛樂", Games: "遊戲", Finance: "財務",
+          Travel: "旅遊", Reference: "參考工具", Business: "商務", "Graphics & Design": "設計" };
+        x.genre = GENRE[j.results?.[0]?.primaryGenreName] || j.results?.[0]?.primaryGenreName || "";
       } catch {}
     }));
     items.sort((a, b) => (Number(b.was) - Number(a.was)) || ((b.ratingCount || 0) - (a.ratingCount || 0)));
@@ -2184,6 +2189,7 @@ async function handleIosFree(replyToken) {
       styles: { body: { backgroundColor: i < 2 ? "#FFF8E1" : "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
       body: { type: "box", layout: "vertical", spacing: "sm", contents: [
         { type: "text", text: `${i < 2 ? "👑 優選 " : ""}${i + 1}. ${x.name}`, weight: "bold", size: "md", wrap: true },
+        ...(x.genre ? [{ type: "text", text: `🏷️ ${x.genre}`, weight: "bold", size: "lg", color: "#E65100" }] : []),
         ...(x.ratingCount ? [{ type: "text", text: `⭐ ${x.rating.toFixed(1)}（${x.ratingCount} 則評分）`, size: "xs", color: "#888888" }] : []),
         { type: "text", text: `原價 $${x.was} → 現在免費`, size: "xl", weight: "bold", color: "#E65100" },
         ...(x.desc ? [{ type: "text", text: x.desc, size: "sm", color: "#555555", wrap: true }] : []),
