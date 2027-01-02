@@ -498,7 +498,7 @@ async function readState(db, userId) {
   catch (e) { console.error("[sticker] state read failed", e.message); return { error: e }; }
 }
 async function replyDbBusy(replyToken) {
-  await reply(replyToken, "🎨 剛才連線不穩，你的選擇還在，請再按一次同一顆按鈕。", "sticker");
+  await reply(replyToken, "🙏 阿布吉目前用量額度爆了（Supabase 免費額度用完），部分功能暫停中。我們正在處理，恢復後就能正常使用，謝謝你的耐心！", "sticker");
 }
 // webhookEventId 去重：seenEventIds 存 state（PRESERVE），重送不重寫狀態
 function eventSeen(data, eventId) { return !!eventId && (data?.seenEventIds || []).includes(eventId); }
@@ -1771,7 +1771,7 @@ async function handleMyStickers(replyToken, userId, batch = false) {
     }
     if (!urls.length) {
       await reply(replyToken, totalImgs
-        ? "🖼️ 貼圖讀取失敗，請稍後再試。"
+        ? "🙏 阿布吉目前用量額度爆了（Supabase 免費額度用完），部分功能暫停中。我們正在處理，恢復後就能正常使用，謝謝你的耐心！"
         : "🖼️ 我的貼圖目前是空的（0 張）。點下方「🎨 做貼圖」做第一組吧！", "sticker");
       return;
     }
@@ -1833,7 +1833,7 @@ async function handleMyStickers(replyToken, userId, batch = false) {
     }
   } catch (err) {
     console.error("my stickers failed", err.message);
-    await reply(replyToken, "🖼️ 貼圖讀取失敗，請稍後再試。", "sticker").catch(() => {});
+    await reply(replyToken, "🙏 阿布吉目前用量額度爆了（Supabase 免費額度用完），部分功能暫停中。我們正在處理，恢復後就能正常使用，謝謝你的耐心！", "sticker").catch(() => {});
   }
 }
 
