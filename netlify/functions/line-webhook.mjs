@@ -82,8 +82,7 @@ function quickReplyItems(context = "default") {
     life: [
       { label: "📱 今日限免", text: "今日限免" },
       { label: "📈 找股票", text: "找股票" }, { label: "🅿️ 找停車", text: "找停車" },
-      { label: "🏞️ 找景點", text: "找景點" }, { label: "🚛 垃圾車", text: "垃圾車" },
-      { label: "🏠 法拍屋", text: "法拍屋" }, { label: "⛰️ 3D登山地圖", text: "3D登山地圖" },
+      { label: "⛰️ 3D登山地圖", text: "3D登山地圖" },
       { label: "🎬 電影情報站", text: "電影情報站" },
     ],
     // 股票三件套只在按找股票後出現（2027-01-02 洗歌定版）
