@@ -2438,9 +2438,9 @@ export default async (req, context) => {
       let claimed;
       try { claimed = await claimGlobalEvent(event); }
       catch (e) {
-        console.error("[webhook] dedupe claim failed", e.message);
-        await reply(event.replyToken, "系統忙碌，請稍後再試一次。", true).catch(() => {});
-        return;
+        // 去重失敗不能擋住用戶：照常處理（生成等副作用另有防重複）
+        console.error("[webhook] dedupe claim failed, continue", e.message);
+        claimed = true;
       }
       if (!claimed) { console.log("[webhook] duplicate event skipped", event.webhookEventId || null); return; }
       if (event.type === "follow") {
