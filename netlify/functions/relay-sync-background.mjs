@@ -27,18 +27,25 @@ export default async (req) => {
     jobId = String(body?.job_id || "");
     const prompt = String(body?.prompt || "").trim();
     const size = String(body?.size || "1024x1024");
-    const imgUrl = new URL(String(body?.image_url || ""));
-    if (imgUrl.hostname !== "abuji-line-bot.netlify.app") throw new Error("image_url host not allowed");
-
     const providers = relayProviders();
     if (!providers.length) throw new Error("中轉站金鑰未設定");
-    const imgRes = await fetch(imgUrl);
-    if (!imgRes.ok) throw new Error(`reference image download ${imgRes.status}`);
-    const imgBuf = await imgRes.arrayBuffer();
+    let imgBuf, fileName = "ref.png";
+    if (body?.image_url) {
+      const imgUrl = new URL(String(body.image_url));
+      if (imgUrl.hostname !== "abuji-line-bot.netlify.app") throw new Error("image_url host not allowed");
+      const imgRes = await fetch(imgUrl);
+      if (!imgRes.ok) throw new Error(`reference image download ${imgRes.status}`);
+      imgBuf = await imgRes.arrayBuffer();
+      fileName = imgUrl.pathname.split("/").pop() || "ref.png";
+    } else {
+      const ref = await store.getWithMetadata(`${jobId}.ref`, { type: "arrayBuffer" });
+      if (!ref?.data) throw new Error("reference image missing (no image_url / image_base64)");
+      imgBuf = ref.data;
+    }
     if (!imgBuf.byteLength || imgBuf.byteLength > MAX_REF_BYTES) throw new Error("reference image empty or too large");
     const mime = sniffImage(imgBuf);
     if (!mime) throw new Error("reference image is not PNG/JPEG/WebP");
-    const fileName = imgUrl.pathname.split("/").pop() || "ref.png";
+    if (mime === "image/jpeg") fileName = "ref.jpg"; else if (mime === "image/webp") fileName = "ref.webp";
 
     const failures = [];
     for (const provider of providers) {
