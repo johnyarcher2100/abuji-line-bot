@@ -44,7 +44,7 @@ import { findParking, parkingFlex } from "./lib/parking.mjs";
 import { findFood, foodFlex } from "./lib/food.mjs";
 import { findScenic, scenicFlex } from "./lib/scenic.mjs";
 import { findConvenience, convenienceFlex } from "./lib/convenience.mjs";
-import { askAi, transcribeAudio, translateStickerTitle } from "./lib/ai.mjs";
+import { askAi, transcribeAudio, translateStickerTitle, toTraditional } from "./lib/ai.mjs";
 import { geocodeAddress, garbageReport } from "./lib/garbage.mjs";
 import { fetchBoxOfficeTop10, boxOfficeFlex, findCinemas, cinemaFlex, fetchHotMovies } from "./lib/movie.mjs";
 import { auctionReport, upcomingFlex, soldFlex, JUDICIAL_URL } from "./lib/foreclosure.mjs";
@@ -535,7 +535,8 @@ async function replyPhotoStep(replyToken, data = {}, prefix = "") {
   if (photos.length) {
     const urls = await signStickerImages(photos.map((ph) => ph.path)).catch(() => []);
     const bubbles = photos.map((ph, i) => urls[i] ? {
-      type: "bubble", size: "kilo", styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
+      type: "bubble", size: "kilo",
+      ...(x.icon ? { hero: { type: "image", url: x.icon, size: "full", aspectRatio: "1:1", aspectMode: "cover" } } : {}), styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
       hero: { type: "image", url: urls[i], size: "full", aspectRatio: "1:1", aspectMode: "cover",
         action: { type: "uri", label: "看大圖", uri: urls[i] } },
       body: { type: "box", layout: "vertical", contents: [
@@ -2158,10 +2159,22 @@ async function handleIosFree(replyToken) {
       const m = b.match(/^\d+\.\s+(.+?)\s+\$([\d.]+)→0\n([\s\S]*)/);
       if (!m) return null;
       let desc = (m[3] || "").replace(/🍎[\s\S]*$/, "").replace(/\s+/g, " ").trim();
-      desc = desc.slice(0, 50);
+      desc = desc.slice(0, 100);
       return { name: m[1].trim(), was: m[2], desc, url: links[i] };
     }).filter((x) => x && x.url).slice(0, 10);
     if (!items.length) throw new Error("no items");
+    const trad = await toTraditional(items.map((x) => x.desc)).catch(() => null);
+    if (trad) items.forEach((x, i) => { x.desc = trad[i]; });
+    await Promise.all(items.map(async (x) => {
+      const id = (x.url.match(/id(\d+)/) || [])[1];
+      if (!id) return;
+      try {
+        const r = await fetch(`https://itunes.apple.com/lookup?id=${id}&country=tw`,
+          { signal: AbortSignal.timeout(6000) });
+        const j = await r.json();
+        x.icon = j.results?.[0]?.artworkUrl100 || null;
+      } catch {}
+    }));
     const date = (text.match(/📅\s*([\d-]+)/) || [])[1] || "";
     const bubbles = items.map((x, i) => ({
       type: "bubble", size: "kilo",

@@ -100,8 +100,20 @@ async function askRelay(text, systemPrompt = SYSTEM_PROMPT, useGuard = true) {
 export async function askAi(userText) {
   return askText(userText, SYSTEM_PROMPT, true);
 }
-async function askText(userText, systemPrompt, useGuard) {
-  const text = String(userText || "").trim().slice(0, 500);
+export async function toTraditional(lines) {
+  const input = lines.map((l, i) => `${i + 1}. ${l}`).join("\n").slice(0, 4000);
+  const out = await askText(input,
+    "把每一行簡體中文轉成台灣繁體中文，保留行首編號與順序，只輸出轉換結果，不要解釋。", false, 4000);
+  if (!out) return lines;
+  const map = {};
+  for (const line of out.split("\n")) {
+    const m = line.match(/^(\d+)\.\s*(.*)$/);
+    if (m) map[Number(m[1]) - 1] = m[2].trim();
+  }
+  return lines.map((l, i) => map[i] || l);
+}
+async function askText(userText, systemPrompt, useGuard, maxLen = 500) {
+  const text = String(userText || "").trim().slice(0, maxLen);
   if (!text) return null;
   const relay = await askRelay(text, systemPrompt, useGuard);
   if (relay) return relay;
