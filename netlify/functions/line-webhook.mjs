@@ -3602,17 +3602,17 @@ export default async (req, context) => {
         const data = event.postback?.data || "";
         if (data === "切換到生活助手") {
           try { await clearWaits(event.source?.userId||"", "life"); } catch (e) { console.error("zone switch clear failed", e.message); }
-          await reply(event.replyToken, "🏞️ 生活助手：找股票（電子股優選10檔）、➕ 新增追蹤（輸入代號加入）、📊 我的追蹤（看效益）、找停車（空位/價格/超商）、找景點（美食+景點各10）、垃圾車班表、法拍屋（預計開拍+透天成交參考）、⛰️ 3D登山地圖（傳位置看3D地形/海拔）、電影情報站（票房/附近影院）。", "life");
+          await reply(event.replyToken, "🏞️ 生活助手", "life");
           return;
         }
         if (data === "切換到旅遊頻道") {
           try { await clearWaits(event.source?.userId||"", "travel"); } catch (e) { console.error("zone switch clear failed", e.message); }
-          await reply(event.replyToken, "✈️ 旅遊頻道：熱門影片、愛旅行、露營趣、居家改造、學料理、小教室、Coupon。", "travel");
+          await reply(event.replyToken, "✈️ 旅遊頻道", "travel");
           return;
         }
         if (data === "切換到貼圖專區") {
           try { await clearWaits(event.source?.userId||"", "sticker"); } catch (e) { console.error("zone switch clear failed", e.message); }
-          await reply(event.replyToken, "🎨 貼圖專區：用你的照片當主角做貼圖，一次 12 張或一次打包 40 張，挑滿 40 打包上架，新手先看貼圖教學。", "sticker");
+          await reply(event.replyToken, "🎨 貼圖專區", "sticker");
           return;
         }
         if (data.startsWith("quiz:")) {
