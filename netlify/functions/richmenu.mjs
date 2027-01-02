@@ -9,6 +9,11 @@ export default async (req) => {
   if (req.headers.get("x-admin-password") !== process.env.ADMIN_PASSWORD)
     return Response.json({ error: "unauthorized" }, { status: 401 });
   const url = new URL(req.url);
+  if (url.searchParams.get("image")) {
+    const r = await fetch(`https://api-data.line.me/v2/bot/richmenu/${url.searchParams.get("image")}/content`,
+      { headers: { Authorization: `Bearer ${TOKEN}` } });
+    return new Response(await r.arrayBuffer(), { headers: { "Content-Type": r.headers.get("content-type") || "image/jpeg" } });
+  }
   if (url.searchParams.get("list")) {
     const menus = await api("/v2/bot/richmenu/list");
     const alias = await api("/v2/bot/richmenu/alias/list");
