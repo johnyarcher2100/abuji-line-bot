@@ -59,7 +59,7 @@ $('file').onchange=e=>{
   const cv=document.createElement('canvas');
   cv.width=Math.round(img.width*scale);cv.height=Math.round(img.height*scale);
   cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
-  photo=cv.toDataURL('image/png');
+  photo=cv.toDataURL('image/jpeg',0.85);
   $('photoBox').innerHTML=`<img src="${photo}">點這裡換一張`;
   render();};
  img.src=url;};
