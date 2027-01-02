@@ -838,13 +838,6 @@ export async function storeStickerImage(url, path, raw = false, fetchImpl = fetc
     buf = Buffer.from(await img.arrayBuffer());
   }
   if (!raw) buf = await toLineStickerSpec(buf, mode);
-  else if (path.includes("/photo-")) {
-    // 用戶原照壓到 1024 JPEG 再存（2027-01-02 額度爆後定版）：生成參考夠用，流量大降
-    try { const sharp = (await import("sharp")).default;
-      buf = await sharp(buf).rotate().resize(1024, 1024, { fit: "inside", withoutEnlargement: true })
-        .jpeg({ quality: 85 }).toBuffer();
-    } catch {}
-  }
   const up = await fetchImpl(`${base}/storage/v1/object/sticker-images/${path}`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "image/png", "x-upsert": "true" },

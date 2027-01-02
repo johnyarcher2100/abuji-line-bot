@@ -55,11 +55,11 @@ $('file').onchange=e=>{
  const f=e.target.files[0];if(!f)return;
  const img=new Image();const url=URL.createObjectURL(f);
  img.onload=()=>{
-  const max=1024,scale=Math.min(1,max/Math.max(img.width,img.height));
+  const max=2048,scale=Math.min(1,max/Math.max(img.width,img.height));
   const cv=document.createElement('canvas');
   cv.width=Math.round(img.width*scale);cv.height=Math.round(img.height*scale);
   cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
-  photo=cv.toDataURL('image/jpeg',0.85);
+  photo=cv.toDataURL('image/png');
   $('photoBox').innerHTML=`<img src="${photo}">點這裡換一張`;
   render();};
  img.src=url;};
