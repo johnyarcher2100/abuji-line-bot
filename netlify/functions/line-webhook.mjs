@@ -2188,11 +2188,14 @@ async function handleIosFree(replyToken) {
       type: "bubble", size: "kilo",
       styles: { body: { backgroundColor: i < 2 ? "#FFF8E1" : "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
       body: { type: "box", layout: "vertical", spacing: "sm", contents: [
-        ...(x.icon ? [{ type: "image", url: x.icon, size: "sm", aspectRatio: "1:1", aspectMode: "cover", align: "start" }] : []),
+        { type: "box", layout: "horizontal", spacing: "md", contents: [
+          ...(x.icon ? [{ type: "image", url: x.icon, size: "sm", aspectRatio: "1:1", aspectMode: "cover", flex: 0 }] : []),
+          { type: "box", layout: "vertical", justifyContent: "center", contents: [
+            { type: "text", text: `$${x.was}`, size: "xxl", weight: "bold", color: "#E65100" },
+            { type: "text", text: "限免中", size: "md", weight: "bold", color: "#06C755" },
+          ] },
+        ] },
         { type: "text", text: `${i < 2 ? "👑 優選 " : ""}${i + 1}. ${x.name}`, weight: "bold", size: "md", wrap: true },
-        ...(x.genre ? [{ type: "text", text: `🏷️ ${x.genre}`, weight: "bold", size: "lg", color: "#E65100" }] : []),
-        ...(x.ratingCount ? [{ type: "text", text: `⭐ ${x.rating.toFixed(1)}（${x.ratingCount} 則評分）`, size: "xs", color: "#888888" }] : []),
-        { type: "text", text: `原價 $${x.was} → 現在免費`, size: "xl", weight: "bold", color: "#E65100" },
         ...(x.desc ? [{ type: "text", text: x.desc, size: "sm", color: "#555555", wrap: true }] : []),
       ] },
       footer: { type: "box", layout: "vertical", contents: [
