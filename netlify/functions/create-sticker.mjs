@@ -1,6 +1,6 @@
 // 做貼圖一頁設定 LIFF 後端：照片+風格+裝扮+場景一次送出，直接觸發既有生成管線
 import { getClient } from "./lib/coupon.mjs";
-import { ensureStickerUser, buildSubject, signStickerImage,
+import { ensureStickerUser, buildSubject, signStickerImage, getState,
   PHOTO_STYLES, OUTFITS, SCENES, assertPhotoVignetteGeneration } from "./lib/sticker.mjs";
 
 const LIFF_CHANNEL_ID = "2013509318";
@@ -42,6 +42,11 @@ export default async (req) => {
     const age = recent?.[0] ? Date.now() - new Date(recent[0].created_at).getTime() : Infinity;
     if (recent?.[0] && recent[0].status !== "failed" && age < 2 * 60 * 1000)
       return json(429, { error: "已經在生成中了，約 1–2 分鐘後到「我的貼圖」看" });
+    const allSets = await db.select("sticker_sets", `line_user_id=eq.${encodeURIComponent(userId)}&select=status&limit=100`);
+    const usedCount = (allSets || []).filter((x) => x.status !== "failed").length;
+    const st = await getState(db, userId).catch(() => null);
+    if (usedCount >= 3 + Number(st?.data?.shareBonus || 0))
+      return json(429, { error: "免費次數用完了，回聊天室分享好友多送 1 次" });
     // 上傳照片到 sticker-images（與聊天室照片同路徑規則）
     const path = `${userId}/photo-${Date.now()}.png`;
     const base = (process.env.SUPABASE_URL || "").replace(/\/+$/, "").replace(/\/rest\/v1$/, "");
