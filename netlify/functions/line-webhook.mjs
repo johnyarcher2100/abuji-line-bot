@@ -84,7 +84,7 @@ function quickReplyItems(context = "default") {
       { label: "📊 我的追蹤", text: "我的追蹤" }, { label: "🅿️ 找停車", text: "找停車" },
       { label: "🏞️ 找景點", text: "找景點" }, { label: "🚛 垃圾車", text: "垃圾車" },
       { label: "🏠 法拍屋", text: "法拍屋" }, { label: "⛰️ 3D登山地圖", text: "3D登山地圖" },
-      { label: "🎬 電影情報站", text: "電影情報站" },
+      { label: "📱 今日限免", text: "今日限免" }, { label: "🎬 電影情報站", text: "電影情報站" },
     ],
     // stock 與 life 同組（股票三件套在最前），不重複維護
     travel: [
@@ -2142,6 +2142,41 @@ async function handleQuiz(replyToken, userId, data) {
     return;
   }
 }
+// ── 📱 今日 iOS 限免（2027-01-02 洗歌定版主打 iOS 資料）──
+async function handleIosFree(replyToken) {
+  try {
+    const res = await fetch("https://t.me/s/todayiosfree", {
+      headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(10000) });
+    const html = await res.text();
+    const msgs = [...html.matchAll(/tgme_widget_message_text[^>]*>(.*?)<\/div>/gs)].map((m) => m[1]);
+    const last = msgs.filter((m) => m.includes("限免")).pop() || "";
+    const links = [...last.matchAll(/href="(https:\/\/apps\.apple\.com\/app\/[^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, "&"));
+    const text = last.replace(/<br\/?>/g, "\n").replace(/<[^>]+>/g, "")
+      .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+    const items = [...text.matchAll(/^\d+\.\s+(.+?)\s+\$([\d.]+)→0/gm)]
+      .map((m, i) => ({ name: m[1].trim(), was: m[2], url: links[i] })).filter((x) => x.url).slice(0, 10);
+    if (!items.length) throw new Error("no items");
+    const date = (text.match(/📅\s*([\d-]+)/) || [])[1] || "";
+    const bubbles = items.map((x, i) => ({
+      type: "bubble", size: "kilo",
+      styles: { body: { backgroundColor: i < 2 ? "#FFF8E1" : "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
+      body: { type: "box", layout: "vertical", spacing: "sm", contents: [
+        { type: "text", text: `${i + 1}. ${x.name}`, weight: "bold", size: "md", wrap: true },
+        { type: "text", text: `原價 $${x.was} → 現在免費`, size: "xl", weight: "bold", color: "#E65100" },
+      ] },
+      footer: { type: "box", layout: "vertical", contents: [
+        { type: "button", style: "primary", color: "#06C755", height: "sm",
+          action: { type: "uri", label: "🍎 去 App Store 領", uri: x.url } } ] },
+    }));
+    await replyMessages(replyToken, [
+      { type: "text", text: `📱 今日 iOS 限免 ${date}（${items.length} 款）\n限免隨時結束，領取前確認 App Store 顯示免費再下載。` },
+      { type: "flex", altText: "📱 今日 iOS 限免", contents: { type: "carousel", contents: bubbles } },
+    ], "life");
+  } catch (e) {
+    console.error("ios free failed", e.message);
+    await reply(replyToken, "📱 今日限免暫時查不到，請稍後再試。", "life");
+  }
+}
 async function handleStickerSubject(replyToken, userId, subject, style, context, mode = "single", photoUrl = null, webhookEventId = null, displayName = null, sceneMode = null, scene = null) {
   // 生成前 assert（2026-12-30 照片-only＋5 小景）：缺照片/真人風格/5 小景/
   // vignette 任一就停止請重來，舊 lastGen/舊卡/自訂主角都不生成、不降級。
@@ -2875,6 +2910,9 @@ export default async (req, context) => {
           return;
         }
         // 分享好友：各功能亮點 Flex 卡輪播，每張都能整張分享給好友
+        if (["今日限免", "限免", "ios限免", "iOS限免"].includes(rawText)) {
+          await handleIosFree(event.replyToken); return;
+        }
         if (["人格測驗", "貼圖人格測驗", "測驗"].includes(rawText)) {
           await handleQuiz(event.replyToken, userId, "quiz:start"); return;
         }
