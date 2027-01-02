@@ -2153,8 +2153,14 @@ async function handleIosFree(replyToken) {
     const links = [...last.matchAll(/href="(https:\/\/apps\.apple\.com\/app\/[^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, "&"));
     const text = last.replace(/<br\/?>/g, "\n").replace(/<[^>]+>/g, "")
       .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#036;/g, "$").replace(/&#39;/g, "'");
-    const items = [...text.matchAll(/^\d+\.\s+(.+?)\s+\$([\d.]+)→0/gm)]
-      .map((m, i) => ({ name: m[1].trim(), was: m[2], url: links[i] })).filter((x) => x.url).slice(0, 10);
+    const blocks = text.split(/\n(?=\d+\.\s)/).slice(1);
+    const items = blocks.map((b, i) => {
+      const m = b.match(/^\d+\.\s+(.+?)\s+\$([\d.]+)→0\n([\s\S]*)/);
+      if (!m) return null;
+      let desc = (m[3] || "").replace(/🍎[\s\S]*$/, "").replace(/\s+/g, " ").trim();
+      desc = desc.slice(0, 50);
+      return { name: m[1].trim(), was: m[2], desc, url: links[i] };
+    }).filter((x) => x && x.url).slice(0, 10);
     if (!items.length) throw new Error("no items");
     const date = (text.match(/📅\s*([\d-]+)/) || [])[1] || "";
     const bubbles = items.map((x, i) => ({
@@ -2163,6 +2169,7 @@ async function handleIosFree(replyToken) {
       body: { type: "box", layout: "vertical", spacing: "sm", contents: [
         { type: "text", text: `${i + 1}. ${x.name}`, weight: "bold", size: "md", wrap: true },
         { type: "text", text: `原價 $${x.was} → 現在免費`, size: "xl", weight: "bold", color: "#E65100" },
+        ...(x.desc ? [{ type: "text", text: x.desc, size: "sm", color: "#555555", wrap: true }] : []),
       ] },
       footer: { type: "box", layout: "vertical", contents: [
         { type: "button", style: "primary", color: "#06C755", height: "sm",
