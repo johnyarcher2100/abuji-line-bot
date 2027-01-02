@@ -467,7 +467,7 @@ export async function fetchStockTop10() {
     const universe = await fetchUniverse();
     if (universe.length < 10) throw new Error("電子股候選不足10檔");
     const candidates = universe.slice(0, 18);
-    const deadline = new Promise((r) => setTimeout(() => r("timeout"), 25000));
+    const deadline = new Promise((r) => setTimeout(() => r("timeout"), 8000));
     const enrichedRaw = await Promise.race([pool(candidates, 6, enrich), deadline]);
     const enriched = enrichedRaw === "timeout" ? candidates.map(() => null) : enrichedRaw;
     await applyInstFallback(enriched.filter(Boolean));
