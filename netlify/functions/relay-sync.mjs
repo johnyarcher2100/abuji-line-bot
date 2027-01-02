@@ -1,12 +1,17 @@
-// relay-sync：不經 Supabase 的 Pockgo 同步生圖端點（杭州之旅漫畫用，2027-01-02）
-// POST JSON { prompt, image_url, size? } → 直接呼叫中轉 edits（帶參考圖），
-// 同步回傳圖片 binary（image/png），header x-relay-provider / x-relay-model。
+// relay-sync：不經 Supabase 的 Pockgo 生圖端點（杭州之旅漫畫用，2027-01-02）
+// POST JSON { prompt, image_url, size? } → 建 job_id，觸發 background function，
+//   立即回 { ok:true, job_id, status:"pending" }（同步生成 >31 秒會被 Netlify 切斷）
+// GET ?job_id=<uuid> → 未好回 { ok:true, job_id, status:"pending" }；
+//   好了回 PNG binary（header x-relay-provider / x-relay-model）；
+//   失敗回 { ok:false, job_id, status:"failed", error }
+// 結果存 Netlify Blobs store "relay-sync-jobs"（<job>.png / <job>.json）。
 // image_url 限 abuji-line-bot.netlify.app 網域 png/jpg/webp 防濫用；
-// 金鑰只讀 Netlify env（lib/relay.mjs），不回傳、不 log 值。
-import { relayProviders } from "./lib/relay.mjs";
+// 金鑰只讀 Netlify env，不回傳、不 log 值。
+import crypto from "node:crypto";
+import { getStore } from "@netlify/blobs";
 
 const SIZES = new Set(["1024x1024", "1024x1536", "1536x1024"]);
-const MAX_REF_BYTES = 8 * 1024 * 1024;
+const JOB_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -15,16 +20,33 @@ function json(body, status = 200) {
   });
 }
 
-function sniffImage(buf) {
-  const b = new Uint8Array(buf.slice(0, 12));
-  if (b[0] === 0x89 && b[1] === 0x50) return "image/png";
-  if (b[0] === 0xff && b[1] === 0xd8) return "image/jpeg";
-  if (String.fromCharCode(...b.slice(0, 4)) === "RIFF") return "image/webp";
-  return null;
-}
-
 export default async (req) => {
-  if (req.method !== "POST") return json({ ok: false, error: "POST only" }, 405);
+  const url = new URL(req.url);
+  const store = getStore({ name: "relay-sync-jobs", consistency: "strong" });
+
+  if (req.method === "GET") {
+    const jobId = url.searchParams.get("job_id") || "";
+    if (!JOB_RE.test(jobId)) return json({ ok: false, error: "invalid job_id" }, 400);
+    const png = await store.getWithMetadata(`${jobId}.png`, { type: "arrayBuffer" });
+    if (png?.data) {
+      return new Response(png.data, {
+        status: 200,
+        headers: {
+          "content-type": "image/png",
+          "x-relay-provider": png.metadata?.provider || "",
+          "x-relay-model": png.metadata?.model || "",
+          "cache-control": "private, no-store",
+        },
+      });
+    }
+    const status = await store.get(`${jobId}.json`, { type: "json" });
+    if (status?.status === "failed") {
+      return json({ ok: false, job_id: jobId, status: "failed", error: status.error || "failed" }, 502);
+    }
+    return json({ ok: true, job_id: jobId, status: "pending" });
+  }
+
+  if (req.method !== "POST") return json({ ok: false, error: "POST or GET only" }, 405);
   let body;
   try { body = await req.json(); } catch { return json({ ok: false, error: "invalid JSON" }, 400); }
   const prompt = String(body?.prompt || "").trim();
@@ -35,64 +57,19 @@ export default async (req) => {
   if (imgUrl.hostname !== "abuji-line-bot.netlify.app") return json({ ok: false, error: "image_url must be on abuji-line-bot.netlify.app" }, 403);
   if (!/\.(png|jpe?g|webp)$/i.test(imgUrl.pathname)) return json({ ok: false, error: "image_url must end with .png/.jpg/.webp" }, 400);
 
-  const providers = relayProviders();
-  if (!providers.length) return json({ ok: false, error: "中轉站金鑰未設定" }, 500);
-
-  const imgRes = await fetch(imgUrl);
-  if (!imgRes.ok) return json({ ok: false, error: `reference image download ${imgRes.status}` }, 502);
-  const imgBuf = await imgRes.arrayBuffer();
-  if (!imgBuf.byteLength || imgBuf.byteLength > MAX_REF_BYTES) return json({ ok: false, error: "reference image empty or too large" }, 400);
-  const mime = sniffImage(imgBuf);
-  if (!mime) return json({ ok: false, error: "reference image is not PNG/JPEG/WebP" }, 400);
-  const fileName = imgUrl.pathname.split("/").pop() || "ref.png";
-
-  const failures = [];
-  for (const provider of providers) {
-    const form = new FormData();
-    form.append("model", provider.model || "gpt-image-2");
-    form.append("prompt", prompt);
-    form.append("image", new Blob([imgBuf], { type: mime }), fileName);
-    form.append("size", size);
-    form.append("quality", "medium");
-    form.append("n", "1");
-    form.append("output_format", "png");
-    let res;
-    try {
-      res = await fetch(`${provider.base}/v1/images/edits`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${provider.apiKey}` },
-        body: form,
-      });
-    } catch (e) {
-      // 網路層結果不明，不退站避免重複扣費
-      return json({ ok: false, error: `${provider.name} network error: ${e.message}` }, 502);
-    }
-    if (!res.ok) {
-      failures.push(`${provider.name} Relay ${res.status}: ${(await res.text()).slice(0, 300)}`);
-      continue;
-    }
-    const data = await res.json();
-    const imageTokens = data?.usage?.input_tokens_details?.image_tokens;
-    if (imageTokens === 0) return json({ ok: false, error: "中轉站沒有吃到參考圖（image_tokens=0），停止交付" }, 502);
-    const item = data?.data?.[0];
-    const imgOut = (data?.output || []).find((o) => o.type === "image_generation_call");
-    const b64 = imgOut?.result || item?.b64_json || null;
-    let buf = null;
-    if (b64) buf = Buffer.from(b64, "base64");
-    else if (item?.url) {
-      const dl = await fetch(item.url);
-      if (dl.ok) buf = Buffer.from(await dl.arrayBuffer());
-    }
-    if (!buf?.length) return json({ ok: false, error: "無圖片回傳" }, 502);
-    return new Response(buf, {
-      status: 200,
-      headers: {
-        "content-type": "image/png",
-        "x-relay-provider": provider.name,
-        "x-relay-model": provider.model || "",
-        "cache-control": "private, no-store",
-      },
-    });
+  const jobId = crypto.randomUUID();
+  await store.setJSON(`${jobId}.json`, { job_id: jobId, status: "pending", updated_at: new Date().toISOString() });
+  const trigger = await fetch(new URL("/.netlify/functions/relay-sync-background", url.origin), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-internal-key": process.env.INTERNAL_KEY || "",
+    },
+    body: JSON.stringify({ job_id: jobId, prompt, image_url: imgUrl.href, size }),
+  });
+  if (!trigger.ok && trigger.status !== 202) {
+    await store.setJSON(`${jobId}.json`, { job_id: jobId, status: "failed", error: `background trigger ${trigger.status}` });
+    return json({ ok: false, job_id: jobId, status: "failed", error: `background trigger ${trigger.status}` }, 502);
   }
-  return json({ ok: false, error: failures.join(" | ") || "中轉站無回應" }, 502);
+  return json({ ok: true, job_id: jobId, status: "pending" }, 202);
 };
