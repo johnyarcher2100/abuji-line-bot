@@ -516,6 +516,19 @@ function photoQuickReply() {
 }
 // 照片步驟回覆（2026-12-30 照片-only）：拍照/相簿 QR＋最近 5 張可挑，
 // 入口、舊主角卡、狀態遺失恢復都走這裡，永遠不出現主角清單。
+
+const CREATE_LIFF = "https://liff.line.me/2013509318-Vot9fmew";
+function createCard() {
+  return { type: "flex", altText: "🎨 一頁做貼圖：照片風格裝扮場景一次選完",
+    contents: { type: "bubble", size: "mega",
+      styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
+      body: { type: "box", layout: "vertical", spacing: "sm", contents: [
+        { type: "text", text: "🎨 一頁做貼圖", weight: "bold", size: "xl", color: "#1A1A1A" },
+        { type: "text", text: "照片、風格、裝扮、場景一頁選完，12 張或一次 40 張打包", size: "sm", color: "#666666", wrap: true } ] },
+      footer: { type: "box", layout: "vertical", contents: [
+        { type: "button", style: "primary", color: "#06C755", height: "md",
+          action: { type: "uri", label: "🎨 開一頁做貼圖", uri: CREATE_LIFF } } ] } } };
+}
 async function replyPhotoStep(replyToken, data = {}, prefix = "") {
   const photos = (Array.isArray(data.photos) ? data.photos : []).slice(0, 5);
   const head = `${prefix ? prefix + "\n\n" : ""}📸 用你的照片當主角：直接拍照，或從相簿選一張照片（會保留本人臉型、髮型與五官）。`;
@@ -535,13 +548,14 @@ async function replyPhotoStep(replyToken, data = {}, prefix = "") {
     } : null).filter(Boolean);
     if (bubbles.length) {
       await replyMessages(replyToken, [
+        createCard(),
         { type: "text", text: `${head}\n也可以挑一張之前上傳的照片：`, quickReply: photoQuickReply() },
         { type: "flex", altText: "挑一張照片當主角", contents: { type: "carousel", contents: bubbles } },
       ], false);
       return;
     }
   }
-  await replyMessages(replyToken, [{ type: "text", text: head, quickReply: photoQuickReply() }], false);
+  await replyMessages(replyToken, [createCard(), { type: "text", text: head, quickReply: photoQuickReply() }], false);
 }
 function keptStateData(data = {}) {
   const kept = {};
