@@ -2159,7 +2159,7 @@ async function handleIosFree(replyToken) {
       const m = b.match(/^\d+\.\s+(.+?)\s+\$([\d.]+)→0\n([\s\S]*)/);
       if (!m) return null;
       let desc = (m[3] || "").replace(/🍎[\s\S]*$/, "").replace(/\s+/g, " ").trim();
-      desc = desc.slice(0, 100);
+      desc = desc.slice(0, 150);
       return { name: m[1].trim(), was: m[2], desc, url: links[i] };
     }).filter((x) => x && x.url).slice(0, 10);
     if (!items.length) throw new Error("no items");
@@ -2183,6 +2183,10 @@ async function handleIosFree(replyToken) {
       } catch {}
     }));
     items.sort((a, b) => (Number(b.was) - Number(a.was)) || ((b.ratingCount || 0) - (a.ratingCount || 0)));
+    const featured = items.slice(0, 2), rest = items.slice(2);
+    const boost = (x) => /旅遊|健身|健康/.test(x.genre || "") ? 0 : 1;
+    rest.sort((a, b) => boost(a) - boost(b));
+    items.splice(0, items.length, ...featured, ...rest);
     const date = (text.match(/📅\s*([\d-]+)/) || [])[1] || "";
     const bubbles = items.map((x, i) => ({
       type: "bubble", size: "kilo",
@@ -2196,6 +2200,8 @@ async function handleIosFree(replyToken) {
           ] },
         ] },
         { type: "text", text: `${i < 2 ? "👑 優選 " : ""}${i + 1}. ${x.name}`, weight: "bold", size: "md", wrap: true },
+        ...(x.genre ? [{ type: "text", text: `🏷️ ${x.genre}`, weight: "bold", size: "lg", color: "#E65100" }] : []),
+        ...(x.ratingCount ? [{ type: "text", text: `⭐ ${x.rating.toFixed(1)}（${x.ratingCount} 則評分）`, size: "xs", color: "#888888" }] : []),
         ...(x.desc ? [{ type: "text", text: x.desc, size: "sm", color: "#555555", wrap: true }] : []),
       ] },
       footer: { type: "box", layout: "vertical", contents: [
