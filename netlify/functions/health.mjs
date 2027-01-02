@@ -38,7 +38,7 @@ export default async (req) => {
       const r = await fetch(`${base}/storage/v1/object/sign/sticker-images`, { method: "POST",
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify({ expiresIn: 3600, paths: chunk.map((f) => f.path) }) });
-      const arr = await r.json().catch(() => []);
+      const arr = await r.json().catch(() => []); if(!signed.length) signed.push({debug:r.status,body:JSON.stringify(arr).slice(0,300)});
       for (const [j, s] of (Array.isArray(arr) ? arr : []).entries())
         if (s.signedURL) signed.push({ path: chunk[j].path, size: chunk[j].size, url: base + "/storage/v1" + s.signedURL });
     }
