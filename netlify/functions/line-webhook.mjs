@@ -80,11 +80,12 @@ function quickReplyItems(context = "default") {
     ],
     // 排序原則：同功能三件套相鄰（找股票→新增追蹤→我的追蹤），再依選單順序接其他生活功能
     life: [
+      { label: "📱 今日限免", text: "今日限免" },
       { label: "📈 找股票", text: "找股票" }, { label: "➕ 新增追蹤", text: "新增追蹤" },
       { label: "📊 我的追蹤", text: "我的追蹤" }, { label: "🅿️ 找停車", text: "找停車" },
       { label: "🏞️ 找景點", text: "找景點" }, { label: "🚛 垃圾車", text: "垃圾車" },
       { label: "🏠 法拍屋", text: "法拍屋" }, { label: "⛰️ 3D登山地圖", text: "3D登山地圖" },
-      { label: "📱 今日限免", text: "今日限免" }, { label: "🎬 電影情報站", text: "電影情報站" },
+      { label: "🎬 電影情報站", text: "電影情報站" },
     ],
     // stock 與 life 同組（股票三件套在最前），不重複維護
     travel: [
@@ -2182,11 +2183,13 @@ async function handleIosFree(replyToken) {
         x.genre = GENRE[j.results?.[0]?.primaryGenreName] || j.results?.[0]?.primaryGenreName || "";
       } catch {}
     }));
-    items.sort((a, b) => (Number(b.was) - Number(a.was)) || ((b.ratingCount || 0) - (a.ratingCount || 0)));
-    const featured = items.slice(0, 2), rest = items.slice(2);
-    const boost = (x) => /旅遊|健身|健康/.test(x.genre || "") ? 0 : 1;
-    rest.sort((a, b) => boost(a) - boost(b));
-    items.splice(0, items.length, ...featured, ...rest);
+    const score = (x) =>
+      Math.log2(1 + Number(x.was)) * 40 +
+      Math.log10(1 + (x.ratingCount || 0)) * 25 +
+      ((x.rating || 0) >= 4 ? (x.rating - 4) * 20 : -15) +
+      (/旅遊|健身|健康/.test(x.genre || "") ? 15 : 0);
+    items.forEach((x) => { x.score = Math.round(score(x)); });
+    items.sort((a, b) => b.score - a.score);
     const date = (text.match(/📅\s*([\d-]+)/) || [])[1] || "";
     const bubbles = items.map((x, i) => ({
       type: "bubble", size: "kilo",
@@ -2209,7 +2212,7 @@ async function handleIosFree(replyToken) {
           action: { type: "uri", label: "🍎 去 App Store 領", uri: x.url } } ] },
     }));
     await replyMessages(replyToken, [
-      { type: "text", text: `📱 今日 iOS 限免 ${date}（${items.length} 款）\n已依原價高低排序，前 2 名金色優選。限免隨時結束，領取前確認 App Store 顯示免費再下載。` },
+      { type: "text", text: `📱 今日 iOS 限免 ${date}（${items.length} 款）\n已依綜合分數排序（省錢＋評分數＋星等＋旅遊健身加分），前 2 名金色優選。限免隨時結束，領取前確認 App Store 顯示免費再下載。` },
       { type: "flex", altText: "📱 今日 iOS 限免", contents: { type: "carousel", contents: bubbles } },
     ], "life");
   } catch (e) {
