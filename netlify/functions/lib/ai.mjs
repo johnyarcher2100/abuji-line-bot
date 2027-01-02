@@ -55,7 +55,7 @@ export function guardAiOutput(text) {
 }
 
 // 中轉站文字模型（OpenAI 相容）
-async function askRelay(text, systemPrompt = SYSTEM_PROMPT, useGuard = true) {
+async function askRelay(text, systemPrompt = SYSTEM_PROMPT, useGuard = true, maxTokens = 300) {
   const key = (process.env.NEW_API_KEY || "").trim();
   if (!key) return null;
   const models = [...new Set([
@@ -76,7 +76,7 @@ async function askRelay(text, systemPrompt = SYSTEM_PROMPT, useGuard = true) {
               { role: "system", content: systemPrompt },
               { role: "user", content: text },
             ],
-            max_tokens: 300,
+            max_tokens: maxTokens,
             temperature: 0.7,
           }),
         },
@@ -115,7 +115,7 @@ export async function toTraditional(lines) {
 async function askText(userText, systemPrompt, useGuard, maxLen = 500) {
   const text = String(userText || "").trim().slice(0, maxLen);
   if (!text) return null;
-  const relay = await askRelay(text, systemPrompt, useGuard);
+  const relay = await askRelay(text, systemPrompt, useGuard, maxLen > 500 ? 2000 : 300);
   if (relay) return relay;
   const key = (process.env.MINIMAX_API_KEY || "").trim();
   if (!key) return null;
