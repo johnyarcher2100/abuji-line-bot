@@ -2173,14 +2173,18 @@ async function handleIosFree(replyToken) {
           { signal: AbortSignal.timeout(6000) });
         const j = await r.json();
         x.icon = j.results?.[0]?.artworkUrl100 || null;
+        x.ratingCount = j.results?.[0]?.userRatingCount || 0;
+        x.rating = j.results?.[0]?.averageUserRating || 0;
       } catch {}
     }));
+    items.sort((a, b) => (Number(b.was) - Number(a.was)) || ((b.ratingCount || 0) - (a.ratingCount || 0)));
     const date = (text.match(/📅\s*([\d-]+)/) || [])[1] || "";
     const bubbles = items.map((x, i) => ({
       type: "bubble", size: "kilo",
       styles: { body: { backgroundColor: i < 2 ? "#FFF8E1" : "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
       body: { type: "box", layout: "vertical", spacing: "sm", contents: [
-        { type: "text", text: `${i + 1}. ${x.name}`, weight: "bold", size: "md", wrap: true },
+        { type: "text", text: `${i < 2 ? "👑 優選 " : ""}${i + 1}. ${x.name}`, weight: "bold", size: "md", wrap: true },
+        ...(x.ratingCount ? [{ type: "text", text: `⭐ ${x.rating.toFixed(1)}（${x.ratingCount} 則評分）`, size: "xs", color: "#888888" }] : []),
         { type: "text", text: `原價 $${x.was} → 現在免費`, size: "xl", weight: "bold", color: "#E65100" },
         ...(x.desc ? [{ type: "text", text: x.desc, size: "sm", color: "#555555", wrap: true }] : []),
       ] },
@@ -2189,7 +2193,7 @@ async function handleIosFree(replyToken) {
           action: { type: "uri", label: "🍎 去 App Store 領", uri: x.url } } ] },
     }));
     await replyMessages(replyToken, [
-      { type: "text", text: `📱 今日 iOS 限免 ${date}（${items.length} 款）\n限免隨時結束，領取前確認 App Store 顯示免費再下載。` },
+      { type: "text", text: `📱 今日 iOS 限免 ${date}（${items.length} 款）\n已依原價高低排序，前 2 名金色優選。限免隨時結束，領取前確認 App Store 顯示免費再下載。` },
       { type: "flex", altText: "📱 今日 iOS 限免", contents: { type: "carousel", contents: bubbles } },
     ], "life");
   } catch (e) {
