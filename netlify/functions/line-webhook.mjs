@@ -2052,6 +2052,96 @@ function setIdFromEvent(webhookEventId) {
   const h = crypto.createHash("sha256").update(`sticker-set:${webhookEventId}`).digest("hex");
   return `${h.slice(0,8)}-${h.slice(8,12)}-4${h.slice(13,16)}-${((parseInt(h[16],16)&3)|8).toString(16)}${h.slice(17,20)}-${h.slice(20,32)}`;
 }
+// ── 貼圖人格測驗（2027-01-02 洗歌定版）：答題=引導設定，中間上傳美照，測完直接實做 ──
+const QUIZ_Q1 = [
+  ["photo_korean", "😎 本人就是最好看", "真實派"],
+  ["photo_japanese_q", "🥰 可愛就是正義", "Q版派"],
+  ["photo_watercolor", "🎨 文青氣質掛", "水彩派"],
+  ["photo_american", "🤪 搞怪無極限", "漫畫派"],
+];
+const QUIZ_Q2 = [
+  ["社畜職場求生", "💼 上班厭世中", "厭世社畜型"],
+  ["軟萌居家療癒", "🛋️ 在家耍廢最爽", "居家療癒型"],
+  ["青春學院偶像", "🎓 青春無敵", "學院偶像型"],
+  ["街頭潮流玩家", "🧢 潮流就是我", "街頭玩家型"],
+];
+const QUIZ_Q3 = [
+  ["🌸 夢幻花園小景", "🌸 粉紅泡泡"],
+  ["☕ 溫馨日常小景", "☕ 溫暖日常"],
+  ["🎉 歡樂派對小景", "🎉 熱鬧慶祝"],
+  ["💥 搞怪爆擊小景", "💥 爆笑衝擊"],
+];
+function quizQR(items) {
+  return { items: items.map(([label, data]) => ({ type: "action",
+    action: { type: "postback", label, data, displayText: label } })) };
+}
+async function handleQuiz(replyToken, userId, data) {
+  const parts = data.split(":");
+  if (data === "quiz:start") {
+    await replyMessages(replyToken, [{ type: "text",
+      text: "🎭 貼圖人格測驗開始！3 題測出你的貼圖人格，答完直接幫你做貼圖。\n\n第 1 題：朋友眼中的你？",
+      quickReply: quizQR(QUIZ_Q1.map(([v, l]) => [l, `quiz:q1:${v}`])) }], false);
+    return;
+  }
+  if (parts[1] === "q1") {
+    await replyMessages(replyToken, [{ type: "text",
+      text: "第 2 題：你的日常狀態？",
+      quickReply: quizQR(QUIZ_Q2.map(([v, l]) => [l, `quiz:q2:${parts[2]}:${encodeURIComponent(v)}`])) }], false);
+    return;
+  }
+  if (parts[1] === "q2") {
+    // 中間引導上傳美照：存測驗進度，照片進來後接第 3 題
+    try {
+      const db = getClient(); await ensureStickerUser(db, userId);
+      const prev = await getState(db, userId);
+      await setState(db, userId, "awaiting_photo",
+        { ...(prev?.data || {}), quiz: { style: parts[2], outfit: decodeURIComponent(parts[3]) } }, prev);
+    } catch (e) { console.error("quiz state failed", e.message); }
+    await replyMessages(replyToken, [{ type: "text",
+      text: "📸 最後一步前，先上傳你的美照！直接拍照或從相簿選，測驗完成就開始實做你的貼圖。",
+      quickReply: photoQuickReply() }], false);
+    return;
+  }
+  if (parts[1] === "q3") {
+    const [, , style, outfitEnc, sceneEnc] = parts;
+    const outfit = decodeURIComponent(outfitEnc), scene = decodeURIComponent(sceneEnc);
+    const persona = (QUIZ_Q2.find(([v]) => v === outfit) || [])[2] || "貼圖達人型";
+    const styleName = (QUIZ_Q1.find(([v]) => v === style) || [])[2] || "";
+    const url = `${CREATE_LIFF}?style=${style}&outfit=${encodeURIComponent(outfit)}&scene=${encodeURIComponent(scene)}`;
+    await replyMessages(replyToken, [
+      { type: "text", text: `🎉 測驗結果：你是「${persona}」＋${styleName}！\n你的貼圖設定已配好，點下面上傳美照（已傳過的可直接開始），15 分鐘做 40 張！` },
+      { type: "flex", altText: `🎭 你是${persona}！用這個人格做貼圖`,
+        contents: { type: "bubble", size: "mega",
+          styles: { body: { backgroundColor: "#FFF7ED" }, footer: { backgroundColor: "#FFF7ED" } },
+          body: { type: "box", layout: "vertical", spacing: "sm", contents: [
+            { type: "text", text: `🎭 ${persona}`, weight: "bold", size: "xl", color: "#1A1A1A" },
+            { type: "text", text: `${styleName}・${outfit}・${scene}`, size: "sm", color: "#E65100", wrap: true } ] },
+          footer: { type: "box", layout: "vertical", spacing: "sm", contents: [
+            { type: "button", style: "primary", color: "#06C755",
+              action: { type: "uri", label: "🎨 用這個人格做貼圖", uri: url } },
+            { type: "button", style: "secondary",
+              action: { type: "uri", label: "📤 分享測驗給好友",
+                uri: "https://liff.line.me/2013509318-yPtBuG9o?title=" + encodeURIComponent("貼圖人格測驗") + "&body=" + encodeURIComponent(`我是${persona}！3題測你的貼圖人格，答完直接做貼圖，加阿布吉好友測測看`) } },
+          ] } } },
+    ], "sticker");
+    return;
+  }
+  if (data === "quiz:sharebonus") {
+    try {
+      const db = getClient(); const prev = await getState(db, userId);
+      const today = new Date().toISOString().slice(0, 10);
+      if (prev?.data?.shareBonusDate === today) {
+        await reply(replyToken, "📤 今天的分享獎勵已領過了，明天再分享多送 1 次！", "sticker"); return;
+      }
+      await setState(db, userId, prev?.step || "idle",
+        { ...(prev?.data || {}), shareBonus: Number(prev?.data?.shareBonus || 0) + 1, shareBonusDate: today }, prev);
+      await replyMessages(replyToken, [{ type: "text",
+        text: "🎉 已多送你 1 次！點下面分享給好友，再回來做貼圖。",
+        quickReply: quizQR([["📤 分享好友", "quiz:sharecard"]]) }], false);
+    } catch (e) { await reply(replyToken, "🙏 阿布吉目前用量額度爆了，部分功能暫停中，恢復後就能正常使用。", "sticker"); }
+    return;
+  }
+}
 async function handleStickerSubject(replyToken, userId, subject, style, context, mode = "single", photoUrl = null, webhookEventId = null, displayName = null, sceneMode = null, scene = null) {
   // 生成前 assert（2026-12-30 照片-only＋5 小景）：缺照片/真人風格/5 小景/
   // vignette 任一就停止請重來，舊 lastGen/舊卡/自訂主角都不生成、不降級。
@@ -2093,6 +2183,18 @@ async function handleStickerSubject(replyToken, userId, subject, style, context,
       console.log("[sticker] duplicate trigger skipped (recent)", subject);
       await replyMessages(replyToken, [{ type: "text",
         text: "🎨 已經在生成中了，約 1–2 分鐘後點「🖼️ 我的貼圖」取得。" }], "sticker").catch(() => {});
+      return;
+    }
+    const allSets = await db.select("sticker_sets",
+      `line_user_id=eq.${encodeURIComponent(userId)}&select=status&limit=100`);
+    const usedCount = (allSets || []).filter((x) => x.status !== "failed").length;
+    const bonus = Number(prev?.data?.shareBonus || 0);
+    if (usedCount >= 3 + bonus) {
+      await replyMessages(replyToken, [{ type: "text",
+        text: `🎨 你已做滿 ${3 + bonus} 次免費貼圖！分享阿布吉給好友，多送你 1 次 👇`,
+        quickReply: { items: [
+          { type: "action", action: { type: "postback", label: "📤 分享好友多送1次", data: "quiz:sharebonus", displayText: "分享好友" } },
+        ] } }], false);
       return;
     }
     // 先 insert 成功才清引導狀態：insert 失敗時選擇還在，可直接重按場景再試
@@ -2515,6 +2617,14 @@ export default async (req, context) => {
           // 狀態裡仍綁著上一張 photoPath，之後按場景就拿舊照生成、新照被忽略。
           // 只要目前是照片流程（等照片/等風格/引導中且主角是照片），新照片一律
           // 直接取代本輪照片並重選風格，絕不讓舊照殘留在生成路徑上。
+          if (prevData.quiz?.style && prevData.quiz?.outfit) {
+            const q = prevData.quiz;
+            await setState(db, uid, "guided", { ...baseData, quiz: null, style: q.style, outfit: q.outfit }, st);
+            await replyMessages(event.replyToken, [{ type: "text",
+              text: "📸 美照收到！最後一題：你的心情底色？答完立刻開始做你的貼圖。",
+              quickReply: quizQR(QUIZ_Q3.map(([v, l]) => [l, `quiz:q3:${q.style}:${encodeURIComponent(q.outfit)}:${encodeURIComponent(v)}`])) }], false);
+            return;
+          }
           const inPhotoFlow = ["awaiting_photo", "awaiting_photo_style", "awaiting_style", "guided", "awaiting_custom"].includes(st?.step);
           if (inPhotoFlow) {
             // 照片一律重新明確選真人專屬風格：舊的卡通風格預選不得跳過這步，
@@ -2764,6 +2874,9 @@ export default async (req, context) => {
           return;
         }
         // 分享好友：各功能亮點 Flex 卡輪播，每張都能整張分享給好友
+        if (["人格測驗", "貼圖人格測驗", "測驗"].includes(rawText)) {
+          await handleQuiz(event.replyToken, userId, "quiz:start"); return;
+        }
         if (rawText === "分享好友" || rawText === "分享貼圖") {
           const features = [
             { img: "hero01.jpg", title: "🎆 讓自己的臉出現在貼圖小舖！",
@@ -3416,6 +3529,10 @@ export default async (req, context) => {
         if (data === "切換到貼圖專區") {
           try { await clearWaits(event.source?.userId||"", "sticker"); } catch (e) { console.error("zone switch clear failed", e.message); }
           await reply(event.replyToken, "🎨 貼圖專區：用你的照片當主角做貼圖，一次 12 張或一次打包 40 張，挑滿 40 打包上架，新手先看貼圖教學。", "sticker");
+          return;
+        }
+        if (data.startsWith("quiz:")) {
+          await handleQuiz(event.replyToken, event.source?.userId || "", data);
           return;
         }
         if (data.startsWith("stock:")) {
