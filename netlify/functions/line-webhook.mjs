@@ -76,7 +76,7 @@ function quickReplyItems(context = "default") {
   const sets = {
     sticker: [
       { label: "🎨 做貼圖", text: "做貼圖" }, { label: "🖼️ 我的貼圖", text: "我的貼圖" },
-      { label: "📦 打包區", text: "打包區" }, { label: "🎰 扭蛋機", text: "扭蛋機" }, { label: "📖 貼圖教學", text: "貼圖教學" }, { label: "📤 分享好友", text: "分享好友" },
+      { label: "📦 打包區", text: "打包區" }, { label: "📤 分享好友", text: "分享好友" },
     ],
     // 排序原則：同功能三件套相鄰（找股票→新增追蹤→我的追蹤），再依選單順序接其他生活功能
     life: [
@@ -3143,8 +3143,8 @@ export default async (req, context) => {
             }
           }
         }
-        if (["扭蛋機", "扭蛋"].includes(rawText) && userId) {
-          await handleGachaHome(event.replyToken, userId); return;
+        if (["扭蛋機", "扭蛋", "抽扭蛋"].includes(rawText) && userId) {
+          await reply(event.replyToken, "🎰 扭蛋機先休息一下，之後再見！先來做貼圖吧 🎨", "sticker"); return;
         }
         if (rawText === "抽扭蛋" && userId) {
           await handleGachaPostback(event.replyToken, userId, "gacha:draw", event.webhookEventId || null, context); return;
