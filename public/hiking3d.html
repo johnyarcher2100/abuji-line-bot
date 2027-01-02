@@ -77,7 +77,7 @@ html,body{margin:0;height:100%;overflow:hidden;-webkit-touch-callout:none;-webki
 <div id="flow"><div id="recDot">🔴 錄製影片中 <span id="recPct">0%</span>（即時錄製，請勿切換 App）</div>
 <div id="flowRow"><button id="photoBtn">📷 照片點</button><button id="mainBtn">▶ 開始記錄</button><button id="importBtn">⌚ 匯入手錶路線</button><button id="abandonBtn">🗑 放棄</button></div>
 <input type="file" id="gpxInput" accept=".gpx,application/gpx+xml,text/xml" style="display:none">
-<div id="shareRow"><button class="shareBtn" id="shareBtn">📤 分享影片</button><button class="shareBtn link" id="linkBtn">🔗 產生連結</button></div>
+<div id="shareRow"><button class="shareBtn" id="shareBtn">📤 分享影片</button><button class="shareBtn link" id="linkBtn" style="display:none">🔗 產生連結</button></div>
 <button id="subBtn">🎬 示範路線飛行</button></div>
 <div id="endCard"><span id="endBadge"></span><div id="endRecord"></div>
 <div id="endComment"></div><div id="endGrid"></div>
@@ -1191,7 +1191,7 @@ function downloadVideo(){
  setTimeout(()=>URL.revokeObjectURL(a.href),30000);}
 $('shareBtn').onclick=async()=>{
  if(!lastVideo){showToast('先輸出飛行影片',3500);return;}
- if(/Line\//i.test(navigator.userAgent)){$('linkBtn').click();return;} /* LINE 內建瀏覽器分享會卡空白預覽框，改產生連結 */
+ /* 飛行影片不存 Supabase（2027-01-02 洗歌定版）：只下載到手機 */
  const file=new File([lastVideo.blob],lastVideo.name,{type:lastVideo.blob.type});
  if(navigator.canShare&&navigator.canShare({files:[file]})){
   try{await navigator.share({files:[file],title:'🦅 我的飛行軌跡'});return;}
@@ -1213,7 +1213,7 @@ function statsCardImage(sum){
   cv.toBlob(b=>resolve(b),'image/png');});}
 $('endShareBtn').onclick=async()=>{
  const sum=lastSummary;
- if(lastVideo&&/Line\//i.test(navigator.userAgent)){$('linkBtn').click();return;}
+ 
  if(lastVideo){ /* 已輸出：優先分享影片檔 */
   const file=new File([lastVideo.blob],lastVideo.name,{type:lastVideo.blob.type});
   if(navigator.canShare&&navigator.canShare({files:[file]})){
