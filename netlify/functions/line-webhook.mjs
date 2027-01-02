@@ -2152,7 +2152,7 @@ async function handleIosFree(replyToken) {
     const last = msgs.filter((m) => m.includes("限免")).pop() || "";
     const links = [...last.matchAll(/href="(https:\/\/apps\.apple\.com\/app\/[^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, "&"));
     const text = last.replace(/<br\/?>/g, "\n").replace(/<[^>]+>/g, "")
-      .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+      .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#036;/g, "$").replace(/&#39;/g, "'");
     const items = [...text.matchAll(/^\d+\.\s+(.+?)\s+\$([\d.]+)→0/gm)]
       .map((m, i) => ({ name: m[1].trim(), was: m[2], url: links[i] })).filter((x) => x.url).slice(0, 10);
     if (!items.length) throw new Error("no items");
