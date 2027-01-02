@@ -81,13 +81,16 @@ function quickReplyItems(context = "default") {
     // 排序原則：同功能三件套相鄰（找股票→新增追蹤→我的追蹤），再依選單順序接其他生活功能
     life: [
       { label: "📱 今日限免", text: "今日限免" },
-      { label: "📈 找股票", text: "找股票" }, { label: "➕ 新增追蹤", text: "新增追蹤" },
-      { label: "📊 我的追蹤", text: "我的追蹤" }, { label: "🅿️ 找停車", text: "找停車" },
+      { label: "📈 找股票", text: "找股票" }, { label: "🅿️ 找停車", text: "找停車" },
       { label: "🏞️ 找景點", text: "找景點" }, { label: "🚛 垃圾車", text: "垃圾車" },
       { label: "🏠 法拍屋", text: "法拍屋" }, { label: "⛰️ 3D登山地圖", text: "3D登山地圖" },
       { label: "🎬 電影情報站", text: "電影情報站" },
     ],
-    // stock 與 life 同組（股票三件套在最前），不重複維護
+    // 股票三件套只在按找股票後出現（2027-01-02 洗歌定版）
+    stock: [
+      { label: "📈 找股票", text: "找股票" }, { label: "➕ 新增追蹤", text: "新增追蹤" },
+      { label: "📊 我的追蹤", text: "我的追蹤" },
+    ],
     travel: [
       { label: "🔥 熱門影片", text: "熱門影片" }, { label: "✈️ 愛旅行", text: "愛旅行" }, { label: "🏕️ 露營趣", text: "露營趣" },
       { label: "🏠 居家改造", text: "居家改造" }, { label: "🍳 學料理", text: "學料理" }, { label: "📚 小教室", text: "小教室" },
@@ -100,7 +103,7 @@ function quickReplyItems(context = "default") {
     { label: "🏞️ 生活助手", data: "切換到生活助手" },
     { label: "✈️ 旅遊頻道", data: "切換到旅遊頻道" },
   ];
-  const chosen = sets[context === "stock" ? "life" : context] || sets.zones;
+  const chosen = sets[context] || sets.zones;
   return chosen.map((q) => q.data
     ? { type: "action", action: { type: "postback", label: q.label, data: q.data, displayText: q.label } }
     : { type: "action", action: { type: "message", label: q.label, text: q.text } });
